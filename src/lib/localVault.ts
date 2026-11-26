@@ -22,9 +22,13 @@ export interface EncryptedEnvelope {
   updatedAt: number;
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openVaultDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      cachedDbPromise = null;
       reject(new Error('IndexedDB no disponible'));
       return;
     }
@@ -35,9 +39,23 @@ function openVaultDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Error al abrir IndexedDB'));
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      cachedDbPromise = null;
+      reject(request.error ?? new Error('Error al abrir IndexedDB'));
+    };
   });
+  return cachedDbPromise;
 }
 
 async function idbGet<T>(key: string, fallbackLsKey: string): Promise<T | null> {

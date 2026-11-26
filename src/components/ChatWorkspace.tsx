@@ -57,6 +57,7 @@ interface ChatWorkspaceProps {
   audioLevels: number[];
   voiceDraft: { id: number; text: string } | null;
   onSendMessage: (text: string, mode?: 'text' | 'voice') => void;
+  onRetryLastMessage?: () => void;
   onStopStreaming: () => void;
   onAssignQuickRole: (roleTitle: string) => void;
   onSelectRoleId: (roleId: string) => void;
@@ -165,6 +166,7 @@ export function ChatWorkspace({
   audioLevels,
   voiceDraft,
   onSendMessage,
+  onRetryLastMessage,
   onStopStreaming,
   onAssignQuickRole,
   onSelectRoleId,
@@ -702,7 +704,18 @@ export function ChatWorkspace({
       {/* Error Banners */}
       {(streamError || voiceError) && (
         <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300">
-          {streamError || voiceError}
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+            <span>{streamError || voiceError}</span>
+            {streamError && onRetryLastMessage && !isStreaming && (
+              <button
+                type="button"
+                onClick={onRetryLastMessage}
+                className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 whitespace-nowrap shrink-0"
+              >
+                Reintentar
+              </button>
+            )}
+          </div>
         </div>
       )}
 

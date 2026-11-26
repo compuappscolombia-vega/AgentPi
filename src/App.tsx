@@ -105,6 +105,14 @@ export default function App() {
   const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isSwitchingScopeRef = useRef(false);
+  const [isSwitchingScope, setIsSwitchingScope] = useState(false);
+  const lastFailedPromptRef = useRef<{
+    sessionId: string;
+    userMsgId: string;
+    text: string;
+    mode: 'text' | 'voice';
+  } | null>(null);
   const scopeId = activeUser?.id ?? null;
 
   const hydrateVaultForScope = useCallback(
@@ -192,18 +200,22 @@ export default function App() {
 
   // Persist locally immediately via sync mirror + scoped IndexedDB, plus flush on unload
   useEffect(() => {
-    if (booting || isLocked || !activeSessionId) return;
+    if (booting || isLocked || isSwitchingScope || isSwitchingScopeRef.current || !activeSessionId) {
+      return;
+    }
     const snap = buildSnapshot();
     savePlainSnapshotSyncMirror(snap, scopeId);
     const timer = window.setTimeout(() => {
-      void savePlainSnapshot(snap, scopeId);
+      if (!isSwitchingScopeRef.current) {
+        void savePlainSnapshot(snap, scopeId);
+      }
     }, 80);
     return () => window.clearTimeout(timer);
-  }, [booting, isLocked, activeSessionId, buildSnapshot, scopeId]);
+  }, [booting, isLocked, isSwitchingScope, activeSessionId, buildSnapshot, scopeId]);
 
   useEffect(() => {
     const flush = () => {
-      if (!booting && !isLocked && activeSessionId) {
+      if (!booting && !isLocked && !isSwitchingScopeRef.current && activeSessionId) {
         savePlainSnapshotSyncMirror(buildSnapshot(), scopeId);
       }
     };
@@ -247,12 +259,19 @@ export default function App() {
 
   const handleLogin = useCallback(
     async (input: { email: string; password: string }) => {
-      if (!booting && !isLocked && activeSessionId) {
-        await savePlainSnapshot(buildSnapshot(), scopeId);
+      isSwitchingScopeRef.current = true;
+      setIsSwitchingScope(true);
+      try {
+        if (!booting && !isLocked && activeSessionId) {
+          await savePlainSnapshot(buildSnapshot(), scopeId);
+        }
+        const profile = await loginLocalAccount(input);
+        await hydrateVaultForScope(profile.id, profile.preferredTheme);
+        setActiveUser(profile);
+      } finally {
+        isSwitchingScopeRef.current = false;
+        setIsSwitchingScope(false);
       }
-      const profile = await loginLocalAccount(input);
-      setActiveUser(profile);
-      await hydrateVaultForScope(profile.id, profile.preferredTheme);
     },
     [activeSessionId, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId],
   );
@@ -266,31 +285,41 @@ export default function App() {
       preferredTheme: 'light' | 'dark';
       migrateGuestData: boolean;
     }) => {
-      const currentSnapshot = buildSnapshot();
-      const profile = await registerLocalAccount({
-        name: input.name,
-        email: input.email,
-        password: input.password,
-        bio: input.bio,
-        preferredTheme: input.preferredTheme,
-      });
+      isSwitchingScopeRef.current = true;
+      setIsSwitchingScope(true);
+      try {
+        const currentSnapshot = buildSnapshot();
+        if (!booting && !isLocked && activeSessionId) {
+          await savePlainSnapshot(currentSnapshot, scopeId);
+        }
+        const profile = await registerLocalAccount({
+          name: input.name,
+          email: input.email,
+          password: input.password,
+          bio: input.bio,
+          preferredTheme: input.preferredTheme,
+        });
 
-      if (input.migrateGuestData) {
-        const migrated: PiLocalSnapshot = {
-          ...currentSnapshot,
-          exportedAt: Date.now(),
-          config: {
-            ...currentSnapshot.config,
-            theme: input.preferredTheme,
-          },
-        };
-        await savePlainSnapshot(migrated, profile.id);
+        if (input.migrateGuestData) {
+          const migrated: PiLocalSnapshot = {
+            ...currentSnapshot,
+            exportedAt: Date.now(),
+            config: {
+              ...currentSnapshot.config,
+              theme: input.preferredTheme,
+            },
+          };
+          await savePlainSnapshot(migrated, profile.id);
+        }
+
+        await hydrateVaultForScope(profile.id, input.preferredTheme);
+        setActiveUser(profile);
+      } finally {
+        isSwitchingScopeRef.current = false;
+        setIsSwitchingScope(false);
       }
-
-      setActiveUser(profile);
-      await hydrateVaultForScope(profile.id, input.preferredTheme);
     },
-    [buildSnapshot, hydrateVaultForScope],
+    [activeSessionId, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId],
   );
 
   const handleUpdateProfile = useCallback(
@@ -308,12 +337,19 @@ export default function App() {
   );
 
   const handleLogout = useCallback(async () => {
-    if (!booting && !isLocked && activeSessionId) {
-      await savePlainSnapshot(buildSnapshot(), scopeId);
+    isSwitchingScopeRef.current = true;
+    setIsSwitchingScope(true);
+    try {
+      if (!booting && !isLocked && activeSessionId) {
+        await savePlainSnapshot(buildSnapshot(), scopeId);
+      }
+      logoutLocalAccount();
+      await hydrateVaultForScope(null);
+      setActiveUser(null);
+    } finally {
+      isSwitchingScopeRef.current = false;
+      setIsSwitchingScope(false);
     }
-    logoutLocalAccount();
-    setActiveUser(null);
-    await hydrateVaultForScope(null);
   }, [activeSessionId, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId]);
 
   const updateActiveRole = useCallback(
@@ -323,6 +359,14 @@ export default function App() {
           r.id === activeRole.id ? { ...r, ...patch, updatedAt: Date.now() } : r,
         ),
       );
+      if (patch.title) {
+        const nextTitle = patch.title;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.roleId === activeRole.id ? { ...s, roleTitle: nextTitle } : s,
+          ),
+        );
+      }
     },
     [activeRole.id],
   );
@@ -607,6 +651,7 @@ export default function App() {
       }
 
       setStreamError(null);
+      lastFailedPromptRef.current = null;
       const userMsgId = `msg_${Date.now()}_u`;
       const assistantMsgId = `msg_${Date.now()}_a`;
       const userSentiment = detectMessageSentiment(text);
@@ -712,7 +757,14 @@ export default function App() {
 
         if (!response.ok || !response.body) {
           const errText = await response.text();
-          throw new Error(errText || 'Error de conexión con Pi.');
+          let parsedErr = errText;
+          try {
+            const parsed = JSON.parse(errText) as { error?: string };
+            if (parsed.error) parsedErr = parsed.error;
+          } catch {
+            // keep raw text
+          }
+          throw new Error(parsedErr || 'Error de conexión con Pi.');
         }
 
         const reader = response.body.getReader();
@@ -838,6 +890,12 @@ export default function App() {
             err instanceof Error ? err.message : 'No se pudo completar la respuesta.';
           setStreamError(message);
           if (!accumulated) {
+            lastFailedPromptRef.current = {
+              sessionId: activeSession.id,
+              userMsgId,
+              text,
+              mode: inputMode,
+            };
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === activeSession.id
@@ -877,6 +935,25 @@ export default function App() {
   useEffect(() => {
     sendMessageRef.current = handleSendMessage;
   }, [handleSendMessage]);
+
+  const handleRetryLastMessage = useCallback(() => {
+    const failed = lastFailedPromptRef.current;
+    if (!failed || isStreaming) return;
+    lastFailedPromptRef.current = null;
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === failed.sessionId
+          ? {
+              ...s,
+              messages: s.messages.filter((m) => m.id !== failed.userMsgId),
+            }
+          : s,
+      ),
+    );
+    window.setTimeout(() => {
+      void handleSendMessage(failed.text, failed.mode);
+    }, 20);
+  }, [handleSendMessage, isStreaming]);
 
   const handleStopStreaming = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -1039,6 +1116,7 @@ export default function App() {
                 audioLevels={voice.audioLevels}
                 voiceDraft={voiceDraft}
                 onSendMessage={handleSendMessage}
+                onRetryLastMessage={handleRetryLastMessage}
                 onStopStreaming={handleStopStreaming}
                 onAssignQuickRole={assignQuickRole}
                 onSelectRoleId={selectOrAddSessionRole}
@@ -1115,15 +1193,42 @@ export default function App() {
                     r.id === id ? { ...r, ...patch, updatedAt: Date.now() } : r,
                   ),
                 );
+                if (patch.title) {
+                  const nextTitle = patch.title;
+                  setSessions((prev) =>
+                    prev.map((s) =>
+                      s.roleId === id ? { ...s, roleTitle: nextTitle } : s,
+                    ),
+                  );
+                }
               }}
               onDeleteRole={(id) => {
-                setRoles((prev) => {
-                  const next = prev.filter((r) => r.id !== id);
-                  if (activeRoleId === id && next.length > 0) {
-                    setActiveRoleId(next[0].id);
-                  }
-                  return next;
-                });
+                const remainingRoles = roles.filter((r) => r.id !== id);
+                const fallbackRole = remainingRoles[0] || DEFAULT_ROLES[0];
+                setRoles(remainingRoles.length ? remainingRoles : DEFAULT_ROLES);
+                if (activeRoleId === id) {
+                  setActiveRoleId(fallbackRole.id);
+                }
+                setSessions((prev) =>
+                  prev.map((s) => {
+                    const nextRoleIds = (s.roleIds || [s.roleId]).filter(
+                      (rid) => rid !== id,
+                    );
+                    const safeRoleIds =
+                      nextRoleIds.length > 0 ? nextRoleIds : [fallbackRole.id];
+                    const nextPrimaryId =
+                      s.roleId === id ? safeRoleIds[0] : s.roleId;
+                    const primaryRoleObj =
+                      remainingRoles.find((r) => r.id === nextPrimaryId) ||
+                      fallbackRole;
+                    return {
+                      ...s,
+                      roleId: nextPrimaryId,
+                      roleTitle: primaryRoleObj.title,
+                      roleIds: safeRoleIds,
+                    };
+                  }),
+                );
               }}
             />
           )}

@@ -97,30 +97,111 @@ function buildSystemInstruction(body: StreamRequestBody): string {
     .join('\n');
 }
 
-function resolveModelAndConfig(mode: StreamRequestBody['mode']): {
+interface ModelAttempt {
   model: string;
   thinkingConfig?: { thinkingLevel: ThinkingLevel };
-} {
+}
+
+function buildStreamAttempts(mode: StreamRequestBody['mode']): ModelAttempt[] {
   if (mode === 'deep') {
-    return {
-      model: 'gemini-4-hydrogen',
-      thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
-    };
+    return [
+      { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } },
+      { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+      { model: 'gemini-3.1-flash-lite', thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH } },
+    ];
   }
   if (mode === 'balanced') {
-    return {
-      model: 'gemini-4-hydrogen',
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-    };
+    return [
+      { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+      { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+      { model: 'gemini-3.1-flash-lite', thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } },
+    ];
   }
-  return {
-    model: 'gemini-3.1-flash-lite',
-    thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-  };
+  return [
+    { model: 'gemini-3.1-flash-lite', thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
+    { model: 'gemini-3.1-flash-lite', thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+    { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+  ];
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractGeminiErrorDetails(err: unknown): {
+  code?: number;
+  status?: string;
+  message: string;
+} {
+  const raw = err instanceof Error ? err.message : String(err);
+  let currentMsg = raw;
+  let code: number | undefined;
+  let status: string | undefined;
+
+  for (let depth = 0; depth < 3; depth++) {
+    const trimmed = currentMsg.trim();
+    if (!trimmed.startsWith('{')) break;
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        error?: { code?: number; status?: string; message?: string };
+        code?: number;
+        status?: string;
+        message?: string;
+      };
+      const inner = parsed.error ?? parsed;
+      if (typeof inner.code === 'number') code = inner.code;
+      if (typeof inner.status === 'string') status = inner.status;
+      if (typeof inner.message === 'string' && inner.message !== currentMsg) {
+        currentMsg = inner.message;
+      } else {
+        break;
+      }
+    } catch {
+      break;
+    }
+  }
+
+  return { code, status, message: currentMsg };
+}
+
+function isRetryableGeminiError(err: unknown): boolean {
+  const details = extractGeminiErrorDetails(err);
+  const combined = `${details.code ?? ''} ${details.status ?? ''} ${details.message}`.toLowerCase();
+  if (details.code === 503 || details.code === 502 || details.code === 504 || details.code === 429) {
+    return true;
+  }
+  return (
+    combined.includes('503') ||
+    combined.includes('unavailable') ||
+    combined.includes('high demand') ||
+    combined.includes('overloaded') ||
+    combined.includes('resource_exhausted') ||
+    combined.includes('429') ||
+    combined.includes('502') ||
+    combined.includes('504') ||
+    combined.includes('etimedout') ||
+    combined.includes('econnreset')
+  );
+}
+
+function isAuthOrKeyError(err: unknown): boolean {
+  const details = extractGeminiErrorDetails(err);
+  const combined = `${details.code ?? ''} ${details.status ?? ''} ${details.message}`.toLowerCase();
+  return (
+    details.message === 'MISSING_GEMINI_API_KEY' ||
+    details.code === 401 ||
+    details.code === 403 ||
+    combined.includes('permission_denied') ||
+    combined.includes('api_key_invalid') ||
+    combined.includes('api key not valid')
+  );
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
-  const raw = err instanceof Error ? err.message : String(err);
+  const details = extractGeminiErrorDetails(err);
+  const raw = details.message;
+  const combined = `${details.code ?? ''} ${details.status ?? ''} ${raw}`.toLowerCase();
+
   if (raw === 'MISSING_GEMINI_API_KEY') {
     return {
       status: 500,
@@ -128,22 +209,40 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
         'No se encontró la clave GEMINI_API_KEY en el servidor. Configúrala en el panel Settings > Secrets.',
     };
   }
-  if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403') || raw.includes('400')) {
+  if (
+    details.code === 401 ||
+    details.code === 403 ||
+    combined.includes('permission_denied') ||
+    combined.includes('api_key_invalid') ||
+    combined.includes('api key not valid')
+  ) {
     return {
       status: 400,
       message:
         'La clave de API de Gemini no es válida o no tiene permisos. Verifica GEMINI_API_KEY en Settings > Secrets.',
     };
   }
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+  if (
+    details.code === 503 ||
+    combined.includes('unavailable') ||
+    combined.includes('high demand') ||
+    combined.includes('overloaded')
+  ) {
+    return {
+      status: 503,
+      message:
+        'Los modelos de IA presentan alta demanda temporal en este momento (503). Intentamos respaldo automático; vuelve a enviar tu mensaje en unos segundos.',
+    };
+  }
+  if (details.code === 429 || combined.includes('resource_exhausted') || combined.includes('429')) {
     return {
       status: 429,
       message:
-        'Se alcanzó temporalmente el límite de cuota gratuita. Intenta en unos segundos o usa el modo Ultrarrápido.',
+        'Se alcanzó temporalmente el límite de cuota gratuita. Intenta en unos segundos o cambia a modo Rápido.',
     };
   }
   return {
-    status: 500,
+    status: details.code && details.code >= 400 && details.code < 600 ? details.code : 500,
     message: raw || 'Error al procesar la solicitud con el modelo.',
   };
 }
@@ -171,41 +270,87 @@ async function startServer() {
     res.flushHeaders?.();
 
     const sendEvent = (payload: Record<string, unknown>) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
     };
 
     try {
       const ai = getGeminiClient();
       const systemInstruction = buildSystemInstruction(body);
-      const { model, thinkingConfig } = resolveModelAndConfig(body.mode);
+      const attempts = buildStreamAttempts(body.mode);
 
       const contents = messages.map((msg) => ({
         role: msg.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: String(msg.content || '') }],
       }));
 
-      const stream = await ai.models.generateContentStream({
-        model,
-        contents,
-        config: {
-          systemInstruction,
-          thinkingConfig,
-        },
+      let clientDisconnected = false;
+      req.on('close', () => {
+        clientDisconnected = true;
       });
 
-      for await (const chunk of stream) {
-        const delta = chunk.text;
-        if (delta) {
-          sendEvent({ delta });
+      let lastErr: unknown = null;
+      let succeeded = false;
+
+      for (let i = 0; i < attempts.length; i++) {
+        if (clientDisconnected) break;
+        const attempt = attempts[i];
+        let emittedAnyDelta = false;
+
+        try {
+          const stream = await ai.models.generateContentStream({
+            model: attempt.model,
+            contents,
+            config: {
+              systemInstruction,
+              thinkingConfig: attempt.thinkingConfig,
+            },
+          });
+
+          for await (const chunk of stream) {
+            if (clientDisconnected) break;
+            const delta = chunk.text;
+            if (delta) {
+              emittedAnyDelta = true;
+              sendEvent({ delta });
+            }
+          }
+
+          if (!clientDisconnected) {
+            sendEvent({ done: true, model: attempt.model });
+          }
+          succeeded = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (
+            emittedAnyDelta ||
+            clientDisconnected ||
+            isAuthOrKeyError(err) ||
+            !isRetryableGeminiError(err) ||
+            i === attempts.length - 1
+          ) {
+            break;
+          }
+          // Exponential backoff before retrying or falling back to alternate free model
+          await sleep(450 * (i + 1));
         }
       }
 
-      sendEvent({ done: true, model });
-      res.end();
+      if (!succeeded && !clientDisconnected && lastErr) {
+        const formatted = formatGeminiError(lastErr);
+        sendEvent({ error: formatted.message, status: formatted.status });
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
     } catch (err) {
       const formatted = formatGeminiError(err);
       sendEvent({ error: formatted.message, status: formatted.status });
-      res.end();
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 
@@ -223,46 +368,73 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
-        contents: [
-          `Analiza esta interacción entre el usuario y el Agente Pi (rol activo: ${roleTitle || 'General'}).`,
-          'Objetivo de auto-aprendizaje: identifica aprendizajes duraderos que ayuden a Pi a adaptarse mejor al usuario en futuras sesiones:',
-          '1) Preferencias de comunicación, idioma, formato o nivel técnico.',
-          '2) Proyectos activos, objetivos, herramientas o contexto profesional/personal.',
-          '3) Correcciones o adaptaciones específicas de comportamiento solicitadas por el usuario.',
-          'Si el turno es un saludo o consulta efímera sin información reutilizable, devuelve [].',
-          `Usuario: ${userMessage}`,
-          `Pi: ${assistantMessage.slice(0, 1200)}`,
-        ].join('\n\n'),
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                content: {
-                  type: Type.STRING,
-                  description: 'Dato o preferencia concisa en máximo 140 caracteres, en tercera persona o directa.',
-                },
-                category: {
-                  type: Type.STRING,
-                  description: 'Una de: preferencias, conocimiento, proyectos, adaptacion',
-                },
-                importance: {
-                  type: Type.INTEGER,
-                  description: 'Importancia del 1 al 5.',
+      const promptText = [
+        `Analiza esta interacción entre el usuario y el Agente Pi (rol activo: ${roleTitle || 'General'}).`,
+        'Objetivo de auto-aprendizaje: identifica aprendizajes duraderos que ayuden a Pi a adaptarse mejor al usuario en futuras sesiones:',
+        '1) Preferencias de comunicación, idioma, formato o nivel técnico.',
+        '2) Proyectos activos, objetivos, herramientas o contexto profesional/personal.',
+        '3) Correcciones o adaptaciones específicas de comportamiento solicitadas por el usuario.',
+        'Si el turno es un saludo o consulta efímera sin información reutilizable, devuelve [].',
+        `Usuario: ${userMessage}`,
+        `Pi: ${assistantMessage.slice(0, 1200)}`,
+      ].join('\n\n');
+
+      const extractAttempts: ModelAttempt[] = [
+        { model: 'gemini-3.1-flash-lite', thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
+        { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+      ];
+
+      let raw = '[]';
+      let lastErr: unknown = null;
+
+      for (let i = 0; i < extractAttempts.length; i++) {
+        const attempt = extractAttempts[i];
+        try {
+          const response = await ai.models.generateContent({
+            model: attempt.model,
+            contents: promptText,
+            config: {
+              thinkingConfig: attempt.thinkingConfig,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    content: {
+                      type: Type.STRING,
+                      description: 'Dato o preferencia concisa en máximo 140 caracteres, en tercera persona o directa.',
+                    },
+                    category: {
+                      type: Type.STRING,
+                      description: 'Una de: preferencias, conocimiento, proyectos, adaptacion',
+                    },
+                    importance: {
+                      type: Type.INTEGER,
+                      description: 'Importancia del 1 al 5.',
+                    },
+                  },
+                  required: ['content', 'category', 'importance'],
                 },
               },
-              required: ['content', 'category', 'importance'],
             },
-          },
-        },
-      });
+          });
+          raw = (response.text ?? '[]').trim();
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (isAuthOrKeyError(err) || !isRetryableGeminiError(err) || i === extractAttempts.length - 1) {
+            break;
+          }
+          await sleep(400 * (i + 1));
+        }
+      }
 
-      const raw = (response.text ?? '[]').trim();
+      if (lastErr) {
+        throw lastErr;
+      }
+
       let parsed: Array<{ content: string; category: string; importance: number }> = [];
       try {
         const candidate = JSON.parse(raw);
@@ -299,22 +471,48 @@ async function startServer() {
           ? `Transcribe con exactitud el audio hablado. Idioma esperado: ${languageHint}. Devuelve únicamente el texto transcrito sin comentarios.`
           : 'Transcribe con exactitud el audio hablado en su idioma original. Devuelve únicamente el texto transcrito sin comentarios.';
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: mimeType || 'audio/webm',
-                data: audioBase64,
-              },
-            },
-            { text: prompt },
-          ],
-        },
-      });
+      const transcribeModels = [
+        'gemini-3.5-transcribe',
+        'gemini-3.1-flash-lite',
+        'gemini-4-hydrogen',
+      ];
 
-      res.json({ text: (response.text ?? '').trim() });
+      let transcribedText = '';
+      let lastErr: unknown = null;
+
+      for (let i = 0; i < transcribeModels.length; i++) {
+        try {
+          const response = await ai.models.generateContent({
+            model: transcribeModels[i],
+            contents: {
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: mimeType || 'audio/webm',
+                    data: audioBase64,
+                  },
+                },
+                { text: prompt },
+              ],
+            },
+          });
+          transcribedText = (response.text ?? '').trim();
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (isAuthOrKeyError(err) || !isRetryableGeminiError(err) || i === transcribeModels.length - 1) {
+            break;
+          }
+          await sleep(450 * (i + 1));
+        }
+      }
+
+      if (lastErr) {
+        throw lastErr;
+      }
+
+      res.json({ text: transcribedText });
     } catch (err) {
       const formatted = formatGeminiError(err);
       res.status(formatted.status).json({ error: formatted.message });
