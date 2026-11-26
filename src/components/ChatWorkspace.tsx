@@ -8,18 +8,24 @@ import {
   Compass,
   Copy,
   HeartHandshake,
+  History,
   Mic,
   MicOff,
   Minus,
+  Moon,
   PanelRight,
   Plus,
   Send,
   Smile,
   Square,
+  Sun,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { PI_ASSETS } from '../lib/pdfManualGenerator';
+import { VoiceWaveform } from './VoiceWaveform';
+import { getRoleVisualTheme } from '../lib/roleTheme';
 import {
   detectMessageSentiment,
   SENTIMENT_META,
@@ -41,12 +47,14 @@ interface ChatWorkspaceProps {
   isStreaming: boolean;
   streamError: string | null;
   roleLimitNotice: string | null;
+  learnedNotice: string | null;
   isListening: boolean;
   isTranscribingFallback: boolean;
   interimTranscript: string;
   isSpeaking: boolean;
   speakingMessageId: string | null;
   voiceError: string | null;
+  audioLevels: number[];
   voiceDraft: { id: number; text: string } | null;
   onSendMessage: (text: string, mode?: 'text' | 'voice') => void;
   onStopStreaming: () => void;
@@ -61,6 +69,7 @@ interface ChatWorkspaceProps {
   onStopSpeaking: () => void;
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
   onToggleControlPanel: () => void;
+  onOpenMobileSessions: () => void;
 }
 
 const SENTIMENT_STYLES: Record<
@@ -76,7 +85,7 @@ const SENTIMENT_STYLES: Record<
     iconColor: 'text-emerald-600 dark:text-emerald-400',
     labelColor: 'text-emerald-700 dark:text-emerald-400',
     assistantContainer:
-      'border border-emerald-200/90 bg-emerald-50/40 text-slate-900 dark:border-emerald-900/60 dark:bg-emerald-950/25 dark:text-slate-100',
+      'border border-emerald-200/90 bg-emerald-50/45 text-slate-900 dark:border-emerald-900/60 dark:bg-emerald-950/25 dark:text-slate-100',
     userContainer:
       'border border-emerald-300/80 bg-emerald-950 text-white dark:border-emerald-500/40 dark:bg-emerald-900/70',
   },
@@ -84,7 +93,7 @@ const SENTIMENT_STYLES: Record<
     iconColor: 'text-sky-600 dark:text-sky-400',
     labelColor: 'text-sky-700 dark:text-sky-400',
     assistantContainer:
-      'border border-sky-200/90 bg-sky-50/40 text-slate-900 dark:border-sky-900/60 dark:bg-sky-950/25 dark:text-slate-100',
+      'border border-sky-200/90 bg-sky-50/45 text-slate-900 dark:border-sky-900/60 dark:bg-sky-950/25 dark:text-slate-100',
     userContainer:
       'border border-sky-300/70 bg-slate-900 text-white dark:border-sky-500/40 dark:bg-sky-950',
   },
@@ -92,7 +101,7 @@ const SENTIMENT_STYLES: Record<
     iconColor: 'text-teal-600 dark:text-teal-400',
     labelColor: 'text-teal-700 dark:text-teal-400',
     assistantContainer:
-      'border border-teal-200/90 bg-teal-50/40 text-slate-900 dark:border-teal-900/60 dark:bg-teal-950/25 dark:text-slate-100',
+      'border border-teal-200/90 bg-teal-50/45 text-slate-900 dark:border-teal-900/60 dark:bg-teal-950/25 dark:text-slate-100',
     userContainer:
       'border border-teal-300/70 bg-teal-950 text-white dark:border-teal-500/40 dark:bg-teal-900/70',
   },
@@ -116,7 +125,7 @@ const SENTIMENT_STYLES: Record<
     iconColor: 'text-slate-400 dark:text-slate-500',
     labelColor: 'text-slate-500 dark:text-slate-400',
     assistantContainer:
-      'border border-slate-200 bg-slate-50/70 text-slate-900 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-100',
+      'border border-slate-200 bg-white/90 text-slate-900 dark:border-slate-800 dark:bg-slate-950/75 dark:text-slate-100',
     userContainer:
       'border border-slate-800 bg-slate-900 text-white dark:border-blue-500/50 dark:bg-blue-600',
   },
@@ -146,12 +155,14 @@ export function ChatWorkspace({
   isStreaming,
   streamError,
   roleLimitNotice,
+  learnedNotice,
   isListening,
   isTranscribingFallback,
   interimTranscript,
   isSpeaking,
   speakingMessageId,
   voiceError,
+  audioLevels,
   voiceDraft,
   onSendMessage,
   onStopStreaming,
@@ -166,14 +177,18 @@ export function ChatWorkspace({
   onStopSpeaking,
   onUpdateConfig,
   onToggleControlPanel,
+  onOpenMobileSessions,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
   const [customRoleInput, setCustomRoleInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedMemId, setSavedMemId] = useState<string | null>(null);
   const [laneFilter, setLaneFilter] = useState<'active-role' | 'all'>('active-role');
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const roleTheme = useMemo(() => getRoleVisualTheme(activeRole), [activeRole]);
 
   const sessionRoles = useMemo(
     () =>
@@ -239,11 +254,20 @@ export function ChatWorkspace({
   };
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col bg-white dark:bg-slate-900">
+    <div className={`flex h-full min-w-0 flex-1 flex-col transition-colors ${roleTheme.canvasBg}`}>
       {/* Workspace Multi-Role Assignment Bar (Max 5 Independent Roles per Session) */}
-      <div className="border-b border-slate-200 px-4 py-2.5 sm:px-6 dark:border-slate-800 space-y-2">
+      <div className={`border-b border-slate-200 px-4 py-2.5 sm:px-6 dark:border-slate-800 space-y-2 transition-colors ${roleTheme.headerTint}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenMobileSessions}
+              className="lg:hidden inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200"
+            >
+              <History className="h-3.5 w-3.5" />
+              <span>Sesiones</span>
+            </button>
+
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums mr-1">
               Roles en sesión ({sessionRoles.length}/5):
             </span>
@@ -255,8 +279,8 @@ export function ChatWorkspace({
                   key={role.id}
                   className={`inline-flex items-center rounded-md border text-xs transition-colors ${
                     isActive
-                      ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-blue-500 dark:bg-blue-950/70 dark:text-blue-200'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800'
+                      ? roleTheme.activeTab
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800'
                   }`}
                 >
                   <button
@@ -288,7 +312,7 @@ export function ChatWorkspace({
                 onChange={(e) => {
                   if (e.target.value) onSelectRoleId(e.target.value);
                 }}
-                className="rounded-md border border-dashed border-slate-300 bg-white px-2 py-1 text-xs text-slate-600 hover:border-blue-500 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                className="rounded-md border border-dashed border-slate-300 bg-white px-2 py-1 text-xs text-slate-600 hover:border-slate-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
               >
                 <option value="">+ Añadir rol ({sessionRoles.length}/5)</option>
                 {availableRolesToAdd.map((role) => (
@@ -341,6 +365,30 @@ export function ChatWorkspace({
 
             <button
               type="button"
+              onClick={() =>
+                onUpdateConfig({
+                  theme: config.theme === 'dark' ? 'light' : 'dark',
+                })
+              }
+              aria-label={
+                config.theme === 'dark'
+                  ? 'Cambiar a tema claro'
+                  : 'Cambiar a tema oscuro'
+              }
+              className="pi-neon-subtle inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors dark:text-slate-200 whitespace-nowrap shrink-0"
+            >
+              {config.theme === 'dark' ? (
+                <Moon className="h-3.5 w-3.5 text-cyan-400" />
+              ) : (
+                <Sun className="h-3.5 w-3.5 text-blue-600" />
+              )}
+              <span className="hidden sm:inline">
+                {config.theme === 'dark' ? 'Oscuro' : 'Claro'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleControlPanel}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
@@ -368,12 +416,12 @@ export function ChatWorkspace({
                   ? 'Límite de 5 roles alcanzado en esta sesión'
                   : 'Asignar rol personalizado independiente (ej. Nutricionista)...'
               }
-              className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-900"
+              className={`w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-900 ${roleTheme.focusRing}`}
             />
             {customRoleInput.trim() && !isSessionAtMaxRoles && (
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${roleTheme.primaryButton}`}
               >
                 <Plus className="h-3 w-3" />
                 <span>Añadir rol</span>
@@ -381,23 +429,28 @@ export function ChatWorkspace({
             )}
           </form>
 
-          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-            <span>Nueva sesión con:</span>
-            <select
-              aria-label="Iniciar nueva sesión con otro rol"
-              value=""
-              onChange={(e) => {
-                if (e.target.value) onStartNewSessionWithRole(e.target.value);
-              }}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
-            >
-              <option value="">Elegir rol...</option>
-              {allRoles.map((role) => (
-                <option key={role.id} value={role.id}>
-                  {role.title}
-                </option>
-              ))}
-            </select>
+          <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+            <span className={`hidden sm:inline font-medium ${roleTheme.accentText}`}>
+              Estilo: {roleTheme.label}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <span>Nueva sesión con:</span>
+              <select
+                aria-label="Iniciar nueva sesión con otro rol"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) onStartNewSessionWithRole(e.target.value);
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+              >
+                <option value="">Elegir rol...</option>
+                {allRoles.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.title}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
@@ -411,44 +464,64 @@ export function ChatWorkspace({
       {/* Messages Viewport */}
       <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
         {visibleMessages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-2xl flex-col justify-center py-8">
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span>Pi 3.1416</span>
-                <span aria-hidden="true">·</span>
-                <span>{activeRole.title}</span>
-                <span aria-hidden="true">·</span>
-                <span>Contexto aislado por rol</span>
-              </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
-                {messages.length === 0
-                  ? 'Inicia esta sesión o elige el rol de Pi'
-                  : `Espacio independiente para ${activeRole.title}`}
-              </h1>
-              <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300 max-w-xl">
-                {activeRole.instructions}
-              </p>
+          <div className="mx-auto flex h-full max-w-2xl flex-col justify-center py-6">
+            <div className="pi-neon-card rounded-2xl p-5 sm:p-6">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+                {heroImgFailed ? (
+                  <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-3xl font-semibold text-white">
+                    π
+                  </div>
+                ) : (
+                  <img
+                    src={PI_ASSETS.logo}
+                    alt="Agente Pi 3.1416"
+                    referrerPolicy="no-referrer"
+                    onError={() => setHeroImgFailed(true)}
+                    className="h-20 w-20 shrink-0 rounded-2xl border border-slate-200 object-cover dark:border-slate-700"
+                  />
+                )}
 
-              {messages.length === 0 && (
-                <div className="pt-1 flex flex-wrap items-center gap-2">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                    Cambiar rol inicial:
-                  </label>
-                  <select
-                    aria-label="Cambiar rol inicial de la nueva sesión"
-                    value={activeRole.id}
-                    onChange={(e) => onReplaceEmptySessionRole(e.target.value)}
-                    className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                  >
-                    {allRoles.map((role) => (
-                      <option key={role.id} value={role.id}>
-                        {role.title}
-                      </option>
-                    ))}
-                  </select>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <span>Pi 3.1416</span>
+                  <span aria-hidden="true">·</span>
+                  <span className={`font-medium ${roleTheme.accentText}`}>
+                    {activeRole.title}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{roleTheme.label}</span>
                 </div>
-              )}
+                <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
+                  {messages.length === 0
+                    ? 'Inicia esta sesión o elige el rol de Pi'
+                    : `Espacio independiente para ${activeRole.title}`}
+                </h1>
+              </div>
             </div>
+
+            <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-slate-300 max-w-xl">
+              {activeRole.instructions}
+            </p>
+
+            {messages.length === 0 && (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Cambiar rol inicial:
+                </label>
+                <select
+                  aria-label="Cambiar rol inicial de la nueva sesión"
+                  value={activeRole.id}
+                  onChange={(e) => onReplaceEmptySessionRole(e.target.value)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {allRoles.map((role) => (
+                    <option key={role.id} value={role.id}>
+                      {role.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {activeRole.starterPrompts.map((prompt) => (
@@ -456,11 +529,13 @@ export function ChatWorkspace({
                   key={prompt}
                   type="button"
                   onClick={() => onSendMessage(prompt, 'text')}
-                  className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 text-left text-xs leading-relaxed text-slate-700 transition-colors hover:border-blue-300 hover:bg-white dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-blue-800 dark:hover:bg-slate-900"
+                  className={`pi-neon-subtle rounded-lg p-3.5 text-left text-xs leading-relaxed text-slate-700 transition-transform hover:-translate-y-0.5 dark:text-slate-200 ${roleTheme.starterCardHover}`}
                 >
                   {prompt}
                 </button>
               ))}
+            </div>
+
             </div>
 
             <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
@@ -580,7 +655,7 @@ export function ChatWorkspace({
                             ? onStopSpeaking()
                             : onSpeakMessage(msg.content, msg.id)
                         }
-                        className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                        className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
                       >
                         {isCurrentlySpeaking ? (
                           <VolumeX className="h-3 w-3 text-amber-600" />
@@ -588,6 +663,9 @@ export function ChatWorkspace({
                           <Volume2 className="h-3 w-3" />
                         )}
                         <span>{isCurrentlySpeaking ? 'Detener' : 'Escuchar'}</span>
+                        {isCurrentlySpeaking && (
+                          <VoiceWaveform levels={audioLevels} mode="speaking" compact />
+                        )}
                       </button>
 
                       <button
@@ -614,6 +692,13 @@ export function ChatWorkspace({
         )}
       </div>
 
+      {/* Self-Learning Memory Notice */}
+      {learnedNotice && (
+        <div className="border-t border-emerald-200 bg-emerald-50/80 px-4 py-1.5 text-xs text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300">
+          {learnedNotice}
+        </div>
+      )}
+
       {/* Error Banners */}
       {(streamError || voiceError) && (
         <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300">
@@ -621,24 +706,69 @@ export function ChatWorkspace({
         </div>
       )}
 
-      {/* Voice Live Transcript Indicator */}
+      {/* Voice Live Transcript Waveform Banner */}
       {(isListening || isTranscribingFallback || interimTranscript) && (
-        <div className="border-t border-blue-200 bg-blue-50/80 px-4 py-2 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/40 dark:text-blue-200">
-          <span className="font-medium">
-            {isTranscribingFallback
-              ? 'Transcribiendo audio...'
-              : 'Escuchando por voz: '}
-          </span>
-          {interimTranscript && <span className="italic">{interimTranscript}</span>}
+        <div className="px-4 py-2 sm:px-6">
+          <div className="pi-neon-card mx-auto flex max-w-3xl items-center justify-between gap-4 rounded-xl px-4 py-2.5 text-xs">
+            <div className="flex min-w-0 items-center gap-3">
+              <VoiceWaveform
+                levels={audioLevels}
+                mode={isTranscribingFallback ? 'transcribing' : 'listening'}
+              />
+              <div className="min-w-0">
+                <p className="font-medium text-slate-900 dark:text-white">
+                  {isTranscribingFallback
+                    ? 'Transcribiendo audio con Pi...'
+                    : 'Escuchando comandos de voz en tiempo real'}
+                </p>
+                {interimTranscript && (
+                  <p className="truncate italic text-slate-600 dark:text-cyan-300">
+                    “{interimTranscript}”
+                  </p>
+                )}
+              </div>
+            </div>
+            {isListening && (
+              <button
+                type="button"
+                onClick={onToggleListening}
+                className="rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700 whitespace-nowrap shrink-0"
+              >
+                Detener
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Voice Audio Playback Waveform Banner */}
+      {isSpeaking && !isListening && (
+        <div className="px-4 py-2 sm:px-6">
+          <div className="pi-neon-card mx-auto flex max-w-3xl items-center justify-between gap-4 rounded-xl px-4 py-2 text-xs">
+            <div className="flex items-center gap-3">
+              <VoiceWaveform levels={audioLevels} mode="speaking" />
+              <span className="font-medium text-slate-900 dark:text-white">
+                Reproduciendo respuesta de Pi en voz alta...
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onStopSpeaking}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
+            >
+              <VolumeX className="h-3.5 w-3.5 text-amber-600" />
+              <span>Silenciar</span>
+            </button>
+          </div>
         </div>
       )}
 
       {/* Composer */}
       <form
         onSubmit={handleSubmit}
-        className="border-t border-slate-200 bg-white p-3 sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-900"
+        className="border-t border-slate-200 bg-white/95 p-3 sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-slate-50/50 p-2 focus-within:border-blue-600 dark:border-slate-800 dark:bg-slate-950">
+        <div className={`pi-neon-card mx-auto max-w-3xl rounded-xl p-2 ${roleTheme.focusRing}`}>
           <textarea
             ref={textareaRef}
             rows={2}
@@ -706,7 +836,7 @@ export function ChatWorkspace({
               <button
                 type="submit"
                 disabled={!draft.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-40 whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 ${roleTheme.primaryButton}`}
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>Enviar</span>

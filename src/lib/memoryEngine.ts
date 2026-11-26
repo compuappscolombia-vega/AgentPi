@@ -47,11 +47,13 @@ export function retrieveRelevantMemories(
     const ageDays = Math.max(0, (now - mem.lastUsedAt) / (1000 * 60 * 60 * 24));
     const recencyBoost = 1 / (1 + ageDays * 0.08);
     const importanceBoost = mem.importance * 0.6;
+    const reinforcementBoost = Math.min(3, (mem.reinforcements || 1) * 0.45);
     const pinnedBoost = mem.pinned ? 5 : 0;
     const roleMatchBoost =
       activeRoleTitle && mem.sourceRole.toLowerCase() === activeRoleTitle.toLowerCase() ? 0.9 : 0;
 
-    const score = overlap + recencyBoost + importanceBoost + pinnedBoost + roleMatchBoost;
+    const score =
+      overlap + recencyBoost + importanceBoost + reinforcementBoost + pinnedBoost + roleMatchBoost;
     return { mem, score };
   });
 
@@ -59,11 +61,18 @@ export function retrieveRelevantMemories(
   return scored.slice(0, maxCount).map((entry) => entry.mem);
 }
 
-export function deduplicateMemories(
+export interface MergeMemoryResult {
+  nextMemories: MemoryItem[];
+  addedCount: number;
+  reinforcedCount: number;
+}
+
+export function mergeLearnedMemories(
   existing: MemoryItem[],
   candidates: Array<{ content: string; category: string; importance: number }>,
   sourceRole: string,
-): MemoryItem[] {
+  origin: 'auto' | 'manual' = 'auto',
+): MergeMemoryResult {
   const validCategories: Set<MemoryCategory> = new Set([
     'preferencias',
     'conocimiento',
@@ -71,37 +80,56 @@ export function deduplicateMemories(
     'adaptacion',
   ]);
 
-  const normalizedExisting = existing.map((m) => normalizeText(m.content));
-  const additions: MemoryItem[] = [];
   const now = Date.now();
+  const working = existing.map((m) => ({ ...m }));
+  let addedCount = 0;
+  let reinforcedCount = 0;
 
   for (const cand of candidates) {
     const cleanContent = cand.content.trim();
     if (!cleanContent || cleanContent.length < 6) continue;
     const norm = normalizeText(cleanContent);
 
-    const isDuplicate = normalizedExisting.some(
-      (ex) => ex === norm || ex.includes(norm) || norm.includes(ex),
-    );
-    if (isDuplicate) continue;
+    const matchIndex = working.findIndex((ex) => {
+      const exNorm = normalizeText(ex.content);
+      return exNorm === norm || exNorm.includes(norm) || norm.includes(exNorm);
+    });
+
+    if (matchIndex >= 0) {
+      const prev = working[matchIndex];
+      working[matchIndex] = {
+        ...prev,
+        reinforcements: (prev.reinforcements || 1) + 1,
+        importance: Math.min(5, Math.max(prev.importance, Math.round(cand.importance || 3))),
+        lastUsedAt: now,
+      };
+      reinforcedCount += 1;
+      continue;
+    }
 
     const rawCat = cand.category?.toLowerCase().trim() as MemoryCategory;
     const category: MemoryCategory = validCategories.has(rawCat) ? rawCat : 'conocimiento';
 
-    normalizedExisting.push(norm);
-    additions.push({
+    working.unshift({
       id: `mem_${now}_${Math.random().toString(36).slice(2, 7)}`,
       content: cleanContent,
       category,
       importance: Math.min(5, Math.max(1, Math.round(cand.importance || 3))),
       pinned: false,
       sourceRole,
+      origin,
+      reinforcements: 1,
       createdAt: now,
       lastUsedAt: now,
     });
+    addedCount += 1;
   }
 
-  return additions;
+  return {
+    nextMemories: working,
+    addedCount,
+    reinforcedCount,
+  };
 }
 
 export type LocalCommand =

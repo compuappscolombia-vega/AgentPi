@@ -3,10 +3,16 @@ import type { PiLocalSnapshot } from '../types/pi';
 const DB_NAME = 'pi_31416_local_vault';
 const DB_VERSION = 1;
 const STORE_NAME = 'vault';
-const SNAPSHOT_KEY = 'primary_snapshot';
-const ENCRYPTED_KEY = 'encrypted_snapshot';
-const FALLBACK_LS_KEY = 'pi_31416_fallback_snapshot';
-const FALLBACK_ENC_KEY = 'pi_31416_encrypted_snapshot';
+
+function getKeys(scopeId?: string | null) {
+  const scope = scopeId ? `user_${scopeId}` : 'guest';
+  return {
+    snapshotKey: `primary_snapshot_${scope}`,
+    encryptedKey: `encrypted_snapshot_${scope}`,
+    fallbackLsKey: `pi_31416_fallback_snapshot_${scope}`,
+    fallbackEncKey: `pi_31416_encrypted_snapshot_${scope}`,
+  };
+}
 
 export interface EncryptedEnvelope {
   encrypted: true;
@@ -34,7 +40,7 @@ function openVaultDB(): Promise<IDBDatabase> {
   });
 }
 
-async function idbGet<T>(key: string): Promise<T | null> {
+async function idbGet<T>(key: string, fallbackLsKey: string): Promise<T | null> {
   try {
     const db = await openVaultDB();
     return await new Promise<T | null>((resolve, reject) => {
@@ -45,7 +51,7 @@ async function idbGet<T>(key: string): Promise<T | null> {
       req.onerror = () => reject(req.error);
     });
   } catch {
-    const raw = localStorage.getItem(key === ENCRYPTED_KEY ? FALLBACK_ENC_KEY : FALLBACK_LS_KEY);
+    const raw = localStorage.getItem(fallbackLsKey);
     if (!raw) return null;
     try {
       return JSON.parse(raw) as T;
@@ -55,7 +61,7 @@ async function idbGet<T>(key: string): Promise<T | null> {
   }
 }
 
-async function idbSet<T>(key: string, value: T): Promise<void> {
+async function idbSet<T>(key: string, value: T, fallbackLsKey: string): Promise<void> {
   try {
     const db = await openVaultDB();
     await new Promise<void>((resolve, reject) => {
@@ -66,12 +72,11 @@ async function idbSet<T>(key: string, value: T): Promise<void> {
       req.onerror = () => reject(req.error);
     });
   } catch {
-    const lsKey = key === ENCRYPTED_KEY ? FALLBACK_ENC_KEY : FALLBACK_LS_KEY;
-    localStorage.setItem(lsKey, JSON.stringify(value));
+    localStorage.setItem(fallbackLsKey, JSON.stringify(value));
   }
 }
 
-async function idbDelete(key: string): Promise<void> {
+async function idbDelete(key: string, fallbackLsKey: string): Promise<void> {
   try {
     const db = await openVaultDB();
     await new Promise<void>((resolve, reject) => {
@@ -84,26 +89,70 @@ async function idbDelete(key: string): Promise<void> {
   } catch {
     // ignore
   }
-  localStorage.removeItem(key === ENCRYPTED_KEY ? FALLBACK_ENC_KEY : FALLBACK_LS_KEY);
+  localStorage.removeItem(fallbackLsKey);
 }
 
-export async function loadPlainSnapshot(): Promise<PiLocalSnapshot | null> {
-  return idbGet<PiLocalSnapshot>(SNAPSHOT_KEY);
+export function savePlainSnapshotSyncMirror(
+  snapshot: PiLocalSnapshot,
+  scopeId?: string | null,
+): void {
+  try {
+    const { fallbackLsKey } = getKeys(scopeId);
+    localStorage.setItem(fallbackLsKey, JSON.stringify(snapshot));
+  } catch {
+    // ignore quota errors
+  }
 }
 
-export async function savePlainSnapshot(snapshot: PiLocalSnapshot): Promise<void> {
-  await idbSet(SNAPSHOT_KEY, snapshot);
+export async function loadPlainSnapshot(
+  scopeId?: string | null,
+): Promise<PiLocalSnapshot | null> {
+  const { snapshotKey, fallbackLsKey } = getKeys(scopeId);
+  let idbSnap = await idbGet<PiLocalSnapshot>(snapshotKey, fallbackLsKey);
+
+  // Migrate legacy unscoped guest snapshot on first load
+  if (!idbSnap && !scopeId) {
+    idbSnap = await idbGet<PiLocalSnapshot>('primary_snapshot', 'pi_31416_fallback_snapshot');
+  }
+
+  let lsSnap: PiLocalSnapshot | null = null;
+  try {
+    const raw =
+      localStorage.getItem(fallbackLsKey) ||
+      (!scopeId ? localStorage.getItem('pi_31416_fallback_snapshot') : null);
+    if (raw) lsSnap = JSON.parse(raw) as PiLocalSnapshot;
+  } catch {
+    lsSnap = null;
+  }
+
+  if (idbSnap && lsSnap) {
+    return (lsSnap.exportedAt || 0) > (idbSnap.exportedAt || 0) ? lsSnap : idbSnap;
+  }
+  return idbSnap || lsSnap;
 }
 
-export async function loadEncryptedEnvelope(): Promise<EncryptedEnvelope | null> {
-  return idbGet<EncryptedEnvelope>(ENCRYPTED_KEY);
+export async function savePlainSnapshot(
+  snapshot: PiLocalSnapshot,
+  scopeId?: string | null,
+): Promise<void> {
+  const { snapshotKey, fallbackLsKey } = getKeys(scopeId);
+  savePlainSnapshotSyncMirror(snapshot, scopeId);
+  await idbSet(snapshotKey, snapshot, fallbackLsKey);
 }
 
-export async function clearAllLocalVault(): Promise<void> {
-  await idbDelete(SNAPSHOT_KEY);
-  await idbDelete(ENCRYPTED_KEY);
-  localStorage.removeItem(FALLBACK_LS_KEY);
-  localStorage.removeItem(FALLBACK_ENC_KEY);
+export async function loadEncryptedEnvelope(
+  scopeId?: string | null,
+): Promise<EncryptedEnvelope | null> {
+  const { encryptedKey, fallbackEncKey } = getKeys(scopeId);
+  return idbGet<EncryptedEnvelope>(encryptedKey, fallbackEncKey);
+}
+
+export async function clearAllLocalVault(scopeId?: string | null): Promise<void> {
+  const { snapshotKey, encryptedKey, fallbackLsKey, fallbackEncKey } = getKeys(scopeId);
+  await idbDelete(snapshotKey, fallbackLsKey);
+  await idbDelete(encryptedKey, fallbackEncKey);
+  localStorage.removeItem(fallbackLsKey);
+  localStorage.removeItem(fallbackEncKey);
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -188,20 +237,27 @@ export async function decryptSnapshotLocally(
 export async function lockVaultWithPassphrase(
   snapshot: PiLocalSnapshot,
   passphrase: string,
+  scopeId?: string | null,
 ): Promise<void> {
+  const { snapshotKey, encryptedKey, fallbackLsKey, fallbackEncKey } = getKeys(scopeId);
   const envelope = await encryptSnapshotLocally(snapshot, passphrase);
-  await idbSet(ENCRYPTED_KEY, envelope);
-  await idbDelete(SNAPSHOT_KEY);
+  await idbSet(encryptedKey, envelope, fallbackEncKey);
+  await idbDelete(snapshotKey, fallbackLsKey);
+  localStorage.removeItem(fallbackLsKey);
 }
 
-export async function unlockVaultWithPassphrase(passphrase: string): Promise<PiLocalSnapshot> {
-  const envelope = await loadEncryptedEnvelope();
+export async function unlockVaultWithPassphrase(
+  passphrase: string,
+  scopeId?: string | null,
+): Promise<PiLocalSnapshot> {
+  const { encryptedKey, fallbackEncKey } = getKeys(scopeId);
+  const envelope = await loadEncryptedEnvelope(scopeId);
   if (!envelope) {
     throw new Error('No hay bóveda cifrada almacenada.');
   }
   const snapshot = await decryptSnapshotLocally(envelope, passphrase);
-  await savePlainSnapshot(snapshot);
-  await idbDelete(ENCRYPTED_KEY);
+  await savePlainSnapshot(snapshot, scopeId);
+  await idbDelete(encryptedKey, fallbackEncKey);
   return snapshot;
 }
 

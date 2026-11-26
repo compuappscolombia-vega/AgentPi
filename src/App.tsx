@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
+import { ManualView } from './components/ManualView';
 import { MemoryView } from './components/MemoryView';
-import { PrivacyView } from './components/PrivacyView';
+import { ProfileAuthView } from './components/ProfileAuthView';
 import { RolesView } from './components/RolesView';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -10,19 +11,28 @@ import { VaultLockScreen } from './components/VaultLockScreen';
 import { DEFAULT_CONFIG, DEFAULT_ROLES } from './data/presetRoles';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
 import {
+  getActiveProfile,
+  loginLocalAccount,
+  logoutLocalAccount,
+  registerLocalAccount,
+  updateLocalProfileMetadata,
+} from './lib/localAuth';
+import {
   clearAllLocalVault,
   estimateSnapshotSizeKB,
   loadEncryptedEnvelope,
   loadPlainSnapshot,
   lockVaultWithPassphrase,
   savePlainSnapshot,
+  savePlainSnapshotSyncMirror,
   unlockVaultWithPassphrase,
 } from './lib/localVault';
 import {
-  deduplicateMemories,
+  mergeLearnedMemories,
   parseLocalCommand,
   retrieveRelevantMemories,
 } from './lib/memoryEngine';
+import { getRoleVisualTheme } from './lib/roleTheme';
 import { detectMessageSentiment } from './lib/sentimentEngine';
 import type {
   AgentRole,
@@ -32,6 +42,7 @@ import type {
   MemoryItem,
   PiControlConfig,
   PiLocalSnapshot,
+  UserProfile,
   WorkspaceView,
 } from './types/pi';
 
@@ -70,6 +81,9 @@ function normalizeSessions(
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [isLocked, setIsLocked] = useState(false);
+  const [activeUser, setActiveUser] = useState<UserProfile | null>(() =>
+    getActiveProfile(),
+  );
 
   const [activeView, setActiveView] = useState<WorkspaceView>('chat');
   const [roles, setRoles] = useState<AgentRole[]>(DEFAULT_ROLES);
@@ -85,41 +99,69 @@ export default function App() {
   const [streamError, setStreamError] = useState<string | null>(null);
   const [lastUsedMemories, setLastUsedMemories] = useState<MemoryItem[]>([]);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [voiceDraft, setVoiceDraft] = useState<{ id: number; text: string } | null>(null);
   const [roleLimitNotice, setRoleLimitNotice] = useState<string | null>(null);
+  const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const scopeId = activeUser?.id ?? null;
 
-  // Hydrate from 100% local IndexedDB vault
+  const hydrateVaultForScope = useCallback(
+    async (
+      targetScopeId: string | null,
+      fallbackTheme?: 'light' | 'dark',
+    ) => {
+      const encrypted = await loadEncryptedEnvelope(targetScopeId);
+      if (encrypted) {
+        setIsLocked(true);
+        return;
+      }
+
+      setIsLocked(false);
+      const saved = await loadPlainSnapshot(targetScopeId);
+      if (saved) {
+        const loadedRoles = saved.roles?.length ? saved.roles : DEFAULT_ROLES;
+        const loadedConfig = { ...DEFAULT_CONFIG, ...saved.config };
+        const loadedSessions = saved.sessions?.length
+          ? normalizeSessions(saved.sessions, loadedRoles[0])
+          : [createEmptySession(loadedRoles[0])];
+        setRoles(loadedRoles);
+        setActiveRoleId(saved.activeRoleId || loadedRoles[0].id);
+        setMemories(saved.memories || []);
+        setSessions(loadedSessions);
+        setActiveSessionId(saved.activeSessionId || loadedSessions[0].id);
+        setConfig(loadedConfig);
+      } else {
+        const initialSession = createEmptySession(DEFAULT_ROLES[0]);
+        setRoles(DEFAULT_ROLES);
+        setActiveRoleId(DEFAULT_ROLES[0].id);
+        setMemories([]);
+        setSessions([initialSession]);
+        setActiveSessionId(initialSession.id);
+        setConfig({
+          ...DEFAULT_CONFIG,
+          ...(fallbackTheme ? { theme: fallbackTheme } : {}),
+        });
+      }
+      setLastUsedMemories([]);
+      setRoleLimitNotice(null);
+      setStreamError(null);
+    },
+    [],
+  );
+
+  // Hydrate initial active scope (user profile or local guest) from IndexedDB vault
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const encrypted = await loadEncryptedEnvelope();
-        if (encrypted) {
-          if (active) {
-            setIsLocked(true);
-            setBooting(false);
-          }
-          return;
-        }
-        const saved = await loadPlainSnapshot();
-        if (saved && active) {
-          const loadedRoles = saved.roles?.length ? saved.roles : DEFAULT_ROLES;
-          const loadedConfig = { ...DEFAULT_CONFIG, ...saved.config };
-          const loadedSessions = saved.sessions?.length
-            ? normalizeSessions(saved.sessions, loadedRoles[0])
-            : [createEmptySession(loadedRoles[0])];
-          setRoles(loadedRoles);
-          setActiveRoleId(saved.activeRoleId || loadedRoles[0].id);
-          setMemories(saved.memories || []);
-          setSessions(loadedSessions);
-          setActiveSessionId(saved.activeSessionId || loadedSessions[0].id);
-          setConfig(loadedConfig);
-        } else if (active) {
-          const initialSession = createEmptySession(DEFAULT_ROLES[0]);
-          setSessions([initialSession]);
-          setActiveSessionId(initialSession.id);
+        const initialUser = getActiveProfile();
+        if (active) {
+          await hydrateVaultForScope(
+            initialUser?.id ?? null,
+            initialUser?.preferredTheme,
+          );
         }
       } finally {
         if (active) setBooting(false);
@@ -128,7 +170,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [hydrateVaultForScope]);
 
   // Sync Tailwind dark mode class
   useEffect(() => {
@@ -148,19 +190,37 @@ export default function App() {
     };
   }, [activeRoleId, activeSessionId, config, memories, roles, sessions]);
 
-  // Persist locally on every state update once booted & unlocked
+  // Persist locally immediately via sync mirror + scoped IndexedDB, plus flush on unload
   useEffect(() => {
     if (booting || isLocked || !activeSessionId) return;
+    const snap = buildSnapshot();
+    savePlainSnapshotSyncMirror(snap, scopeId);
     const timer = window.setTimeout(() => {
-      void savePlainSnapshot(buildSnapshot());
-    }, 150);
+      void savePlainSnapshot(snap, scopeId);
+    }, 80);
     return () => window.clearTimeout(timer);
-  }, [booting, isLocked, activeSessionId, buildSnapshot]);
+  }, [booting, isLocked, activeSessionId, buildSnapshot, scopeId]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (!booting && !isLocked && activeSessionId) {
+        savePlainSnapshotSyncMirror(buildSnapshot(), scopeId);
+      }
+    };
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', flush);
+    };
+  }, [booting, isLocked, activeSessionId, buildSnapshot, scopeId]);
 
   const activeRole = useMemo(
     () => roles.find((r) => r.id === activeRoleId) || roles[0],
     [roles, activeRoleId],
   );
+
+  const roleTheme = useMemo(() => getRoleVisualTheme(activeRole), [activeRole]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
@@ -172,9 +232,89 @@ export default function App() {
     [buildSnapshot],
   );
 
-  const updateConfig = useCallback((patch: Partial<PiControlConfig>) => {
-    setConfig((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const updateConfig = useCallback(
+    (patch: Partial<PiControlConfig>) => {
+      setConfig((prev) => ({ ...prev, ...patch }));
+      if (patch.theme && activeUser) {
+        const updated = updateLocalProfileMetadata(activeUser.id, {
+          preferredTheme: patch.theme,
+        });
+        if (updated) setActiveUser(updated);
+      }
+    },
+    [activeUser],
+  );
+
+  const handleLogin = useCallback(
+    async (input: { email: string; password: string }) => {
+      if (!booting && !isLocked && activeSessionId) {
+        await savePlainSnapshot(buildSnapshot(), scopeId);
+      }
+      const profile = await loginLocalAccount(input);
+      setActiveUser(profile);
+      await hydrateVaultForScope(profile.id, profile.preferredTheme);
+    },
+    [activeSessionId, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId],
+  );
+
+  const handleRegister = useCallback(
+    async (input: {
+      name: string;
+      email: string;
+      password: string;
+      bio: string;
+      preferredTheme: 'light' | 'dark';
+      migrateGuestData: boolean;
+    }) => {
+      const currentSnapshot = buildSnapshot();
+      const profile = await registerLocalAccount({
+        name: input.name,
+        email: input.email,
+        password: input.password,
+        bio: input.bio,
+        preferredTheme: input.preferredTheme,
+      });
+
+      if (input.migrateGuestData) {
+        const migrated: PiLocalSnapshot = {
+          ...currentSnapshot,
+          exportedAt: Date.now(),
+          config: {
+            ...currentSnapshot.config,
+            theme: input.preferredTheme,
+          },
+        };
+        await savePlainSnapshot(migrated, profile.id);
+      }
+
+      setActiveUser(profile);
+      await hydrateVaultForScope(profile.id, input.preferredTheme);
+    },
+    [buildSnapshot, hydrateVaultForScope],
+  );
+
+  const handleUpdateProfile = useCallback(
+    (patch: Partial<Pick<UserProfile, 'name' | 'bio' | 'preferredTheme'>>) => {
+      if (!activeUser) return;
+      const updated = updateLocalProfileMetadata(activeUser.id, patch);
+      if (updated) {
+        setActiveUser(updated);
+        if (patch.preferredTheme) {
+          setConfig((prev) => ({ ...prev, theme: patch.preferredTheme! }));
+        }
+      }
+    },
+    [activeUser],
+  );
+
+  const handleLogout = useCallback(async () => {
+    if (!booting && !isLocked && activeSessionId) {
+      await savePlainSnapshot(buildSnapshot(), scopeId);
+    }
+    logoutLocalAccount();
+    setActiveUser(null);
+    await hydrateVaultForScope(null);
+  }, [activeSessionId, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId]);
 
   const updateActiveRole = useCallback(
     (patch: Partial<AgentRole>) => {
@@ -329,16 +469,17 @@ export default function App() {
 
   const addManualMemory = useCallback(
     (content: string, category: MemoryCategory = 'conocimiento', importance = 4) => {
-      const additions = deduplicateMemories(
-        memories,
-        [{ content, category, importance }],
-        activeRole.title,
-      );
-      if (additions.length > 0) {
-        setMemories((prev) => [...additions, ...prev]);
-      }
+      setMemories((prev) => {
+        const { nextMemories } = mergeLearnedMemories(
+          prev,
+          [{ content, category, importance }],
+          activeRole.title,
+          'manual',
+        );
+        return nextMemories;
+      });
     },
-    [activeRole.title, memories],
+    [activeRole.title],
   );
 
   const handleNewSession = useCallback(
@@ -651,7 +792,7 @@ export default function App() {
           voice.speakText(accumulated, assistantMsgId);
         }
 
-        // Background local memory extraction
+        // Background self-learning memory extraction & reinforcement
         if (config.autoLearnMemory && accumulated.length > 15) {
           void fetch('/api/pi/extract-memory', {
             method: 'POST',
@@ -666,12 +807,24 @@ export default function App() {
             .then((data: { memories?: Array<{ content: string; category: string; importance: number }> }) => {
               if (Array.isArray(data.memories) && data.memories.length > 0) {
                 setMemories((prev) => {
-                  const additions = deduplicateMemories(
+                  const merged = mergeLearnedMemories(
                     prev,
                     data.memories || [],
                     activeRole.title,
+                    'auto',
                   );
-                  return additions.length > 0 ? [...additions, ...prev] : prev;
+                  if (merged.addedCount > 0 || merged.reinforcedCount > 0) {
+                    const parts: string[] = [];
+                    if (merged.addedCount > 0) {
+                      parts.push(`${merged.addedCount} nuevo(s)`);
+                    }
+                    if (merged.reinforcedCount > 0) {
+                      parts.push(`${merged.reinforcedCount} reforzado(s)`);
+                    }
+                    setLearnedNotice(`Auto-aprendizaje local: ${parts.join(' · ')}.`);
+                    window.setTimeout(() => setLearnedNotice(null), 4000);
+                  }
+                  return merged.nextMemories;
                 });
               }
             })
@@ -742,7 +895,7 @@ export default function App() {
     return (
       <VaultLockScreen
         onUnlock={async (passphrase) => {
-          const restored = await unlockVaultWithPassphrase(passphrase);
+          const restored = await unlockVaultWithPassphrase(passphrase, scopeId);
           const loadedRoles = restored.roles?.length ? restored.roles : DEFAULT_ROLES;
           const loadedSessions = restored.sessions?.length
             ? normalizeSessions(restored.sessions, loadedRoles[0])
@@ -756,7 +909,7 @@ export default function App() {
           setIsLocked(false);
         }}
         onResetVault={async () => {
-          await clearAllLocalVault();
+          await clearAllLocalVault(scopeId);
           const fresh = createEmptySession(DEFAULT_ROLES[0]);
           setRoles(DEFAULT_ROLES);
           setActiveRoleId(DEFAULT_ROLES[0].id);
@@ -774,12 +927,14 @@ export default function App() {
     <div className="flex h-screen flex-col overflow-hidden bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <TopBar
         activeView={activeView}
+        accentBarClass={roleTheme.accentBar}
         onSelectView={setActiveView}
         onNewSession={() => handleNewSession()}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <Sidebar
+          activeUser={activeUser}
           activeRole={activeRole}
           sessions={sessions}
           activeSessionId={activeSession.id}
@@ -794,6 +949,74 @@ export default function App() {
           onNavigateView={setActiveView}
         />
 
+        {mobileSessionsOpen && (
+          <div className="fixed inset-0 z-40 flex bg-slate-900/40 lg:hidden">
+            <div className="flex h-full w-72 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex h-12 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+                <span className="font-display text-sm font-semibold">Sesiones locales</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileSessionsOpen(false)}
+                  className="text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400"
+                >
+                  Cerrar
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {[...sessions]
+                  .sort((a, b) => b.updatedAt - a.updatedAt)
+                  .map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        handleSelectSession(s.id);
+                        setMobileSessionsOpen(false);
+                      }}
+                      className={`w-full rounded-md px-3 py-2 text-left text-xs ${
+                        s.id === activeSession.id
+                          ? 'bg-slate-100 font-medium text-slate-900 dark:bg-slate-800 dark:text-white'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <p className="truncate">{s.title}</p>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
+                        {s.roleTitle} · {(s.roleIds?.length || 1)}/5 roles
+                      </p>
+                    </button>
+                  ))}
+              </div>
+              <div className="border-t border-slate-200 p-3 space-y-2 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('profile');
+                    setMobileSessionsOpen(false);
+                  }}
+                  className="pi-neon-subtle w-full rounded-md px-3 py-1.5 text-left text-xs font-medium text-slate-800 dark:text-slate-100"
+                >
+                  {activeUser ? `Perfil: ${activeUser.name}` : 'Invitado · Iniciar sesión'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateConfig({ theme: config.theme === 'dark' ? 'light' : 'dark' })
+                  }
+                  className="pi-neon-subtle w-full rounded-md px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100"
+                >
+                  {config.theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Cerrar menú"
+              onClick={() => setMobileSessionsOpen(false)}
+              className="flex-1"
+            />
+          </div>
+        )}
+
         <main className="flex min-w-0 flex-1 overflow-hidden">
           {activeView === 'chat' && (
             <>
@@ -806,12 +1029,14 @@ export default function App() {
                 isStreaming={isStreaming}
                 streamError={streamError}
                 roleLimitNotice={roleLimitNotice}
+                learnedNotice={learnedNotice}
                 isListening={voice.isListening}
                 isTranscribingFallback={voice.isTranscribingFallback}
                 interimTranscript={voice.interimTranscript}
                 isSpeaking={voice.isSpeaking}
                 speakingMessageId={voice.speakingMessageId}
                 voiceError={voice.voiceError}
+                audioLevels={voice.audioLevels}
                 voiceDraft={voiceDraft}
                 onSendMessage={handleSendMessage}
                 onStopStreaming={handleStopStreaming}
@@ -834,6 +1059,7 @@ export default function App() {
                     updateConfig({ controlPanelOpen: !config.controlPanelOpen });
                   }
                 }}
+                onOpenMobileSessions={() => setMobileSessionsOpen(true)}
               />
 
               {config.controlPanelOpen && (
@@ -919,12 +1145,21 @@ export default function App() {
             />
           )}
 
-          {activeView === 'privacy' && (
-            <PrivacyView
+          {activeView === 'manual' && <ManualView />}
+
+          {activeView === 'profile' && (
+            <ProfileAuthView
+              key={activeUser?.id ?? 'guest'}
+              activeUser={activeUser}
+              theme={config.theme}
               storageKB={storageKB}
               sessionsCount={sessions.length}
               memoriesCount={memories.length}
               rolesCount={roles.length}
+              onLogin={handleLogin}
+              onRegister={handleRegister}
+              onUpdateProfile={handleUpdateProfile}
+              onLogout={handleLogout}
               onExportSnapshot={buildSnapshot}
               onImportSnapshot={async (snapshot) => {
                 const loadedRoles = snapshot.roles?.length
@@ -939,14 +1174,14 @@ export default function App() {
                 setSessions(loadedSessions);
                 setActiveSessionId(snapshot.activeSessionId || loadedSessions[0].id);
                 setConfig({ ...DEFAULT_CONFIG, ...snapshot.config });
-                await savePlainSnapshot(snapshot);
+                await savePlainSnapshot(snapshot, scopeId);
               }}
               onLockWithPassphrase={async (passphrase) => {
-                await lockVaultWithPassphrase(buildSnapshot(), passphrase);
+                await lockVaultWithPassphrase(buildSnapshot(), passphrase, scopeId);
                 setIsLocked(true);
               }}
               onWipeAllData={async () => {
-                await clearAllLocalVault();
+                await clearAllLocalVault(scopeId);
                 const fresh = createEmptySession(DEFAULT_ROLES[0]);
                 setRoles(DEFAULT_ROLES);
                 setActiveRoleId(DEFAULT_ROLES[0].id);

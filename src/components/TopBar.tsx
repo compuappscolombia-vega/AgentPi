@@ -1,7 +1,10 @@
+import { useState } from 'react';
+import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import type { WorkspaceView } from '../types/pi';
 
 interface TopBarProps {
   activeView: WorkspaceView;
+  accentBarClass: string;
   onSelectView: (view: WorkspaceView) => void;
   onNewSession: () => void;
 }
@@ -10,31 +13,52 @@ const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
   { id: 'chat', label: 'Conversación' },
   { id: 'roles', label: 'Roles' },
   { id: 'memory', label: 'Memoria' },
-  { id: 'privacy', label: 'Privacidad' },
+  { id: 'manual', label: 'Manual' },
+  { id: 'profile', label: 'Perfil' },
 ];
 
-export function TopBar({ activeView, onSelectView, onNewSession }: TopBarProps) {
+export function TopBar({
+  activeView,
+  accentBarClass,
+  onSelectView,
+  onNewSession,
+}: TopBarProps) {
+  const [logoError, setLogoError] = useState(false);
+
   return (
-    <header className="h-14 shrink-0 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex h-full items-center justify-between gap-8">
-        {/* Zone 1: Single-line brand mark */}
+    <header className="shrink-0 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex h-14 items-center justify-between gap-8">
+        {/* Zone 1: Single-line brand mark with 3D photographic Agent(π) icon */}
         <button
           type="button"
           onClick={() => onSelectView('chat')}
           className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
         >
-          <span
-            aria-hidden="true"
-            className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-sm font-semibold text-white dark:bg-blue-600"
-          >
-            π
-          </span>
+          {logoError ? (
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-sm font-semibold text-white dark:bg-blue-600"
+            >
+              π
+            </span>
+          ) : (
+            <img
+              src={PI_ASSETS.logo}
+              alt="Logo 3D del Agente Pi"
+              referrerPolicy="no-referrer"
+              onError={() => setLogoError(true)}
+              className="h-8 w-8 rounded-lg border border-slate-300/70 object-cover dark:border-slate-700"
+            />
+          )}
           <span className="font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-            Pi <span className="font-mono text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums">3.1416</span>
+            Pi{' '}
+            <span className="font-mono text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+              3.1416
+            </span>
           </span>
         </button>
 
-        {/* Zone 2: 4 single-line text navigation links */}
+        {/* Zone 2: 5 concise single-line text navigation links */}
         <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-6">
           {NAV_ITEMS.map((item) => {
             const active = activeView === item.id;
@@ -53,7 +77,7 @@ export function TopBar({ activeView, onSelectView, onNewSession }: TopBarProps) 
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-0.5 bg-blue-600 dark:bg-blue-500"
+                    className={`absolute inset-x-0 bottom-0 h-0.5 ${accentBarClass}`}
                   />
                 )}
               </button>
@@ -76,7 +100,7 @@ export function TopBar({ activeView, onSelectView, onNewSession }: TopBarProps) 
       {/* Mobile navigation strip */}
       <nav
         aria-label="Navegación móvil"
-        className="flex md:hidden items-center justify-between border-t border-slate-200 bg-white -mx-4 px-4 py-1.5 dark:border-slate-800 dark:bg-slate-900"
+        className="flex md:hidden items-center justify-between border-t border-slate-200 bg-white -mx-4 px-3 py-1.5 overflow-x-auto gap-1 dark:border-slate-800 dark:bg-slate-900"
       >
         {NAV_ITEMS.map((item) => {
           const active = activeView === item.id;

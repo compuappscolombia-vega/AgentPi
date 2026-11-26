@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
-import type { AgentRole } from '../types/pi';
+import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
+import type { AgentRole, RoleVisualStyleId } from '../types/pi';
 
 interface RolesViewProps {
   roles: AgentRole[];
@@ -26,6 +27,7 @@ export function RolesView({
   const [domain, setDomain] = useState('');
   const [instructions, setInstructions] = useState('');
   const [tone, setTone] = useState('Claro, experto y directo');
+  const [visualStyle, setVisualStyle] = useState<RoleVisualStyleId>('sapphire');
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const filtered = roles.filter((r) => {
@@ -48,6 +50,7 @@ export function RolesView({
         domain: domain.trim() || 'Personalizado',
         instructions: instructions.trim(),
         tone: tone.trim() || 'Claro y resolutivo',
+        visualStyle,
       });
       setEditingId(null);
     } else {
@@ -56,6 +59,7 @@ export function RolesView({
         domain: domain.trim() || 'Personalizado',
         instructions: instructions.trim(),
         tone: tone.trim() || 'Claro y resolutivo',
+        visualStyle,
         starterPrompts: [
           `Actúa como ${title.trim()} y dime cómo puedes ayudarme hoy`,
           `Define los principios clave de trabajo en ${domain.trim() || title.trim()}`,
@@ -68,6 +72,7 @@ export function RolesView({
     setDomain('');
     setInstructions('');
     setTone('Claro, experto y directo');
+    setVisualStyle('sapphire');
   };
 
   const startEdit = (role: AgentRole) => {
@@ -76,6 +81,7 @@ export function RolesView({
     setDomain(role.domain);
     setInstructions(role.instructions);
     setTone(role.tone);
+    setVisualStyle(resolveRoleStyleId(role));
   };
 
   return (
@@ -103,7 +109,7 @@ export function RolesView({
           {/* Role Builder Form */}
           <form
             onSubmit={handleSubmit}
-            className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900"
+            className="pi-neon-card rounded-xl p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -178,6 +184,23 @@ export function RolesView({
               />
             </label>
 
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Estilo de interfaz asignado
+              </span>
+              <select
+                value={visualStyle}
+                onChange={(e) => setVisualStyle(e.target.value as RoleVisualStyleId)}
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {(Object.keys(ROLE_THEMES) as RoleVisualStyleId[]).map((key) => (
+                  <option key={key} value={key}>
+                    {ROLE_THEMES[key].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <button
               type="submit"
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
@@ -194,15 +217,17 @@ export function RolesView({
               return (
                 <div
                   key={role.id}
-                  className={`flex flex-col justify-between rounded-xl border p-5 transition-colors ${
+                  className={`flex flex-col justify-between rounded-xl p-5 transition-colors ${
                     isActive
-                      ? 'border-blue-600 bg-white dark:border-blue-500 dark:bg-slate-900'
-                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
+                      ? 'pi-neon-card'
+                      : 'pi-neon-subtle'
                   }`}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span>{role.domain}</span>
+                      <span>
+                        {role.domain} · {ROLE_THEMES[resolveRoleStyleId(role)].label}
+                      </span>
                       {isActive && (
                         <span className="font-medium text-blue-700 dark:text-blue-400">
                           Activo

@@ -3,6 +3,7 @@ import { Download, Lock, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import type { PiLocalSnapshot } from '../types/pi';
 
 interface PrivacyViewProps {
+  embedded?: boolean;
   storageKB: number;
   sessionsCount: number;
   memoriesCount: number;
@@ -14,6 +15,7 @@ interface PrivacyViewProps {
 }
 
 export function PrivacyView({
+  embedded = false,
   storageKB,
   sessionsCount,
   memoriesCount,
@@ -78,8 +80,14 @@ export function PrivacyView({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50/50 p-4 sm:p-8 dark:bg-slate-950">
-      <div className="mx-auto max-w-4xl space-y-6">
+    <div
+      className={
+        embedded
+          ? 'space-y-6'
+          : 'flex-1 overflow-y-auto bg-slate-50/50 p-4 sm:p-8 dark:bg-slate-950'
+      }
+    >
+      <div className={embedded ? 'space-y-6' : 'mx-auto max-w-4xl space-y-6'}>
         <div className="border-b border-slate-200 pb-5 dark:border-slate-800">
           <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
             <ShieldCheck className="h-4 w-4" />
@@ -95,25 +103,25 @@ export function PrivacyView({
 
         {/* Real Local Metrics */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="pi-neon-subtle rounded-xl p-4">
             <span className="text-xs text-slate-500 dark:text-slate-400">Peso local</span>
             <p className="mt-1 font-mono text-xl font-semibold text-slate-900 dark:text-white tabular-nums">
               {storageKB} KB
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="pi-neon-subtle rounded-xl p-4">
             <span className="text-xs text-slate-500 dark:text-slate-400">Sesiones</span>
             <p className="mt-1 font-mono text-xl font-semibold text-slate-900 dark:text-white tabular-nums">
               {sessionsCount}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="pi-neon-subtle rounded-xl p-4">
             <span className="text-xs text-slate-500 dark:text-slate-400">Recuerdos</span>
             <p className="mt-1 font-mono text-xl font-semibold text-slate-900 dark:text-white tabular-nums">
               {memoriesCount}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="pi-neon-subtle rounded-xl p-4">
             <span className="text-xs text-slate-500 dark:text-slate-400">Roles</span>
             <p className="mt-1 font-mono text-xl font-semibold text-slate-900 dark:text-white tabular-nums">
               {rolesCount}
@@ -136,7 +144,7 @@ export function PrivacyView({
           {/* AES-GCM Local Vault Encryption */}
           <form
             onSubmit={handleLock}
-            className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900"
+            className="pi-neon-card rounded-xl p-5 space-y-4"
           >
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -163,7 +171,7 @@ export function PrivacyView({
           </form>
 
           {/* Portability & Secure Wipe */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="pi-neon-card rounded-xl p-5 space-y-4">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                 Portabilidad y borrado seguro

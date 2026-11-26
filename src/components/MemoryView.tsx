@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pin, Plus, Trash2 } from 'lucide-react';
+import { Pin, Plus, Search, Trash2, X } from 'lucide-react';
 import type { MemoryCategory, MemoryItem } from '../types/pi';
 
 interface MemoryViewProps {
@@ -37,12 +37,14 @@ export function MemoryView({
     const q = search.trim().toLowerCase();
     return [...memories]
       .filter((m) => (filterCat === 'all' ? true : m.category === filterCat))
-      .filter((m) =>
-        q
-          ? m.content.toLowerCase().includes(q) ||
-            m.sourceRole.toLowerCase().includes(q)
-          : true,
-      )
+      .filter((m) => {
+        if (!q) return true;
+        return (
+          m.content.toLowerCase().includes(q) ||
+          m.category.toLowerCase().includes(q) ||
+          m.sourceRole.toLowerCase().includes(q)
+        );
+      })
       .sort((a, b) => {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return b.lastUsedAt - a.lastUsedAt;
@@ -89,7 +91,7 @@ export function MemoryView({
         {/* Manual Memory Composer */}
         <form
           onSubmit={handleAdd}
-          className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+          className="pi-neon-card rounded-xl p-4"
         >
           <div className="flex flex-col sm:flex-row gap-3">
             <input
@@ -132,7 +134,7 @@ export function MemoryView({
           </div>
         </form>
 
-        {/* Filter Bar */}
+        {/* Filter & Search Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-900">
             {CATEGORIES.map((cat) => (
@@ -151,27 +153,53 @@ export function MemoryView({
             ))}
           </div>
 
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar recuerdos..."
-            className="w-full sm:w-64 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-          />
+          <div className="flex w-full sm:w-auto items-center gap-3">
+            <label className="relative flex-1 sm:w-72">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Buscar recuerdos por contenido, categoría o rol"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar por contenido o categoría..."
+                className="pi-neon-subtle w-full rounded-lg py-2 pl-8 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
+              />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="Limpiar búsqueda"
+                  onClick={() => setSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </label>
+            {(search.trim() || filterCat !== 'all') && (
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                {filtered.length}/{memories.length}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Memory Table / List */}
         {filtered.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
+          <div className="pi-neon-surface rounded-xl p-10 text-center">
             <p className="text-sm font-medium text-slate-900 dark:text-white">
               No hay recuerdos guardados en esta vista
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Conversa con Pi para que aprenda automáticamente tus preferencias o guarda un recuerdo manualmente arriba.
+              {search.trim()
+                ? 'Prueba con otro término de contenido, categoría o rol.'
+                : 'Conversa con Pi para que aprenda automáticamente tus preferencias o guarda un recuerdo manualmente arriba.'}
             </p>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white divide-y divide-slate-200 dark:border-slate-800 dark:bg-slate-900 dark:divide-slate-800">
+          <div className="pi-neon-surface overflow-hidden rounded-xl divide-y divide-slate-200 dark:divide-slate-800">
             {filtered.map((mem) => (
               <div
                 key={mem.id}
@@ -184,9 +212,19 @@ export function MemoryView({
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                     <span className="capitalize">{mem.category}</span>
                     <span aria-hidden="true">·</span>
-                    <span>Origen: {mem.sourceRole}</span>
+                    <span>{mem.origin === 'manual' ? 'Manual' : 'Auto-aprendido'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Rol: {mem.sourceRole}</span>
                     <span aria-hidden="true">·</span>
                     <span>Prioridad {mem.importance}/5</span>
+                    {(mem.reinforcements || 1) > 1 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-blue-700 dark:text-blue-400 font-medium">
+                          Reforzado {mem.reinforcements}x
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span>{new Date(mem.createdAt).toLocaleDateString()}</span>
                   </div>

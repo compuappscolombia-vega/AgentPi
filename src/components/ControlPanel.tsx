@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
 import type {
   AgentRole,
   MemoryItem,
@@ -14,6 +15,7 @@ import type {
   PiControlConfig,
   ReasoningMode,
   ResponseStyle,
+  RoleVisualStyleId,
   VoiceLanguage,
 } from '../types/pi';
 
@@ -113,6 +115,27 @@ export function ControlPanel({
                 onChange={(e) => onUpdateActiveRole({ instructions: e.target.value })}
                 className="mt-1 w-full resize-none rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
               />
+            </label>
+
+            <label className="block">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Estilo visual de interfaz
+              </span>
+              <select
+                value={resolveRoleStyleId(activeRole)}
+                onChange={(e) =>
+                  onUpdateActiveRole({
+                    visualStyle: e.target.value as RoleVisualStyleId,
+                  })
+                }
+                className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {(Object.keys(ROLE_THEMES) as RoleVisualStyleId[]).map((key) => (
+                  <option key={key} value={key}>
+                    {ROLE_THEMES[key].label}
+                  </option>
+                ))}
+              </select>
             </label>
 
             <div>
@@ -457,8 +480,16 @@ export function ControlPanel({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
-        {config.widgetOrder.map((id) => renderWidget(id))}
+      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+        {config.widgetOrder.map((id) => {
+          const widget = renderWidget(id);
+          if (!widget) return null;
+          return (
+            <div key={id} className="pi-neon-subtle rounded-xl overflow-hidden">
+              {widget}
+            </div>
+          );
+        })}
       </div>
     </aside>
   );

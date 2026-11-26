@@ -1,6 +1,6 @@
 import type { MessageSentiment } from '../lib/sentimentEngine';
 
-export type WorkspaceView = 'chat' | 'roles' | 'memory' | 'privacy';
+export type WorkspaceView = 'chat' | 'roles' | 'memory' | 'manual' | 'profile';
 
 export type ReasoningMode = 'fast' | 'balanced' | 'deep';
 
@@ -10,12 +10,30 @@ export type VoiceLanguage = 'auto' | 'es-ES' | 'en-US' | 'fr-FR' | 'pt-BR' | 'de
 
 export type MemoryCategory = 'preferencias' | 'conocimiento' | 'proyectos' | 'adaptacion';
 
+export type RoleVisualStyleId =
+  | 'sapphire'
+  | 'blueprint'
+  | 'emerald'
+  | 'amber'
+  | 'teal'
+  | 'crimson';
+
 export type PanelWidgetId =
   | 'role'
   | 'reasoning'
   | 'memory'
   | 'voice'
   | 'notes';
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  email: string;
+  bio: string;
+  preferredTheme: 'light' | 'dark';
+  createdAt: number;
+  lastLoginAt: number;
+}
 
 export interface AgentRole {
   id: string;
@@ -24,6 +42,7 @@ export interface AgentRole {
   instructions: string;
   tone: string;
   starterPrompts: string[];
+  visualStyle?: RoleVisualStyleId;
   isCustom?: boolean;
   updatedAt: number;
 }
@@ -35,6 +54,8 @@ export interface MemoryItem {
   importance: number;
   pinned: boolean;
   sourceRole: string;
+  origin?: 'auto' | 'manual';
+  reinforcements?: number;
   createdAt: number;
   lastUsedAt: number;
 }

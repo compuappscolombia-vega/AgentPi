@@ -226,9 +226,12 @@ async function startServer() {
       const response = await ai.models.generateContent({
         model: 'gemini-3.1-flash-lite',
         contents: [
-          `Analiza este intercambio entre el usuario y el agente Pi (rol: ${roleTitle || 'General'}).`,
-          'Extrae ÚNICAMENTE hechos duraderos, preferencias del usuario, proyectos activos o adaptaciones útiles para recordar a largo plazo.',
-          'Si no hay nada duradero que valga la pena recordar (por ejemplo, saludos o preguntas genéricas puntuales), devuelve una lista vacía [].',
+          `Analiza esta interacción entre el usuario y el Agente Pi (rol activo: ${roleTitle || 'General'}).`,
+          'Objetivo de auto-aprendizaje: identifica aprendizajes duraderos que ayuden a Pi a adaptarse mejor al usuario en futuras sesiones:',
+          '1) Preferencias de comunicación, idioma, formato o nivel técnico.',
+          '2) Proyectos activos, objetivos, herramientas o contexto profesional/personal.',
+          '3) Correcciones o adaptaciones específicas de comportamiento solicitadas por el usuario.',
+          'Si el turno es un saludo o consulta efímera sin información reutilizable, devuelve [].',
           `Usuario: ${userMessage}`,
           `Pi: ${assistantMessage.slice(0, 1200)}`,
         ].join('\n\n'),

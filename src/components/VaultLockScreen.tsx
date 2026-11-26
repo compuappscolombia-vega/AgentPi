@@ -27,7 +27,7 @@ export function VaultLockScreen({ onUnlock, onResetVault }: VaultLockScreenProps
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
+      <div className="pi-neon-card w-full max-w-md rounded-2xl p-8">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-900 text-white dark:bg-blue-600">
             <Lock className="h-5 w-5" />

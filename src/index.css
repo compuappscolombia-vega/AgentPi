@@ -26,6 +26,99 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ============================================================================
+   Luminous Gradient & Neon-Pulse Border System (Light / White & Dark Themes)
+   ============================================================================ */
+@keyframes pi-neon-breathe {
+  0%, 100% {
+    background-position: 0% 50%;
+    box-shadow: 0 0 14px -5px rgba(37, 99, 235, 0.24), 0 0 6px -2px rgba(6, 182, 212, 0.16);
+  }
+  50% {
+    background-position: 100% 50%;
+    box-shadow: 0 0 22px -4px rgba(6, 182, 212, 0.36), 0 0 10px -2px rgba(59, 130, 246, 0.26);
+  }
+}
+
+@keyframes pi-neon-breathe-dark {
+  0%, 100% {
+    background-position: 0% 50%;
+    box-shadow: 0 0 18px -5px rgba(34, 211, 238, 0.28), 0 0 8px -2px rgba(59, 130, 246, 0.22);
+  }
+  50% {
+    background-position: 100% 50%;
+    box-shadow: 0 0 28px -4px rgba(34, 211, 238, 0.45), 0 0 12px -2px rgba(16, 185, 129, 0.3);
+  }
+}
+
+.pi-neon-card {
+  border: 1.5px solid transparent;
+  background-image:
+    linear-gradient(#ffffff, #ffffff),
+    linear-gradient(125deg, #06b6d4, #2563eb, #10b981, #06b6d4);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  background-size: 100% 100%, 220% 220%;
+  animation: pi-neon-breathe 4.5s ease-in-out infinite;
+}
+
+.dark .pi-neon-card {
+  background-image:
+    linear-gradient(#0f172a, #0f172a),
+    linear-gradient(125deg, #22d3ee, #3b82f6, #34d399, #22d3ee);
+  animation: pi-neon-breathe-dark 4.5s ease-in-out infinite;
+}
+
+.pi-neon-surface {
+  border: 1.5px solid transparent;
+  background-image:
+    linear-gradient(#f8fafc, #f8fafc),
+    linear-gradient(130deg, rgba(6, 182, 212, 0.72), rgba(37, 99, 235, 0.72), rgba(16, 185, 129, 0.65));
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  background-size: 100% 100%, 200% 200%;
+  animation: pi-neon-breathe 5.5s ease-in-out infinite;
+}
+
+.dark .pi-neon-surface {
+  background-image:
+    linear-gradient(#020617, #020617),
+    linear-gradient(130deg, rgba(34, 211, 238, 0.78), rgba(59, 130, 246, 0.78), rgba(52, 211, 153, 0.72));
+  animation: pi-neon-breathe-dark 5.5s ease-in-out infinite;
+}
+
+.pi-neon-subtle {
+  border: 1px solid transparent;
+  background-image:
+    linear-gradient(#ffffff, #ffffff),
+    linear-gradient(120deg, rgba(6, 182, 212, 0.45), rgba(37, 99, 235, 0.5), rgba(16, 185, 129, 0.4));
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+
+.dark .pi-neon-subtle {
+  background-image:
+    linear-gradient(#0f172a, #0f172a),
+    linear-gradient(120deg, rgba(34, 211, 238, 0.55), rgba(59, 130, 246, 0.6), rgba(52, 211, 153, 0.48));
+}
+
+/* Playback waveform fallback cadence */
+@keyframes pi-wave-pulse {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.pi-wave-bar-playback {
+  transform-origin: center;
+  animation: pi-wave-pulse 0.9s ease-in-out infinite;
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
