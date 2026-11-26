@@ -1,0 +1,6 @@
+{
+  "name": "Pi 3.1416",
+  "description": "Sistema Agéntico adaptable con asignación dinámica de roles, memoria local a largo plazo, control personalizable e interacción multimodal por voz y texto.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,720 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Markdown from 'react-markdown';
+import {
+  AlertCircle,
+  AlertTriangle,
+  BookmarkPlus,
+  Check,
+  Compass,
+  Copy,
+  HeartHandshake,
+  Mic,
+  MicOff,
+  Minus,
+  PanelRight,
+  Plus,
+  Send,
+  Smile,
+  Square,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  detectMessageSentiment,
+  SENTIMENT_META,
+  type MessageSentiment,
+} from '../lib/sentimentEngine';
+import type {
+  AgentRole,
+  ChatMessage,
+  PiControlConfig,
+  VoiceLanguage,
+} from '../types/pi';
+
+interface ChatWorkspaceProps {
+  messages: ChatMessage[];
+  activeRole: AgentRole;
+  sessionRoleIds: string[];
+  allRoles: AgentRole[];
+  config: PiControlConfig;
+  isStreaming: boolean;
+  streamError: string | null;
+  roleLimitNotice: string | null;
+  isListening: boolean;
+  isTranscribingFallback: boolean;
+  interimTranscript: string;
+  isSpeaking: boolean;
+  speakingMessageId: string | null;
+  voiceError: string | null;
+  voiceDraft: { id: number; text: string } | null;
+  onSendMessage: (text: string, mode?: 'text' | 'voice') => void;
+  onStopStreaming: () => void;
+  onAssignQuickRole: (roleTitle: string) => void;
+  onSelectRoleId: (roleId: string) => void;
+  onRemoveSessionRole: (roleId: string) => void;
+  onReplaceEmptySessionRole: (roleId: string) => void;
+  onStartNewSessionWithRole: (roleId: string) => void;
+  onSaveMessageToMemory: (content: string) => void;
+  onToggleListening: () => void;
+  onSpeakMessage: (text: string, messageId: string) => void;
+  onStopSpeaking: () => void;
+  onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
+  onToggleControlPanel: () => void;
+}
+
+const SENTIMENT_STYLES: Record<
+  MessageSentiment,
+  {
+    iconColor: string;
+    labelColor: string;
+    assistantContainer: string;
+    userContainer: string;
+  }
+> = {
+  positivo: {
+    iconColor: 'text-emerald-600 dark:text-emerald-400',
+    labelColor: 'text-emerald-700 dark:text-emerald-400',
+    assistantContainer:
+      'border border-emerald-200/90 bg-emerald-50/40 text-slate-900 dark:border-emerald-900/60 dark:bg-emerald-950/25 dark:text-slate-100',
+    userContainer:
+      'border border-emerald-300/80 bg-emerald-950 text-white dark:border-emerald-500/40 dark:bg-emerald-900/70',
+  },
+  analitico: {
+    iconColor: 'text-sky-600 dark:text-sky-400',
+    labelColor: 'text-sky-700 dark:text-sky-400',
+    assistantContainer:
+      'border border-sky-200/90 bg-sky-50/40 text-slate-900 dark:border-sky-900/60 dark:bg-sky-950/25 dark:text-slate-100',
+    userContainer:
+      'border border-sky-300/70 bg-slate-900 text-white dark:border-sky-500/40 dark:bg-sky-950',
+  },
+  empatico: {
+    iconColor: 'text-teal-600 dark:text-teal-400',
+    labelColor: 'text-teal-700 dark:text-teal-400',
+    assistantContainer:
+      'border border-teal-200/90 bg-teal-50/40 text-slate-900 dark:border-teal-900/60 dark:bg-teal-950/25 dark:text-slate-100',
+    userContainer:
+      'border border-teal-300/70 bg-teal-950 text-white dark:border-teal-500/40 dark:bg-teal-900/70',
+  },
+  urgente: {
+    iconColor: 'text-amber-600 dark:text-amber-400',
+    labelColor: 'text-amber-700 dark:text-amber-400',
+    assistantContainer:
+      'border border-amber-300/90 bg-amber-50/50 text-slate-900 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-slate-100',
+    userContainer:
+      'border border-amber-400/80 bg-amber-950 text-white dark:border-amber-500/50 dark:bg-amber-900/70',
+  },
+  critico: {
+    iconColor: 'text-rose-600 dark:text-rose-400',
+    labelColor: 'text-rose-700 dark:text-rose-400',
+    assistantContainer:
+      'border border-rose-200/90 bg-rose-50/45 text-slate-900 dark:border-rose-900/60 dark:bg-rose-950/25 dark:text-slate-100',
+    userContainer:
+      'border border-rose-300/80 bg-rose-950 text-white dark:border-rose-500/45 dark:bg-rose-900/70',
+  },
+  neutral: {
+    iconColor: 'text-slate-400 dark:text-slate-500',
+    labelColor: 'text-slate-500 dark:text-slate-400',
+    assistantContainer:
+      'border border-slate-200 bg-slate-50/70 text-slate-900 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-100',
+    userContainer:
+      'border border-slate-800 bg-slate-900 text-white dark:border-blue-500/50 dark:bg-blue-600',
+  },
+};
+
+function SentimentIcon({
+  sentiment,
+  className,
+}: {
+  sentiment: MessageSentiment;
+  className?: string;
+}) {
+  if (sentiment === 'positivo') return <Smile className={className} aria-hidden="true" />;
+  if (sentiment === 'analitico') return <Compass className={className} aria-hidden="true" />;
+  if (sentiment === 'empatico') return <HeartHandshake className={className} aria-hidden="true" />;
+  if (sentiment === 'urgente') return <AlertTriangle className={className} aria-hidden="true" />;
+  if (sentiment === 'critico') return <AlertCircle className={className} aria-hidden="true" />;
+  return <Minus className={className} aria-hidden="true" />;
+}
+
+export function ChatWorkspace({
+  messages,
+  activeRole,
+  sessionRoleIds,
+  allRoles,
+  config,
+  isStreaming,
+  streamError,
+  roleLimitNotice,
+  isListening,
+  isTranscribingFallback,
+  interimTranscript,
+  isSpeaking,
+  speakingMessageId,
+  voiceError,
+  voiceDraft,
+  onSendMessage,
+  onStopStreaming,
+  onAssignQuickRole,
+  onSelectRoleId,
+  onRemoveSessionRole,
+  onReplaceEmptySessionRole,
+  onStartNewSessionWithRole,
+  onSaveMessageToMemory,
+  onToggleListening,
+  onSpeakMessage,
+  onStopSpeaking,
+  onUpdateConfig,
+  onToggleControlPanel,
+}: ChatWorkspaceProps) {
+  const [draft, setDraft] = useState('');
+  const [customRoleInput, setCustomRoleInput] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [savedMemId, setSavedMemId] = useState<string | null>(null);
+  const [laneFilter, setLaneFilter] = useState<'active-role' | 'all'>('active-role');
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const sessionRoles = useMemo(
+    () =>
+      sessionRoleIds
+        .map((id) => allRoles.find((r) => r.id === id))
+        .filter((r): r is AgentRole => Boolean(r)),
+    [allRoles, sessionRoleIds],
+  );
+
+  const availableRolesToAdd = useMemo(
+    () => allRoles.filter((r) => !sessionRoleIds.includes(r.id)),
+    [allRoles, sessionRoleIds],
+  );
+
+  const visibleMessages = useMemo(() => {
+    if (laneFilter === 'all') return messages;
+    return messages.filter((m) => (m.roleId || activeRole.id) === activeRole.id);
+  }, [activeRole.id, laneFilter, messages]);
+
+  const isSessionAtMaxRoles = sessionRoleIds.length >= 5;
+
+  useEffect(() => {
+    if (voiceDraft?.text) {
+      setDraft((prev) => (prev.trim() ? `${prev.trim()} ${voiceDraft.text}` : voiceDraft.text));
+      textareaRef.current?.focus();
+    }
+  }, [voiceDraft]);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [visibleMessages.length, isStreaming]);
+
+  const handleSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const text = draft.trim();
+    if (!text || isStreaming) return;
+    setDraft('');
+    onSendMessage(text, 'text');
+  };
+
+  const handleRoleAssignSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = customRoleInput.trim();
+    if (!title) return;
+    onAssignQuickRole(title);
+    setCustomRoleInput('');
+  };
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveMemory = (id: string, text: string) => {
+    onSaveMessageToMemory(text);
+    setSavedMemId(id);
+    setTimeout(() => setSavedMemId(null), 1800);
+  };
+
+  return (
+    <div className="flex h-full min-w-0 flex-1 flex-col bg-white dark:bg-slate-900">
+      {/* Workspace Multi-Role Assignment Bar (Max 5 Independent Roles per Session) */}
+      <div className="border-b border-slate-200 px-4 py-2.5 sm:px-6 dark:border-slate-800 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums mr-1">
+              Roles en sesión ({sessionRoles.length}/5):
+            </span>
+
+            {sessionRoles.map((role) => {
+              const isActive = role.id === activeRole.id;
+              return (
+                <div
+                  key={role.id}
+                  className={`inline-flex items-center rounded-md border text-xs transition-colors ${
+                    isActive
+                      ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-blue-500 dark:bg-blue-950/70 dark:text-blue-200'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectRoleId(role.id)}
+                    className="px-2.5 py-1 font-medium whitespace-nowrap max-w-[160px] truncate"
+                    title={`Cambiar a rol independiente: ${role.title}`}
+                  >
+                    {role.title}
+                  </button>
+                  {sessionRoles.length > 1 && (
+                    <button
+                      type="button"
+                      aria-label={`Quitar rol ${role.title} de la sesión`}
+                      onClick={() => onRemoveSessionRole(role.id)}
+                      className="pr-1.5 pl-0.5 py-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+
+            {!isSessionAtMaxRoles && availableRolesToAdd.length > 0 && (
+              <select
+                aria-label="Añadir rol existente a la sesión"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) onSelectRoleId(e.target.value);
+                }}
+                className="rounded-md border border-dashed border-slate-300 bg-white px-2 py-1 text-xs text-slate-600 hover:border-blue-500 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+              >
+                <option value="">+ Añadir rol ({sessionRoles.length}/5)</option>
+                {availableRolesToAdd.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {sessionRoles.length > 1 && (
+              <div className="flex items-center rounded-md bg-slate-100 p-0.5 dark:bg-slate-950">
+                <button
+                  type="button"
+                  onClick={() => setLaneFilter('active-role')}
+                  className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    laneFilter === 'active-role'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                  }`}
+                >
+                  Solo rol activo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLaneFilter('all')}
+                  className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    laneFilter === 'all'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                  }`}
+                >
+                  Toda la sesión
+                </button>
+              </div>
+            )}
+
+            {isSpeaking && (
+              <button
+                type="button"
+                onClick={onStopSpeaking}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
+              >
+                <VolumeX className="h-3.5 w-3.5 text-amber-600" />
+                <span>Silenciar</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleControlPanel}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <PanelRight className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {config.controlPanelOpen ? 'Ocultar panel' : 'Panel de control'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Custom Role Inline Creator + New Session Role Switch */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <form
+            onSubmit={handleRoleAssignSubmit}
+            className="flex min-w-[220px] flex-1 max-w-md items-center gap-1.5"
+          >
+            <input
+              type="text"
+              value={customRoleInput}
+              disabled={isSessionAtMaxRoles}
+              onChange={(e) => setCustomRoleInput(e.target.value)}
+              placeholder={
+                isSessionAtMaxRoles
+                  ? 'Límite de 5 roles alcanzado en esta sesión'
+                  : 'Asignar rol personalizado independiente (ej. Nutricionista)...'
+              }
+              className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-900"
+            />
+            {customRoleInput.trim() && !isSessionAtMaxRoles && (
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Añadir rol</span>
+              </button>
+            )}
+          </form>
+
+          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <span>Nueva sesión con:</span>
+            <select
+              aria-label="Iniciar nueva sesión con otro rol"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) onStartNewSessionWithRole(e.target.value);
+              }}
+              className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+            >
+              <option value="">Elegir rol...</option>
+              {allRoles.map((role) => (
+                <option key={role.id} value={role.id}>
+                  {role.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {roleLimitNotice && (
+          <p className="text-xs text-amber-700 dark:text-amber-400">
+            {roleLimitNotice}
+          </p>
+        )}
+      </div>
+
+      {/* Messages Viewport */}
+      <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        {visibleMessages.length === 0 ? (
+          <div className="mx-auto flex h-full max-w-2xl flex-col justify-center py-8">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>Pi 3.1416</span>
+                <span aria-hidden="true">·</span>
+                <span>{activeRole.title}</span>
+                <span aria-hidden="true">·</span>
+                <span>Contexto aislado por rol</span>
+              </div>
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
+                {messages.length === 0
+                  ? 'Inicia esta sesión o elige el rol de Pi'
+                  : `Espacio independiente para ${activeRole.title}`}
+              </h1>
+              <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300 max-w-xl">
+                {activeRole.instructions}
+              </p>
+
+              {messages.length === 0 && (
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Cambiar rol inicial:
+                  </label>
+                  <select
+                    aria-label="Cambiar rol inicial de la nueva sesión"
+                    value={activeRole.id}
+                    onChange={(e) => onReplaceEmptySessionRole(e.target.value)}
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {allRoles.map((role) => (
+                      <option key={role.id} value={role.id}>
+                        {role.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {activeRole.starterPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => onSendMessage(prompt, 'text')}
+                  className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 text-left text-xs leading-relaxed text-slate-700 transition-colors hover:border-blue-300 hover:bg-white dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-blue-800 dark:hover:bg-slate-900"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <span>Comandos rápidos:</span>
+              <span className="font-mono">/rol Arquitecto de datos</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">/memoria Prefiero respuestas breves</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">/limpiar</span>
+            </div>
+          </div>
+        ) : (
+          <div className="mx-auto max-w-3xl space-y-6">
+            {visibleMessages.map((msg) => {
+              const isUser = msg.role === 'user';
+              const isCurrentlySpeaking = speakingMessageId === msg.id && isSpeaking;
+              const sentiment: MessageSentiment =
+                msg.sentiment ||
+                (msg.content ? detectMessageSentiment(msg.content) : 'neutral');
+              const sentimentStyle = SENTIMENT_STYLES[sentiment];
+              const sentimentInfo = SENTIMENT_META[sentiment];
+
+              return (
+                <article
+                  key={msg.id}
+                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                >
+                  <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      {isUser
+                        ? 'Tú'
+                        : `Pi · ${msg.roleTitle || activeRole.title}`}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {new Date(msg.timestamp).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      title={sentimentInfo.description}
+                      className={`inline-flex items-center gap-1 font-medium ${sentimentStyle.labelColor}`}
+                    >
+                      <SentimentIcon
+                        sentiment={sentiment}
+                        className={`h-3 w-3 ${sentimentStyle.iconColor}`}
+                      />
+                      <span>{sentimentInfo.label}</span>
+                    </span>
+                    {isUser && msg.roleTitle && laneFilter === 'all' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>Para: {msg.roleTitle}</span>
+                      </>
+                    )}
+                    {msg.inputMode === 'voice' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>Voz</span>
+                      </>
+                    )}
+                    {!isUser && typeof msg.latencyMs === 'number' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono">{msg.latencyMs} ms</span>
+                      </>
+                    )}
+                    {!isUser && typeof msg.memoriesUsed === 'number' && msg.memoriesUsed > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{msg.memoriesUsed} recuerdos</span>
+                      </>
+                    )}
+                  </div>
+
+                  <div
+                    className={`max-w-[92%] sm:max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${
+                      isUser
+                        ? sentimentStyle.userContainer
+                        : sentimentStyle.assistantContainer
+                    }`}
+                  >
+                    {isUser ? (
+                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                    ) : msg.content ? (
+                      <div className="prose prose-sm prose-slate max-w-none dark:prose-invert prose-pre:rounded-lg prose-pre:bg-slate-900 prose-pre:text-slate-100 prose-code:font-mono">
+                        <Markdown>{msg.content}</Markdown>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Procesando respuesta...
+                      </span>
+                    )}
+                  </div>
+
+                  {!isUser && msg.content && (
+                    <div className="mt-1.5 flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(msg.id, msg.content)}
+                        className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                      >
+                        {copiedId === msg.id ? (
+                          <Check className="h-3 w-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{copiedId === msg.id ? 'Copiado' : 'Copiar'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isCurrentlySpeaking
+                            ? onStopSpeaking()
+                            : onSpeakMessage(msg.content, msg.id)
+                        }
+                        className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                      >
+                        {isCurrentlySpeaking ? (
+                          <VolumeX className="h-3 w-3 text-amber-600" />
+                        ) : (
+                          <Volume2 className="h-3 w-3" />
+                        )}
+                        <span>{isCurrentlySpeaking ? 'Detener' : 'Escuchar'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSaveMemory(msg.id, msg.content)}
+                        className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                      >
+                        {savedMemId === msg.id ? (
+                          <Check className="h-3 w-3 text-emerald-600" />
+                        ) : (
+                          <BookmarkPlus className="h-3 w-3" />
+                        )}
+                        <span>
+                          {savedMemId === msg.id ? 'Guardado en memoria' : 'Recordar'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+            <div ref={scrollEndRef} />
+          </div>
+        )}
+      </div>
+
+      {/* Error Banners */}
+      {(streamError || voiceError) && (
+        <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300">
+          {streamError || voiceError}
+        </div>
+      )}
+
+      {/* Voice Live Transcript Indicator */}
+      {(isListening || isTranscribingFallback || interimTranscript) && (
+        <div className="border-t border-blue-200 bg-blue-50/80 px-4 py-2 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/40 dark:text-blue-200">
+          <span className="font-medium">
+            {isTranscribingFallback
+              ? 'Transcribiendo audio...'
+              : 'Escuchando por voz: '}
+          </span>
+          {interimTranscript && <span className="italic">{interimTranscript}</span>}
+        </div>
+      )}
+
+      {/* Composer */}
+      <form
+        onSubmit={handleSubmit}
+        className="border-t border-slate-200 bg-white p-3 sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-slate-50/50 p-2 focus-within:border-blue-600 dark:border-slate-800 dark:bg-slate-950">
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSubmit();
+              }
+            }}
+            placeholder={`Escribe o dicta a Pi como ${activeRole.title}...`}
+            className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
+          />
+
+          <div className="mt-1 flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onToggleListening}
+                aria-label={isListening ? 'Detener dictado por voz' : 'Activar dictado por voz'}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  isListening
+                    ? 'bg-red-600 text-white hover:bg-red-700'
+                    : 'text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {isListening ? (
+                  <MicOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Mic className="h-3.5 w-3.5" />
+                )}
+                <span>{isListening ? 'Detener voz' : 'Voz'}</span>
+              </button>
+
+              <select
+                aria-label="Idioma de interacción"
+                value={config.voiceLanguage}
+                onChange={(e) =>
+                  onUpdateConfig({ voiceLanguage: e.target.value as VoiceLanguage })
+                }
+                className="rounded-md bg-transparent px-2 py-1 text-xs text-slate-600 hover:bg-slate-200/60 focus:outline-none dark:text-slate-400 dark:hover:bg-slate-800"
+              >
+                <option value="auto">Idioma: Auto</option>
+                <option value="es-ES">ES</option>
+                <option value="en-US">EN</option>
+                <option value="fr-FR">FR</option>
+                <option value="pt-BR">PT</option>
+                <option value="de-DE">DE</option>
+                <option value="it-IT">IT</option>
+                <option value="ja-JP">JA</option>
+              </select>
+            </div>
+
+            {isStreaming ? (
+              <button
+                type="button"
+                onClick={onStopStreaming}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 whitespace-nowrap shrink-0"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span>Detener</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!draft.trim()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-40 whitespace-nowrap shrink-0"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>Enviar</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}

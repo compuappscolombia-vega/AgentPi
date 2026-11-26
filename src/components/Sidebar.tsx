@@ -1,0 +1,166 @@
+import { useMemo, useState } from 'react';
+import { Moon, Search, Sun, Trash2 } from 'lucide-react';
+import type { AgentRole, ConversationSession, WorkspaceView } from '../types/pi';
+
+interface SidebarProps {
+  activeRole: AgentRole;
+  sessions: ConversationSession[];
+  activeSessionId: string;
+  memoryCount: number;
+  storageKB: number;
+  theme: 'light' | 'dark';
+  onSelectSession: (sessionId: string) => void;
+  onDeleteSession: (sessionId: string) => void;
+  onToggleTheme: () => void;
+  onNavigateView: (view: WorkspaceView) => void;
+}
+
+export function Sidebar({
+  activeRole,
+  sessions,
+  activeSessionId,
+  memoryCount,
+  storageKB,
+  theme,
+  onSelectSession,
+  onDeleteSession,
+  onToggleTheme,
+  onNavigateView,
+}: SidebarProps) {
+  const [query, setQuery] = useState('');
+
+  const filteredSessions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!q) return sorted;
+    return sorted.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        s.roleTitle.toLowerCase().includes(q),
+    );
+  }, [query, sessions]);
+
+  return (
+    <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950">
+      {/* Active Role Summary */}
+      <div className="border-b border-slate-200 p-4 dark:border-slate-800">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Rol activo
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigateView('roles')}
+            className="text-xs font-medium text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
+          >
+            Cambiar
+          </button>
+        </div>
+        <p className="mt-1.5 font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+          {activeRole.title}
+        </p>
+        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+          {activeRole.domain}
+        </p>
+      </div>
+
+      {/* Session Search */}
+      <div className="p-3 border-b border-slate-200 dark:border-slate-800">
+        <label className="relative block">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar sesiones..."
+            className="w-full rounded-md border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+          />
+        </label>
+      </div>
+
+      {/* Local Sessions List */}
+      <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+        {filteredSessions.length === 0 ? (
+          <div className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            Sin sesiones que coincidan.
+          </div>
+        ) : (
+          filteredSessions.map((session) => {
+            const isActive = session.id === activeSessionId;
+            return (
+              <div
+                key={session.id}
+                className={`group flex items-center justify-between rounded-md px-2.5 py-2 transition-colors ${
+                  isActive
+                    ? 'bg-white text-slate-900 border border-slate-200 dark:bg-slate-900 dark:text-slate-100 dark:border-slate-700'
+                    : 'text-slate-600 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-900/60'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectSession(session.id);
+                    onNavigateView('chat');
+                  }}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <p className="truncate text-xs font-medium">{session.title}</p>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                    {session.roleTitle} · {(session.roleIds?.length || 1)}/5 roles · {session.messages.length} msgs
+                  </p>
+                </button>
+                {sessions.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Eliminar sesión ${session.title}`}
+                    onClick={() => onDeleteSession(session.id)}
+                    className="ml-1.5 rounded p-1 text-slate-400 opacity-0 transition-opacity hover:text-red-600 group-hover:opacity-100 focus:opacity-100 dark:hover:text-red-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Local Storage Summary & Theme Switch */}
+      <div className="border-t border-slate-200 p-3.5 dark:border-slate-800 space-y-3">
+        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <button
+            type="button"
+            onClick={() => onNavigateView('memory')}
+            className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+          >
+            {memoryCount} recuerdos
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => onNavigateView('privacy')}
+            className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+          >
+            {storageKB} KB local
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          className="flex w-full items-center justify-between rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          <span>{theme === 'dark' ? 'Tema oscuro' : 'Tema claro'}</span>
+          {theme === 'dark' ? (
+            <Moon className="h-3.5 w-3.5 text-slate-400" />
+          ) : (
+            <Sun className="h-3.5 w-3.5 text-slate-500" />
+          )}
+        </button>
+      </div>
+    </aside>
+  );
+}
