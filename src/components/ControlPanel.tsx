@@ -309,27 +309,32 @@ export function ControlPanel({
           </div>
 
           {provider === 'gemini' ? (
-            <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
-              {(
-                [
-                  { id: 'fast', label: 'Rápido' },
-                  { id: 'balanced', label: 'Estándar' },
-                  { id: 'deep', label: 'Profundo' },
-                ] as Array<{ id: ReasoningMode; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdateConfig({ reasoningMode: opt.id })}
-                  className={`rounded px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                    config.reasoningMode === opt.id
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+                {(
+                  [
+                    { id: 'fast', label: 'Rápido' },
+                    { id: 'balanced', label: 'Estándar' },
+                    { id: 'deep', label: 'Profundo' },
+                  ] as Array<{ id: ReasoningMode; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateConfig({ reasoningMode: opt.id })}
+                    className={`rounded px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      config.reasoningMode === opt.id
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                <strong className="font-medium text-slate-800 dark:text-slate-200">Modo gratuito:</strong> requiere <code className="font-mono">GEMINI_API_KEY</code> en Settings &gt; Secrets o usar <strong className="font-medium">Ollama Local</strong> (descargando tu modelo). Con <strong className="font-medium">API de pago</strong> se amplía la cuota manteniendo toda la persistencia local de AgentPi.
+              </p>
             </div>
           ) : (
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
@@ -352,7 +357,7 @@ export function ControlPanel({
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Modelo local
+                    Modelo activo (/api/tags)
                   </span>
                   <button
                     type="button"
@@ -363,34 +368,28 @@ export function ControlPanel({
                     <RefreshCw
                       className={`h-3 w-3 ${ollamaChecking ? 'animate-spin' : ''}`}
                     />
-                    <span>{ollamaChecking ? 'Probando...' : 'Detectar'}</span>
+                    <span>{ollamaChecking ? 'Consultando...' : 'Actualizar'}</span>
                   </button>
                 </div>
 
-                {ollamaModels.length > 0 ? (
-                  <select
-                    value={ollamaModel}
-                    onChange={(e) => onUpdateConfig({ ollamaModel: e.target.value })}
-                    className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                  >
-                    {!ollamaModels.some((m) => m.name === ollamaModel) && (
-                      <option value={ollamaModel}>{ollamaModel}</option>
-                    )}
-                    {ollamaModels.map((m) => (
-                      <option key={m.name} value={m.name}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={ollamaModel}
-                    onChange={(e) => onUpdateConfig({ ollamaModel: e.target.value })}
-                    placeholder="llama3.2, qwen2.5, gemma3..."
-                    className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                )}
+                <select
+                  aria-label="Seleccionar modelo de Ollama desde /api/tags"
+                  value={ollamaModel}
+                  onChange={(e) => onUpdateConfig({ ollamaModel: e.target.value })}
+                  className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {!ollamaModels.some((m) => m.name === ollamaModel) && (
+                    <option value={ollamaModel}>
+                      {ollamaModel} {ollamaModels.length === 0 ? '(configurado)' : '(manual)'}
+                    </option>
+                  )}
+                  {ollamaModels.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name}
+                      {m.parameterSize ? ` (${m.parameterSize})` : ''}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {ollamaProbe && (
@@ -852,19 +851,67 @@ export function ControlPanel({
             )}
           </section>
 
-          {/* Detected Models List */}
+          {/* Detected Models Dropdown & List (/api/tags) */}
           <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-slate-600 dark:text-slate-300" />
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Modelos detectados en el host
+                  Modelos disponibles (/api/tags)
                 </h3>
               </div>
-              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                {ollamaModels.length}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void runOllamaProbe(currentOllamaUrl)}
+                  disabled={ollamaChecking}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 disabled:opacity-50 dark:text-cyan-400"
+                >
+                  <RefreshCw className={`h-3 w-3 ${ollamaChecking ? 'animate-spin' : ''}`} />
+                  <span>Refrescar</span>
+                </button>
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {ollamaModels.length}
+                </span>
+              </div>
             </div>
+
+            <label className="block">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Cambiar modelo activo dinámicamente
+              </span>
+              <select
+                aria-label="Modelo activo de Ollama"
+                value={currentOllamaModel}
+                onChange={(e) =>
+                  onUpdateConfig({
+                    aiProvider: 'ollama',
+                    ollamaModel: e.target.value,
+                  })
+                }
+                className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {!ollamaModels.some((m) => m.name === currentOllamaModel) && (
+                  <option value={currentOllamaModel}>
+                    {currentOllamaModel} {ollamaModels.length === 0 ? '(pendiente /api/tags)' : '(manual)'}
+                  </option>
+                )}
+                {ollamaModels.map((model) => {
+                  const details = [
+                    model.parameterSize,
+                    formatBytes(model.sizeBytes),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <option key={model.name} value={model.name}>
+                      {model.name}
+                      {details ? ` (${details})` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
 
             {ollamaModels.length > 0 ? (
               <div className="space-y-1.5">
