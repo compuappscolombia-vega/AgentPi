@@ -475,8 +475,8 @@ export function ChatWorkspace({
                   </div>
                 ) : (
                   <img
-                    src={PI_ASSETS.logo}
-                    alt="Agente Pi 3.1416"
+                    src={PI_ASSETS.wordmarkLogo}
+                    alt="Logo de Agent"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
                     className="h-20 w-20 shrink-0 rounded-2xl border border-slate-200 object-cover dark:border-slate-700"
@@ -485,7 +485,7 @@ export function ChatWorkspace({
 
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span>Pi 3.1416</span>
+                  <span>Agent</span>
                   <span aria-hidden="true">·</span>
                   <span className={`font-medium ${roleTheme.accentText}`}>
                     {activeRole.title}

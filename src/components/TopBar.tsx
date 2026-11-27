@@ -44,17 +44,14 @@ export function TopBar({
           ) : (
             <img
               src={PI_ASSETS.logo}
-              alt="Logo 3D del Agente Pi"
+              alt="Símbolo del Agente"
               referrerPolicy="no-referrer"
               onError={() => setLogoError(true)}
               className="h-8 w-8 rounded-lg border border-slate-300/70 object-cover dark:border-slate-700"
             />
           )}
           <span className="font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-            Pi{' '}
-            <span className="font-mono text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-              3.1416
-            </span>
+            Agent
           </span>
         </button>
 

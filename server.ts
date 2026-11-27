@@ -83,7 +83,7 @@ function buildSystemInstruction(body: StreamRequestBody): string {
     : '';
 
   return [
-    'Eres Pi (3.1416), un sistema agéntico adaptable de alta precisión, privacidad local y baja latencia.',
+    'Eres Agent (π), un sistema agéntico adaptable de alta precisión, privacidad local y baja latencia.',
     `Rol asignado actualmente por el usuario: ${roleTitle}.`,
     `Directivas del rol: ${roleInstructions}`,
     `Tono de comunicación: ${roleTone}.`,
@@ -252,7 +252,7 @@ async function startServer() {
   app.use(express.json({ limit: '12mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, agent: 'Pi 3.1416', storage: 'local-only' });
+    res.json({ ok: true, agent: 'Agent', storage: 'local-only' });
   });
 
   app.post('/api/pi/stream', async (req, res) => {
@@ -522,7 +522,7 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -537,7 +537,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Pi 3.1416 server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Agent server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 
 export const PI_ASSETS = {
   logo: '/src/assets/images/pi_agent_logo_1795728793355.jpg',
+  wordmarkLogo: '/src/assets/images/pi_agent_wordmark_logo_1795737318902.jpg',
   workspace: '/src/assets/images/pi_workspace_preview_1795728794094.jpg',
   memory: '/src/assets/images/pi_memory_crystal_1795728794112.jpg',
   voice: '/src/assets/images/pi_voice_wave_1795728795383.jpg',
@@ -34,7 +35,7 @@ function addPageHeader(doc: jsPDF, pageTitle: string, pageNumber: number) {
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.text('AGENTE Pi (3.1416)  ·  MANUAL OFICIAL DE USO', 14, 9);
+  doc.text('AGENT  ·  MANUAL OFICIAL DE USO', 14, 9);
   doc.setFont('helvetica', 'normal');
   doc.text(`${pageTitle}  |  Pág. ${pageNumber}`, 196, 9, { align: 'right' });
 }
@@ -54,7 +55,7 @@ function writeParagraph(
 
 export async function generatePiManualPdf(): Promise<void> {
   const [logoData, workspaceData, memoryData, voiceData] = await Promise.all([
-    loadImageAsDataUrl(PI_ASSETS.logo),
+    loadImageAsDataUrl(PI_ASSETS.wordmarkLogo),
     loadImageAsDataUrl(PI_ASSETS.workspace),
     loadImageAsDataUrl(PI_ASSETS.memory),
     loadImageAsDataUrl(PI_ASSETS.voice),
@@ -79,7 +80,7 @@ export async function generatePiManualPdf(): Promise<void> {
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(26);
-  doc.text('Agente Pi (3.1416)', 70, 38);
+  doc.text('Agent', 70, 38);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(12);
@@ -95,13 +96,13 @@ export async function generatePiManualPdf(): Promise<void> {
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('1. Propósito del Sistema Agéntico Pi', 14, 124);
+  doc.text('1. Propósito del Sistema Agéntico Agent', 14, 124);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10.5);
   let y = writeParagraph(
     doc,
-    'Pi (3.1416) es un asistente agéntico adaptable diseñado para asumir cualquier rol asignado por el usuario con precisión técnica, consistencia persistente y baja latencia. Toda la información del usuario (sesiones, roles personalizados, configuraciones y memoria) se conserva localmente en el navegador sin depender de Firestore ni bases de datos en la nube.',
+    'Agent es un asistente agéntico adaptable diseñado para asumir cualquier rol asignado por el usuario con precisión técnica, consistencia persistente y baja latencia. Toda la información del usuario (sesiones, roles personalizados, configuraciones y memoria) se conserva localmente en el navegador sin depender de Firestore ni bases de datos en la nube.',
     14,
     132,
     182,
@@ -114,7 +115,7 @@ export async function generatePiManualPdf(): Promise<void> {
   y += 8;
 
   const toc = [
-    'Página 1 · Identidad Pi 3.1416 y arquitectura local',
+    'Página 1 · Identidad Agent y arquitectura local',
     'Página 2 · Anatomía de la interfaz adaptable y estilos por rol',
     'Página 3 · Gestión multi-rol (máximo 5 roles independientes) e indicador emocional',
     'Página 4 · Memoria de auto-aprendizaje e interacción fluida por voz y texto',
@@ -168,7 +169,7 @@ export async function generatePiManualPdf(): Promise<void> {
   doc.rect(14, diagY, 182, 10, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(7.5);
-  doc.text('Pi 3.1416    |    Conversación · Roles · Memoria · Manual · Privacidad    |    [Nueva sesión]', 18, diagY + 6.5);
+  doc.text('Agent    |    Conversación · Roles · Memoria · Manual · Perfil    |    [Nueva sesión]', 18, diagY + 6.5);
 
   // Left sidebar in diagram
   doc.setFillColor(241, 245, 249);
@@ -399,5 +400,5 @@ export async function generatePiManualPdf(): Promise<void> {
     y += 12;
   }
 
-  doc.save('Manual_Agente_Pi_31416.pdf');
+  doc.save('Manual_Agent.pdf');
 }

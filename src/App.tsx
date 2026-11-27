@@ -963,7 +963,7 @@ export default function App() {
   if (booting) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-        Cargando entorno local de Pi 3.1416...
+        Cargando entorno local de Agent...
       </div>
     );
   }

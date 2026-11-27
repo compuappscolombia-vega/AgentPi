@@ -62,10 +62,10 @@ export function ManualView() {
               <BookOpen className="h-3.5 w-3.5" />
               <span>Documentación oficial</span>
               <span aria-hidden="true">·</span>
-              <span>Agente Pi 3.1416</span>
+              <span>Agent</span>
             </div>
             <h1 className="mt-2 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
-              Manual de instrucciones y uso de Pi
+              Manual de instrucciones y uso de Agent
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
               Guía visual interactiva de la interfaz adaptativa por rol, gestión de hasta 5 roles independientes, memoria de auto-aprendizaje y comandos de voz. Descarga la versión ilustrada en PDF cuando lo necesites.
@@ -93,14 +93,14 @@ export function ManualView() {
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
           <div className="pi-neon-card rounded-xl p-5 flex flex-col justify-between">
             <ResilientPhoto
-              src={PI_ASSETS.logo}
-              alt="Emblema 3D fotorrealista del Agente Pi 3.1416"
-              fallbackTitle="Pi 3.1416"
+              src={PI_ASSETS.wordmarkLogo}
+              alt="Logo oficial 3D de Agent con emblema π"
+              fallbackTitle="Agent"
               aspectClass="aspect-square"
             />
             <div className="mt-4">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Identidad Pi (3.1416)
+                Identidad Agent (π)
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                 Emblema arquitectónico en titanio cepillado y cristal zafiro que simboliza precisión matemática y adaptabilidad continua.
@@ -229,7 +229,7 @@ export function ManualView() {
               disabled={downloading}
               className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-400"
             >
-              {downloading ? 'Generando...' : 'Descargar Manual_Agente_Pi_31416.pdf'}
+              {downloading ? 'Generando...' : 'Descargar Manual_Agent.pdf'}
             </button>
           </div>
         </section>

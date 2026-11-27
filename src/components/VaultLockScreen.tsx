@@ -67,7 +67,7 @@ export function VaultLockScreen({ onUnlock, onResetVault }: VaultLockScreenProps
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
           >
             <Unlock className="h-4 w-4" />
-            <span>{busy ? 'Descifrando...' : 'Desbloquear Pi 3.1416'}</span>
+            <span>{busy ? 'Descifrando...' : 'Desbloquear Agent'}</span>
           </button>
         </form>
 
