@@ -23,6 +23,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  LOCAL_FREE_OLLAMA_PRESETS,
+} from '../lib/ollamaClient';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import { VoiceWaveform } from './VoiceWaveform';
 import { getRoleVisualTheme } from '../lib/roleTheme';
@@ -33,6 +36,7 @@ import {
 } from '../lib/sentimentEngine';
 import type {
   AgentRole,
+  AiProvider,
   ChatMessage,
   PiControlConfig,
   VoiceLanguage,
@@ -801,8 +805,8 @@ export function ChatWorkspace({
             className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
           />
 
-          <div className="mt-1 flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
-            <div className="flex items-center gap-2">
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={onToggleListening}
@@ -838,6 +842,42 @@ export function ChatWorkspace({
                 <option value="it-IT">IT</option>
                 <option value="ja-JP">JA</option>
               </select>
+
+              <select
+                aria-label="Proveedor de IA"
+                value={config.aiProvider || 'gemini'}
+                onChange={(e) =>
+                  onUpdateConfig({ aiProvider: e.target.value as AiProvider })
+                }
+                className="rounded-md bg-transparent px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200/60 focus:outline-none dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <option value="gemini">Motor: Gemini (Gratis)</option>
+                <option value="ollama">Motor: Ollama Local</option>
+              </select>
+
+              {config.aiProvider === 'ollama' && (
+                <select
+                  aria-label="Modelo local de Ollama en chat"
+                  value={config.ollamaModel || 'qwen3.5'}
+                  onChange={(e) =>
+                    onUpdateConfig({ ollamaModel: e.target.value })
+                  }
+                  className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300"
+                >
+                  {!LOCAL_FREE_OLLAMA_PRESETS.includes(
+                    (config.ollamaModel || 'qwen3.5') as (typeof LOCAL_FREE_OLLAMA_PRESETS)[number],
+                  ) && (
+                    <option value={config.ollamaModel || 'qwen3.5'}>
+                      {config.ollamaModel || 'qwen3.5'}
+                    </option>
+                  )}
+                  {LOCAL_FREE_OLLAMA_PRESETS.map((preset) => (
+                    <option key={preset} value={preset}>
+                      {preset}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             {isStreaming ? (

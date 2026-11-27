@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  LOCAL_FREE_OLLAMA_PRESETS,
   normalizeOllamaUrl,
   probeOllamaHost,
   type OllamaModelInfo,
@@ -87,13 +88,27 @@ export function ControlPanel({
   const [ollamaModels, setOllamaModels] = useState<OllamaModelInfo[]>([]);
   const [ollamaChecking, setOllamaChecking] = useState(true);
   const [ollamaProbe, setOllamaProbe] = useState<OllamaProbeResult | null>(null);
+  const [showPaidCloudModels, setShowPaidCloudModels] = useState(false);
+  const [customModelDraft, setCustomModelDraft] = useState(
+    () => config.ollamaModel || 'qwen3.5',
+  );
   const probeAbortRef = useRef<AbortController | null>(null);
   const currentOllamaUrl = config.ollamaUrl || 'http://localhost:11434';
-  const currentOllamaModel = config.ollamaModel || 'llama3.2';
+  const currentOllamaModel = config.ollamaModel || 'qwen3.5';
   const currentConnectionMode: OllamaConnectionMode =
     config.ollamaConnectionMode || 'auto';
   const currentOllamaModelRef = useRef(currentOllamaModel);
   currentOllamaModelRef.current = currentOllamaModel;
+
+  useEffect(() => {
+    setCustomModelDraft(currentOllamaModel);
+  }, [currentOllamaModel]);
+
+  const freeOllamaModels = ollamaModels.filter((m) => !m.isCloudPaid);
+  const paidCloudModels = ollamaModels.filter((m) => m.isCloudPaid);
+  const displayedOllamaModels = showPaidCloudModels
+    ? ollamaModels
+    : freeOllamaModels;
 
   const runOllamaProbe = useCallback(
     async (targetUrl: string, mode: OllamaConnectionMode = currentConnectionMode) => {
@@ -107,12 +122,9 @@ export function ControlPanel({
 
       setOllamaProbe(result);
       setOllamaModels(result.models);
-      if (result.ok && result.models.length > 0) {
-        const names = result.models.map((m) => m.name);
-        const activeModel = currentOllamaModelRef.current;
-        if (!activeModel || !names.includes(activeModel)) {
-          onUpdateConfig({ ollamaModel: names[0] });
-        }
+      const freeOnly = result.models.filter((m) => !m.isCloudPaid);
+      if (result.ok && freeOnly.length > 0 && !currentOllamaModelRef.current) {
+        onUpdateConfig({ ollamaModel: freeOnly[0].name });
       }
       setOllamaChecking(false);
     },
@@ -340,7 +352,7 @@ export function ControlPanel({
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
               <label className="block">
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Endpoint local de Ollama
+                  Endpoint local de Ollama (Gratis)
                 </span>
                 <input
                   type="url"
@@ -354,10 +366,10 @@ export function ControlPanel({
                 />
               </label>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Modelo activo (/api/tags)
+                    Modelo local (Gratis)
                   </span>
                   <button
                     type="button"
@@ -373,23 +385,99 @@ export function ControlPanel({
                 </div>
 
                 <select
-                  aria-label="Seleccionar modelo de Ollama desde /api/tags"
+                  aria-label="Seleccionar modelo local de Ollama"
                   value={ollamaModel}
                   onChange={(e) => onUpdateConfig({ ollamaModel: e.target.value })}
                   className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                 >
-                  {!ollamaModels.some((m) => m.name === ollamaModel) && (
-                    <option value={ollamaModel}>
-                      {ollamaModel} {ollamaModels.length === 0 ? '(configurado)' : '(manual)'}
-                    </option>
+                  {freeOllamaModels.length > 0 && (
+                    <optgroup label="Detectados localmente (Gratis)">
+                      {freeOllamaModels.map((m) => (
+                        <option key={`free-${m.name}`} value={m.name}>
+                          {m.name}
+                          {m.parameterSize ? ` (${m.parameterSize})` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
                   )}
-                  {ollamaModels.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.name}
-                      {m.parameterSize ? ` (${m.parameterSize})` : ''}
-                    </option>
-                  ))}
+                  <optgroup label="Modelos locales populares (Gratis)">
+                    {!freeOllamaModels.some((m) => m.name === ollamaModel) &&
+                      !LOCAL_FREE_OLLAMA_PRESETS.includes(
+                        ollamaModel as (typeof LOCAL_FREE_OLLAMA_PRESETS)[number],
+                      ) && (
+                        <option value={ollamaModel}>
+                          {ollamaModel} (seleccionado)
+                        </option>
+                      )}
+                    {LOCAL_FREE_OLLAMA_PRESETS.filter(
+                      (p) => !freeOllamaModels.some((m) => m.name === p),
+                    ).map((preset) => (
+                      <option key={`preset-${preset}`} value={preset}>
+                        {preset} (local)
+                      </option>
+                    ))}
+                  </optgroup>
+                  {showPaidCloudModels && paidCloudModels.length > 0 && (
+                    <optgroup label="Ollama Cloud (Pago)">
+                      {paidCloudModels.map((m) => (
+                        <option key={`cloud-${m.name}`} value={m.name}>
+                          {m.name} [Pago]
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
+
+                {/* Always-visible custom local model entry (e.g. qwen3.5) */}
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={customModelDraft}
+                    onChange={(e) => setCustomModelDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const clean = customModelDraft.trim();
+                        if (clean) {
+                          onUpdateConfig({ aiProvider: 'ollama', ollamaModel: clean });
+                        }
+                      }
+                    }}
+                    placeholder="Ej. qwen3.5, qwen3.5:9b"
+                    className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = customModelDraft.trim();
+                      if (clean) {
+                        onUpdateConfig({ aiProvider: 'ollama', ollamaModel: clean });
+                      }
+                    }}
+                    className="rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+                  >
+                    Fijar
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {(['qwen3.5', 'llama3.2', 'deepseek-r1'] as const).map((mName) => (
+                    <button
+                      key={mName}
+                      type="button"
+                      onClick={() =>
+                        onUpdateConfig({ aiProvider: 'ollama', ollamaModel: mName })
+                      }
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                        ollamaModel === mName
+                          ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-cyan-400 dark:bg-cyan-950/50 dark:text-cyan-300'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
+                      }`}
+                    >
+                      {mName}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {ollamaProbe && (
@@ -401,7 +489,7 @@ export function ControlPanel({
                   }`}
                 >
                   {ollamaProbe.ok
-                    ? `Conectado (${ollamaProbe.latencyMs} ms) · ${ollamaProbe.models.length} modelo(s)`
+                    ? `Conectado (${ollamaProbe.latencyMs} ms) · ${freeOllamaModels.length} gratis${paidCloudModels.length > 0 ? ` · ${paidCloudModels.length} cloud` : ''}`
                     : ollamaProbe.error}
                 </p>
               )}
@@ -747,24 +835,24 @@ export function ControlPanel({
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[10px] text-slate-400">Rápidos:</span>
                 {[
-                  'http://localhost:11434',
-                  'http://127.0.0.1:11434',
-                  'https://ollama.com/api',
+                  { url: 'http://localhost:11434', label: 'localhost:11434 (Gratis)' },
+                  { url: 'http://127.0.0.1:11434', label: '127.0.0.1:11434 (Gratis)' },
+                  { url: 'https://ollama.com/api', label: 'ollama.com (Cloud/Pago)' },
                 ].map((preset) => (
                   <button
-                    key={preset}
+                    key={preset.url}
                     type="button"
                     onClick={() => {
-                      onUpdateConfig({ ollamaUrl: preset });
-                      void runOllamaProbe(preset);
+                      onUpdateConfig({ ollamaUrl: preset.url });
+                      void runOllamaProbe(preset.url);
                     }}
                     className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
-                      normalizeOllamaUrl(currentOllamaUrl) === preset
+                      normalizeOllamaUrl(currentOllamaUrl) === preset.url
                         ? 'border-blue-500/60 bg-blue-50 text-blue-700 dark:border-cyan-500/50 dark:bg-cyan-950/40 dark:text-cyan-300'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
                     }`}
                   >
-                    {preset.replace(/^https?:\/\//, '')}
+                    {preset.label}
                   </button>
                 ))}
               </div>
@@ -851,13 +939,13 @@ export function ControlPanel({
             )}
           </section>
 
-          {/* Detected Models Dropdown & List (/api/tags) */}
+          {/* Detected Models Dropdown, Filter (Free vs Cloud) & Always-Available Local Model Selection */}
           <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-slate-600 dark:text-slate-300" />
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Modelos disponibles (/api/tags)
+                  Modelos locales y gratuitos
                 </h3>
               </div>
               <div className="flex items-center gap-2">
@@ -871,14 +959,40 @@ export function ControlPanel({
                   <span>Refrescar</span>
                 </button>
                 <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                  {ollamaModels.length}
+                  {freeOllamaModels.length} gratis
                 </span>
               </div>
             </div>
 
+            {/* Free/Local vs Paid Cloud filter */}
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+              <button
+                type="button"
+                onClick={() => setShowPaidCloudModels(false)}
+                className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                  !showPaidCloudModels
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                }`}
+              >
+                Solo Gratis / Local ({freeOllamaModels.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPaidCloudModels(true)}
+                className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                  showPaidCloudModels
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                }`}
+              >
+                Todos incl. Cloud ({ollamaModels.length})
+              </button>
+            </div>
+
             <label className="block">
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Cambiar modelo activo dinámicamente
+                Seleccionar modelo local activo
               </span>
               <select
                 aria-label="Modelo activo de Ollama"
@@ -891,36 +1005,108 @@ export function ControlPanel({
                 }
                 className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
               >
-                {!ollamaModels.some((m) => m.name === currentOllamaModel) && (
-                  <option value={currentOllamaModel}>
-                    {currentOllamaModel} {ollamaModels.length === 0 ? '(pendiente /api/tags)' : '(manual)'}
-                  </option>
+                {displayedOllamaModels.length > 0 && (
+                  <optgroup label="Detectados en tu servidor">
+                    {displayedOllamaModels.map((model) => {
+                      const details = [
+                        model.isCloudPaid ? 'Cloud Pago' : 'Gratis Local',
+                        model.parameterSize,
+                        formatBytes(model.sizeBytes),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+                      return (
+                        <option key={`det-${model.name}`} value={model.name}>
+                          {model.name} ({details})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
                 )}
-                {ollamaModels.map((model) => {
-                  const details = [
-                    model.parameterSize,
-                    formatBytes(model.sizeBytes),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
-                  return (
-                    <option key={model.name} value={model.name}>
-                      {model.name}
-                      {details ? ` (${details})` : ''}
+                <optgroup label="Modelos locales recomendados (Gratis)">
+                  {!displayedOllamaModels.some((m) => m.name === currentOllamaModel) &&
+                    !LOCAL_FREE_OLLAMA_PRESETS.includes(
+                      currentOllamaModel as (typeof LOCAL_FREE_OLLAMA_PRESETS)[number],
+                    ) && (
+                      <option value={currentOllamaModel}>
+                        {currentOllamaModel} (seleccionado manualmente)
+                      </option>
+                    )}
+                  {LOCAL_FREE_OLLAMA_PRESETS.filter(
+                    (p) => !displayedOllamaModels.some((m) => m.name === p),
+                  ).map((preset) => (
+                    <option key={`loc-${preset}`} value={preset}>
+                      {preset} (local gratis)
                     </option>
-                  );
-                })}
+                  ))}
+                </optgroup>
               </select>
             </label>
 
-            {ollamaModels.length > 0 ? (
+            {/* Always visible custom local model input + 1-click chips (e.g. qwen3.5) */}
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                Escribir o fijar modelo local manualmente (ej. qwen3.5)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={customModelDraft}
+                  onChange={(e) => setCustomModelDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const clean = customModelDraft.trim();
+                      if (clean) {
+                        onUpdateConfig({ aiProvider: 'ollama', ollamaModel: clean });
+                      }
+                    }
+                  }}
+                  placeholder="qwen3.5"
+                  className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = customModelDraft.trim();
+                    if (clean) {
+                      onUpdateConfig({ aiProvider: 'ollama', ollamaModel: clean });
+                    }
+                  }}
+                  className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+                >
+                  Activar
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {LOCAL_FREE_OLLAMA_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() =>
+                      onUpdateConfig({ aiProvider: 'ollama', ollamaModel: preset })
+                    }
+                    className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                      currentOllamaModel === preset && config.aiProvider === 'ollama'
+                        ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-300'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {displayedOllamaModels.length > 0 ? (
               <div className="space-y-1.5">
-                {ollamaModels.map((model) => {
+                {displayedOllamaModels.map((model) => {
                   const isSelected =
                     currentOllamaModel === model.name &&
                     config.aiProvider === 'ollama';
                   const isConfigured = currentOllamaModel === model.name;
                   const metaParts = [
+                    model.isCloudPaid ? 'Cloud (Pago)' : 'Local (Gratis)',
                     model.parameterSize,
                     model.quantization,
                     formatBytes(model.sizeBytes),
@@ -952,10 +1138,16 @@ export function ControlPanel({
                           className={`text-[10px] font-medium whitespace-nowrap ${
                             isSelected
                               ? 'text-blue-700 dark:text-cyan-300'
-                              : 'text-slate-400 dark:text-slate-500'
+                              : model.isCloudPaid
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         >
-                          {isSelected ? 'Activo en chat' : 'Usar'}
+                          {isSelected
+                            ? 'Activo en chat'
+                            : model.isCloudPaid
+                              ? 'Cloud Pago'
+                              : 'Usar Gratis'}
                         </span>
                       </div>
                       {metaParts.length > 0 && (
@@ -968,27 +1160,13 @@ export function ControlPanel({
                 })}
               </div>
             ) : (
-              <div className="space-y-2">
-                <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  {ollamaProbe?.ok
-                    ? 'El servidor respondió sin modelos descargados. Ejecuta por ejemplo: ollama pull llama3.2'
-                    : 'No hay modelos listados aún. Introduce la URL de tu servidor Ollama y pulsa Probar.'}
-                </p>
-                <label className="block">
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Nombre manual del modelo
-                  </span>
-                  <input
-                    type="text"
-                    value={currentOllamaModel}
-                    onChange={(e) =>
-                      onUpdateConfig({ ollamaModel: e.target.value })
-                    }
-                    placeholder="llama3.2"
-                    className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </label>
-              </div>
+              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                {ollamaProbe?.ok && paidCloudModels.length > 0
+                  ? `Solo se detectaron ${paidCloudModels.length} modelo(s) Cloud de pago en este endpoint. Para usar tus modelos locales gratuitos (como qwen3.5), apunta a http://localhost:11434 con OLLAMA_ORIGINS="*" o escríbelo arriba.`
+                  : ollamaProbe?.ok
+                    ? 'El servidor respondió sin modelos locales en /api/tags. Ejecuta "ollama pull qwen3.5" en tu PC o escríbelo arriba.'
+                    : 'No se detectaron modelos locales todavía. Asegúrate de usar http://localhost:11434 o elige tu modelo local arriba (ej. qwen3.5).'}
+              </p>
             )}
           </section>
 

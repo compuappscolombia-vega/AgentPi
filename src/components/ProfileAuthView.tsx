@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Check,
+  Cloud,
   KeyRound,
   LogIn,
   LogOut,
@@ -20,6 +21,9 @@ interface ProfileAuthViewProps {
   sessionsCount: number;
   memoriesCount: number;
   rolesCount: number;
+  cloudSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
+  cloudSyncError?: string | null;
+  onCloudGoogleLogin: () => Promise<void>;
   onLogin: (input: { email: string; password: string }) => Promise<void>;
   onRegister: (input: {
     name: string;
@@ -46,6 +50,9 @@ export function ProfileAuthView({
   sessionsCount,
   memoriesCount,
   rolesCount,
+  cloudSyncStatus = 'idle',
+  cloudSyncError = null,
+  onCloudGoogleLogin,
   onLogin,
   onRegister,
   onUpdateProfile,
@@ -144,33 +151,107 @@ export function ProfileAuthView({
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-800">
             <div>
               <div className="flex items-center gap-2 text-xs font-medium text-blue-700 dark:text-cyan-400">
-                <UserCheck className="h-4 w-4" />
-                <span>Perfiles locales con persistencia dedicada</span>
+                {activeUser?.authSource === 'cloud' ? (
+                  <Cloud className="h-4 w-4" />
+                ) : (
+                  <UserCheck className="h-4 w-4" />
+                )}
+                <span>
+                  {activeUser?.authSource === 'cloud'
+                    ? 'Perfil sincronizado en Cloud Firestore (Gratis)'
+                    : 'Perfiles en la nube (Firestore) y respaldo local'}
+                </span>
               </div>
               <h1 className="mt-2 font-display text-2xl font-semibold text-slate-900 dark:text-white">
                 {activeUser
                   ? `Perfil de ${activeUser.name}`
-                  : 'Iniciar sesión o crear perfil local'}
+                  : 'Iniciar sesión o registrarse'}
               </h1>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                Cada perfil guarda de forma independiente sus sesiones, roles personalizados, recuerdos auto-aprendidos, tema y panel de control sin depender de la nube.
+                Guarda tus chats, sesiones, roles personalizados, recuerdos, tema y configuración en Cloud Firestore gratis o trabaja localmente en tu navegador.
               </p>
             </div>
 
             {activeUser && (
-              <button
-                type="button"
-                onClick={onLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>Cerrar sesión</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {activeUser.authSource === 'cloud' && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                      cloudSyncStatus === 'error'
+                        ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    }`}
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    <span>
+                      {cloudSyncStatus === 'syncing'
+                        ? 'Sincronizando...'
+                        : cloudSyncStatus === 'error'
+                          ? 'Error de sincronización'
+                          : 'Nube sincronizada'}
+                    </span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Cerrar sesión</span>
+                </button>
+              </div>
             )}
           </div>
 
+          {cloudSyncError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
+              {cloudSyncError}
+            </div>
+          )}
+
           {!activeUser ? (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+            <div className="space-y-6">
+              {/* Primary Cloud Firestore Auth Card */}
+              <div className="pi-neon-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-cyan-400">
+                    <Cloud className="h-4 w-4" />
+                    <span>Base de datos en la nube gratis (Firebase Firestore)</span>
+                  </div>
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Registro y login automático con Google
+                  </h2>
+                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400 max-w-xl">
+                    Al entrar con Google creamos o cargamos tu cuenta en Cloud Firestore y migramos tus sesiones, historial de chats, roles y configuración para conservarlos desde cualquier dispositivo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setAuthError(null);
+                    setBusy(true);
+                    try {
+                      await onCloudGoogleLogin();
+                    } catch (err) {
+                      setAuthError(
+                        err instanceof Error
+                          ? err.message
+                          : 'No se pudo iniciar sesión con Google.',
+                      );
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+                >
+                  <Cloud className="h-4 w-4" />
+                  <span>{busy ? 'Conectando nube...' : 'Continuar con Google'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
               <div className="pi-neon-card lg:col-span-2 rounded-2xl p-6 space-y-5">
                 <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
                   <button
@@ -432,8 +513,9 @@ export function ProfileAuthView({
                   </div>
                 )}
                 <p className="border-t border-slate-200 pt-3 text-[11px] leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  Las credenciales se protegen localmente mediante PBKDF2-SHA-256 con sal aleatoria (150,000 iteraciones) usando Web Crypto API.
+                  Las cuentas locales se cifran con PBKDF2-SHA-256 en tu dispositivo. Para sincronización en la nube usa «Continuar con Google».
                 </p>
+              </div>
               </div>
             </div>
           ) : (

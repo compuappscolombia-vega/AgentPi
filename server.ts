@@ -647,6 +647,8 @@ async function startServer() {
           model?: string;
           size?: number;
           modified_at?: string;
+          remote_host?: string;
+          remote_model?: string;
           details?: {
             parameter_size?: string;
             quantization_level?: string;
@@ -655,12 +657,19 @@ async function startServer() {
         }>;
       };
 
+      const isCloudEndpoint = target.url.toLowerCase().includes('ollama.com');
       const seen = new Set<string>();
       const models = [];
       for (const m of tagsData.models || []) {
         const name = (m.name || m.model || '').trim();
         if (!name || seen.has(name)) continue;
         seen.add(name);
+        const isCloudPaid = Boolean(
+          isCloudEndpoint ||
+            m.remote_host ||
+            m.remote_model ||
+            /(:|-)cloud$/i.test(name),
+        );
         models.push({
           name,
           sizeBytes: typeof m.size === 'number' ? m.size : undefined,
@@ -668,6 +677,7 @@ async function startServer() {
           quantization: m.details?.quantization_level,
           family: m.details?.family,
           modifiedAt: m.modified_at,
+          isCloudPaid,
         });
       }
 

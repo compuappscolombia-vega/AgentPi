@@ -145,7 +145,11 @@ export function Sidebar({
               {activeUser ? activeUser.name : 'Invitado local'}
             </p>
             <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-              {activeUser ? 'Perfil sincronizado' : 'Iniciar sesión o registrarse'}
+              {activeUser
+                ? activeUser.authSource === 'cloud'
+                  ? 'Nube Firestore activa'
+                  : 'Perfil local guardado'
+                : 'Iniciar sesión o registrarse'}
             </p>
           </div>
         </button>

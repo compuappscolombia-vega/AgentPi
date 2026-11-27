@@ -1,5 +1,15 @@
 import type { OllamaConnectionMode, ResponseStyle } from '../types/pi';
 
+export const LOCAL_FREE_OLLAMA_PRESETS = [
+  'qwen3.5',
+  'qwen3.5:9b',
+  'qwen3',
+  'llama3.2',
+  'gemma3',
+  'deepseek-r1',
+  'mistral',
+] as const;
+
 export function normalizeOllamaUrl(url?: string): string {
   const trimmed = (url || 'http://localhost:11434').trim().replace(/\/+$/, '');
   return trimmed || 'http://localhost:11434';
@@ -135,6 +145,7 @@ export interface OllamaModelInfo {
   quantization?: string;
   family?: string;
   modifiedAt?: string;
+  isCloudPaid?: boolean;
 }
 
 export interface OllamaProbeResult {
@@ -262,6 +273,8 @@ export async function probeOllamaHost(
         model?: string;
         size?: number;
         modified_at?: string;
+        remote_host?: string;
+        remote_model?: string;
         details?: {
           parameter_size?: string;
           quantization_level?: string;
@@ -270,12 +283,19 @@ export async function probeOllamaHost(
       }>;
     };
 
+    const isCloudEndpoint = cleanUrl.toLowerCase().includes('ollama.com');
     const seen = new Set<string>();
     const models: OllamaModelInfo[] = [];
     for (const m of data.models || []) {
       const name = (m.name || m.model || '').trim();
       if (!name || seen.has(name)) continue;
       seen.add(name);
+      const isCloudPaid = Boolean(
+        isCloudEndpoint ||
+          m.remote_host ||
+          m.remote_model ||
+          /(:|-)cloud$/i.test(name),
+      );
       models.push({
         name,
         sizeBytes: typeof m.size === 'number' ? m.size : undefined,
@@ -283,6 +303,7 @@ export async function probeOllamaHost(
         quantization: m.details?.quantization_level,
         family: m.details?.family,
         modifiedAt: m.modified_at,
+        isCloudPaid,
       });
     }
 

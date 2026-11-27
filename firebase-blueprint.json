@@ -1,0 +1,358 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "User workspace profile settings, preferences, active pointers, and control panel configuration (non-PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "preferredTheme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "activeRoleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activeSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "config": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "preferredTheme",
+        "activeRoleId",
+        "activeSessionId",
+        "config",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateAccountDoc": {
+      "title": "UserPrivateAccountDoc",
+      "description": "Isolated PII document storing the user email and login metadata strictly accessible only by the owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "lastLoginAt"]
+    },
+    "AgentRoleDoc": {
+      "title": "AgentRoleDoc",
+      "description": "User-assigned or custom independent agent role definition.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "domain": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "tone": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "starterPrompts": {
+          "type": "array"
+        },
+        "visualStyle": {
+          "type": "string",
+          "enum": ["sapphire", "blueprint", "emerald", "amber", "teal", "crimson"]
+        },
+        "isCustom": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "domain",
+        "instructions",
+        "tone",
+        "starterPrompts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemoryItemDoc": {
+      "title": "MemoryItemDoc",
+      "description": "Long-term adaptive user memory item scoped to the owning user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "category": {
+          "type": "string",
+          "enum": ["preferencias", "conocimiento", "proyectos", "adaptacion"]
+        },
+        "importance": {
+          "type": "number"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "sourceRole": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["auto", "manual"]
+        },
+        "reinforcements": {
+          "type": "number"
+        },
+        "lastUsedAt": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "content",
+        "category",
+        "importance",
+        "pinned",
+        "sourceRole",
+        "lastUsedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConversationSessionDoc": {
+      "title": "ConversationSessionDoc",
+      "description": "Multi-role chat session metadata supporting up to 5 independent roles.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "roleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roleTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "roleIds": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "roleId",
+        "roleTitle",
+        "roleIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "Individual chat message stored in a session subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 32000
+        },
+        "timestampMs": {
+          "type": "number"
+        },
+        "latencyMs": {
+          "type": "number"
+        },
+        "modelUsed": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "roleId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "roleTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "memoriesUsed": {
+          "type": "number"
+        },
+        "inputMode": {
+          "type": "string",
+          "enum": ["text", "voice"]
+        },
+        "sentiment": {
+          "type": "string",
+          "enum": ["positivo", "analitico", "empatico", "urgente", "critico", "neutral"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "sessionId",
+        "role",
+        "content",
+        "timestampMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Authenticated user's workspace preferences, active session/role pointers, and control panel configuration."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccountDoc" },
+      "description": "Isolated PII document (email & login timestamps) strictly private to the owner."
+    },
+    "/users/{userId}/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/AgentRoleDoc" },
+      "description": "User's independent agent roles."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryItemDoc" },
+      "description": "User's adaptive long-term memory entries."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ConversationSessionDoc" },
+      "description": "User's conversation sessions (metadata and up to 5 independent role IDs)."
+    },
+    "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Individual messages belonging to a user's conversation session."
+    }
+  }
+}

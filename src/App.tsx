@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
 import { ManualView } from './components/ManualView';
@@ -10,6 +11,20 @@ import { TopBar } from './components/TopBar';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { DEFAULT_CONFIG, DEFAULT_ROLES } from './data/presetRoles';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  loadOrCreateCloudWorkspace,
+  removeCloudMemory,
+  removeCloudRole,
+  removeCloudSession,
+  sanitizeConfigForCloud,
+  updateCloudUserHeader,
+  upsertCloudMemory,
+  upsertCloudMessage,
+  upsertCloudRole,
+  upsertCloudSession,
+  wipeCloudUserData,
+} from './lib/cloudVault';
 import {
   getActiveProfile,
   loginLocalAccount,
@@ -102,6 +117,10 @@ export default function App() {
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<
+    'idle' | 'syncing' | 'synced' | 'error'
+  >('idle');
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [lastUsedMemories, setLastUsedMemories] = useState<MemoryItem[]>([]);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
@@ -112,6 +131,21 @@ export default function App() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const isSwitchingScopeRef = useRef(false);
   const [isSwitchingScope, setIsSwitchingScope] = useState(false);
+  const cloudTrackRef = useRef<{
+    uid: string | null;
+    headerFingerprint: string;
+    roles: Map<string, string>;
+    memories: Map<string, string>;
+    sessions: Map<string, string>;
+    messages: Map<string, Map<string, string>>;
+  }>({
+    uid: null,
+    headerFingerprint: '',
+    roles: new Map(),
+    memories: new Map(),
+    sessions: new Map(),
+    messages: new Map(),
+  });
   const lastFailedPromptRef = useRef<{
     sessionId: string;
     userMsgId: string;
@@ -164,32 +198,6 @@ export default function App() {
     [],
   );
 
-  // Hydrate initial active scope (user profile or local guest) from IndexedDB vault
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const initialUser = getActiveProfile();
-        if (active) {
-          await hydrateVaultForScope(
-            initialUser?.id ?? null,
-            initialUser?.preferredTheme,
-          );
-        }
-      } finally {
-        if (active) setBooting(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [hydrateVaultForScope]);
-
-  // Sync Tailwind dark mode class
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', config.theme === 'dark');
-  }, [config.theme]);
-
   const buildSnapshot = useCallback((): PiLocalSnapshot => {
     return {
       version: 1,
@@ -202,6 +210,152 @@ export default function App() {
       config,
     };
   }, [activeRoleId, activeSessionId, config, memories, roles, sessions]);
+
+  const buildSnapshotRef = useRef(buildSnapshot);
+  buildSnapshotRef.current = buildSnapshot;
+
+  const seedCloudTrack = useCallback(
+    (profile: UserProfile, snap: PiLocalSnapshot) => {
+      const roleMap = new Map<string, string>();
+      for (const r of snap.roles) {
+        roleMap.set(r.id, JSON.stringify([r.title, r.domain, r.instructions, r.tone, r.starterPrompts, r.visualStyle, r.isCustom]));
+      }
+      const memMap = new Map<string, string>();
+      for (const m of snap.memories) {
+        memMap.set(m.id, JSON.stringify([m.content, m.category, m.importance, m.pinned, m.sourceRole, m.origin, m.reinforcements, m.lastUsedAt]));
+      }
+      const sessMap = new Map<string, string>();
+      const msgNested = new Map<string, Map<string, string>>();
+      for (const s of snap.sessions) {
+        sessMap.set(s.id, JSON.stringify([s.title, s.roleId, s.roleTitle, s.roleIds]));
+        const mMap = new Map<string, string>();
+        for (const msg of s.messages) {
+          mMap.set(msg.id, JSON.stringify([msg.content, msg.latencyMs, msg.modelUsed, msg.memoriesUsed, msg.sentiment]));
+        }
+        msgNested.set(s.id, mMap);
+      }
+      cloudTrackRef.current = {
+        uid: profile.id,
+        headerFingerprint: JSON.stringify({
+          displayName: profile.name,
+          bio: profile.bio,
+          preferredTheme: profile.preferredTheme,
+          activeRoleId: snap.activeRoleId,
+          activeSessionId: snap.activeSessionId,
+          config: sanitizeConfigForCloud(snap.config),
+        }),
+        roles: roleMap,
+        memories: memMap,
+        sessions: sessMap,
+        messages: msgNested,
+      };
+    },
+    [],
+  );
+
+  // Hydrate Cloud Firebase Auth OR fall back to local IndexedDB vault
+  useEffect(() => {
+    let active = true;
+    let firstAuthResolution = true;
+
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!active) return;
+
+      if (firebaseUser) {
+        isSwitchingScopeRef.current = true;
+        setIsSwitchingScope(true);
+        setCloudSyncStatus('syncing');
+        setCloudSyncError(null);
+        try {
+          const seedSnap = buildSnapshotRef.current();
+          const { profile, snapshot } = await loadOrCreateCloudWorkspace(
+            firebaseUser,
+            seedSnap,
+          );
+          if (!active) return;
+
+          const loadedRoles = snapshot.roles?.length ? snapshot.roles : DEFAULT_ROLES;
+          const loadedConfig = { ...DEFAULT_CONFIG, ...snapshot.config };
+          const loadedSessions = snapshot.sessions?.length
+            ? normalizeSessions(snapshot.sessions, loadedRoles[0])
+            : [createEmptySession(loadedRoles[0])];
+          const finalSnap: PiLocalSnapshot = {
+            ...snapshot,
+            roles: loadedRoles,
+            sessions: loadedSessions,
+            config: loadedConfig,
+            activeRoleId: snapshot.activeRoleId || loadedRoles[0].id,
+            activeSessionId: snapshot.activeSessionId || loadedSessions[0].id,
+          };
+
+          seedCloudTrack(profile, finalSnap);
+          setIsLocked(false);
+          setActiveUser(profile);
+          setRoles(loadedRoles);
+          setActiveRoleId(finalSnap.activeRoleId);
+          setMemories(finalSnap.memories || []);
+          setSessions(loadedSessions);
+          setActiveSessionId(finalSnap.activeSessionId);
+          setConfig(loadedConfig);
+          setLastUsedMemories([]);
+          setRoleLimitNotice(null);
+          setStreamError(null);
+          setCloudSyncStatus('synced');
+          await savePlainSnapshot(finalSnap, profile.id);
+        } catch (err) {
+          if (!active) return;
+          setCloudSyncStatus('error');
+          setCloudSyncError(
+            err instanceof Error
+              ? err.message
+              : 'No se pudo sincronizar con Cloud Firestore.',
+          );
+          if (firstAuthResolution) {
+            const initialUser = getActiveProfile();
+            await hydrateVaultForScope(
+              initialUser?.id ?? null,
+              initialUser?.preferredTheme,
+            );
+          }
+        } finally {
+          firstAuthResolution = false;
+          if (active) {
+            isSwitchingScopeRef.current = false;
+            setIsSwitchingScope(false);
+            setBooting(false);
+          }
+        }
+        return;
+      }
+
+      // No active Firebase cloud user
+      if (firstAuthResolution) {
+        firstAuthResolution = false;
+        try {
+          const initialUser = getActiveProfile();
+          if (active) {
+            setActiveUser(initialUser);
+            await hydrateVaultForScope(
+              initialUser?.id ?? null,
+              initialUser?.preferredTheme,
+            );
+          }
+        } finally {
+          if (active) setBooting(false);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [hydrateVaultForScope, seedCloudTrack]);
+
+  // Sync Tailwind dark mode class
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', config.theme === 'dark');
+  }, [config.theme]);
 
   // Persist locally immediately via sync mirror + scoped IndexedDB, plus flush on unload
   useEffect(() => {
@@ -232,6 +386,159 @@ export default function App() {
     };
   }, [booting, isLocked, activeSessionId, buildSnapshot, scopeId]);
 
+  // Incremental Cloud Firestore Sync when signed in with Google
+  useEffect(() => {
+    if (
+      booting ||
+      isLocked ||
+      isSwitchingScope ||
+      isSwitchingScopeRef.current ||
+      isStreaming ||
+      !activeSessionId ||
+      activeUser?.authSource !== 'cloud' ||
+      !auth.currentUser ||
+      auth.currentUser.uid !== activeUser.id
+    ) {
+      return;
+    }
+
+    const uid = activeUser.id;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        if (
+          isSwitchingScopeRef.current ||
+          !auth.currentUser ||
+          auth.currentUser.uid !== uid
+        ) {
+          return;
+        }
+        const track = cloudTrackRef.current;
+        if (track.uid !== uid) return;
+
+        let didWrite = false;
+        setCloudSyncStatus('syncing');
+        try {
+          const nextHeaderFp = JSON.stringify({
+            displayName: activeUser.name,
+            bio: activeUser.bio,
+            preferredTheme: activeUser.preferredTheme,
+            activeRoleId,
+            activeSessionId,
+            config: sanitizeConfigForCloud(config),
+          });
+          if (nextHeaderFp !== track.headerFingerprint) {
+            await updateCloudUserHeader(uid, {
+              displayName: activeUser.name,
+              bio: activeUser.bio,
+              preferredTheme: activeUser.preferredTheme,
+              activeRoleId,
+              activeSessionId,
+              config,
+            });
+            track.headerFingerprint = nextHeaderFp;
+            didWrite = true;
+          }
+
+          // Sync Roles
+          const currentRoleIds = new Set(roles.map((r) => r.id));
+          for (const rid of Array.from(track.roles.keys())) {
+            if (!currentRoleIds.has(rid)) {
+              await removeCloudRole(uid, rid);
+              track.roles.delete(rid);
+              didWrite = true;
+            }
+          }
+          for (const r of roles) {
+            const fp = JSON.stringify([r.title, r.domain, r.instructions, r.tone, r.starterPrompts, r.visualStyle, r.isCustom]);
+            const prevFp = track.roles.get(r.id);
+            if (prevFp !== fp) {
+              await upsertCloudRole(uid, r, prevFp === undefined);
+              track.roles.set(r.id, fp);
+              didWrite = true;
+            }
+          }
+
+          // Sync Memories
+          const currentMemIds = new Set(memories.map((m) => m.id));
+          for (const mid of Array.from(track.memories.keys())) {
+            if (!currentMemIds.has(mid)) {
+              await removeCloudMemory(uid, mid);
+              track.memories.delete(mid);
+              didWrite = true;
+            }
+          }
+          for (const m of memories) {
+            const fp = JSON.stringify([m.content, m.category, m.importance, m.pinned, m.sourceRole, m.origin, m.reinforcements, m.lastUsedAt]);
+            const prevFp = track.memories.get(m.id);
+            if (prevFp !== fp) {
+              await upsertCloudMemory(uid, m, prevFp === undefined);
+              track.memories.set(m.id, fp);
+              didWrite = true;
+            }
+          }
+
+          // Sync Sessions & Messages
+          const currentSessIds = new Set(sessions.map((s) => s.id));
+          for (const sid of Array.from(track.sessions.keys())) {
+            if (!currentSessIds.has(sid)) {
+              await removeCloudSession(uid, sid);
+              track.sessions.delete(sid);
+              track.messages.delete(sid);
+              didWrite = true;
+            }
+          }
+          for (const s of sessions) {
+            const sFp = JSON.stringify([s.title, s.roleId, s.roleTitle, s.roleIds]);
+            const prevSessFp = track.sessions.get(s.id);
+            if (prevSessFp !== sFp) {
+              await upsertCloudSession(uid, s, prevSessFp === undefined);
+              track.sessions.set(s.id, sFp);
+              didWrite = true;
+            }
+            let msgTrack = track.messages.get(s.id);
+            if (!msgTrack) {
+              msgTrack = new Map();
+              track.messages.set(s.id, msgTrack);
+            }
+            for (const msg of s.messages) {
+              const mFp = JSON.stringify([msg.content, msg.latencyMs, msg.modelUsed, msg.memoriesUsed, msg.sentiment]);
+              const prevMsgFp = msgTrack.get(msg.id);
+              if (prevMsgFp !== mFp) {
+                await upsertCloudMessage(uid, s, msg, prevMsgFp === undefined);
+                msgTrack.set(msg.id, mFp);
+                didWrite = true;
+              }
+            }
+          }
+
+          setCloudSyncStatus('synced');
+          if (didWrite) setCloudSyncError(null);
+        } catch (err) {
+          setCloudSyncStatus('error');
+          setCloudSyncError(
+            err instanceof Error
+              ? err.message
+              : 'Error al guardar cambios en Cloud Firestore.',
+          );
+        }
+      })();
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeRoleId,
+    activeSessionId,
+    activeUser,
+    booting,
+    config,
+    isLocked,
+    isStreaming,
+    isSwitchingScope,
+    memories,
+    roles,
+    sessions,
+  ]);
+
   const activeRole = useMemo(
     () => roles.find((r) => r.id === activeRoleId) || roles[0],
     [roles, activeRoleId],
@@ -253,14 +560,25 @@ export default function App() {
     (patch: Partial<PiControlConfig>) => {
       setConfig((prev) => ({ ...prev, ...patch }));
       if (patch.theme && activeUser) {
-        const updated = updateLocalProfileMetadata(activeUser.id, {
-          preferredTheme: patch.theme,
-        });
-        if (updated) setActiveUser(updated);
+        if (activeUser.authSource === 'cloud') {
+          setActiveUser((prev) =>
+            prev ? { ...prev, preferredTheme: patch.theme! } : prev,
+          );
+        } else {
+          const updated = updateLocalProfileMetadata(activeUser.id, {
+            preferredTheme: patch.theme,
+          });
+          if (updated) setActiveUser(updated);
+        }
       }
     },
     [activeUser],
   );
+
+  const handleCloudGoogleLogin = useCallback(async () => {
+    setCloudSyncError(null);
+    await signInWithPopup(auth, googleProvider);
+  }, []);
 
   const handleLogin = useCallback(
     async (input: { email: string; password: string }) => {
@@ -330,6 +648,13 @@ export default function App() {
   const handleUpdateProfile = useCallback(
     (patch: Partial<Pick<UserProfile, 'name' | 'bio' | 'preferredTheme'>>) => {
       if (!activeUser) return;
+      if (activeUser.authSource === 'cloud') {
+        setActiveUser((prev) => (prev ? { ...prev, ...patch } : prev));
+        if (patch.preferredTheme) {
+          setConfig((prev) => ({ ...prev, theme: patch.preferredTheme! }));
+        }
+        return;
+      }
       const updated = updateLocalProfileMetadata(activeUser.id, patch);
       if (updated) {
         setActiveUser(updated);
@@ -348,14 +673,20 @@ export default function App() {
       if (!booting && !isLocked && activeSessionId) {
         await savePlainSnapshot(buildSnapshot(), scopeId);
       }
-      logoutLocalAccount();
+      if (activeUser?.authSource === 'cloud') {
+        await signOut(auth);
+        cloudTrackRef.current.uid = null;
+        setCloudSyncStatus('idle');
+      } else {
+        logoutLocalAccount();
+      }
       await hydrateVaultForScope(null);
       setActiveUser(null);
     } finally {
       isSwitchingScopeRef.current = false;
       setIsSwitchingScope(false);
     }
-  }, [activeSessionId, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId]);
+  }, [activeSessionId, activeUser?.authSource, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId]);
 
   const updateActiveRole = useCallback(
     (patch: Partial<AgentRole>) => {
@@ -1353,6 +1684,9 @@ export default function App() {
               sessionsCount={sessions.length}
               memoriesCount={memories.length}
               rolesCount={roles.length}
+              cloudSyncStatus={cloudSyncStatus}
+              cloudSyncError={cloudSyncError}
+              onCloudGoogleLogin={handleCloudGoogleLogin}
               onLogin={handleLogin}
               onRegister={handleRegister}
               onUpdateProfile={handleUpdateProfile}
@@ -1378,6 +1712,9 @@ export default function App() {
                 setIsLocked(true);
               }}
               onWipeAllData={async () => {
+                if (activeUser?.authSource === 'cloud') {
+                  await wipeCloudUserData(activeUser.id);
+                }
                 await clearAllLocalVault(scopeId);
                 const fresh = createEmptySession(DEFAULT_ROLES[0]);
                 setRoles(DEFAULT_ROLES);

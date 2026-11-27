@@ -37,6 +37,8 @@ export interface UserProfile {
   preferredTheme: 'light' | 'dark';
   createdAt: number;
   lastLoginAt: number;
+  authSource?: 'local' | 'cloud';
+  photoURL?: string;
 }
 
 export interface AgentRole {

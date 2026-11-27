@@ -1,0 +1,461 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidUserConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasOnly([
+          'aiProvider',
+          'ollamaConnectionMode',
+          'ollamaUrl',
+          'ollamaModel',
+          'reasoningMode',
+          'responseStyle',
+          'autoLearnMemory',
+          'maxInjectedMemories',
+          'ecoContextPruning',
+          'voiceLanguage',
+          'autoSpeakReplies',
+          'voiceRate',
+          'continuousVoiceMode',
+          'userNotes',
+          'theme',
+          'controlPanelOpen',
+          'widgetOrder',
+          'visibleWidgets'
+        ])
+        && (!('aiProvider' in cfg) || (cfg.aiProvider is string && cfg.aiProvider in ['gemini', 'ollama']))
+        && (!('ollamaConnectionMode' in cfg) || (cfg.ollamaConnectionMode is string && cfg.ollamaConnectionMode in ['auto', 'proxy', 'browser']))
+        && (!('ollamaUrl' in cfg) || (cfg.ollamaUrl is string && cfg.ollamaUrl.size() <= 300))
+        && (!('ollamaModel' in cfg) || (cfg.ollamaModel is string && cfg.ollamaModel.size() <= 160))
+        && (!('reasoningMode' in cfg) || (cfg.reasoningMode is string && cfg.reasoningMode in ['fast', 'balanced', 'deep']))
+        && (!('responseStyle' in cfg) || (cfg.responseStyle is string && cfg.responseStyle in ['concise', 'balanced', 'detailed']))
+        && (!('autoLearnMemory' in cfg) || cfg.autoLearnMemory is bool)
+        && (!('maxInjectedMemories' in cfg) || (cfg.maxInjectedMemories is number && cfg.maxInjectedMemories >= 0 && cfg.maxInjectedMemories <= 20))
+        && (!('ecoContextPruning' in cfg) || cfg.ecoContextPruning is bool)
+        && (!('voiceLanguage' in cfg) || (cfg.voiceLanguage is string && cfg.voiceLanguage.size() <= 16))
+        && (!('autoSpeakReplies' in cfg) || cfg.autoSpeakReplies is bool)
+        && (!('voiceRate' in cfg) || (cfg.voiceRate is number && cfg.voiceRate >= 0.5 && cfg.voiceRate <= 2.5))
+        && (!('continuousVoiceMode' in cfg) || cfg.continuousVoiceMode is bool)
+        && (!('userNotes' in cfg) || (cfg.userNotes is string && cfg.userNotes.size() <= 4000))
+        && (!('theme' in cfg) || (cfg.theme is string && cfg.theme in ['light', 'dark']))
+        && (!('controlPanelOpen' in cfg) || cfg.controlPanelOpen is bool)
+        && (!('widgetOrder' in cfg) || (cfg.widgetOrder is list && cfg.widgetOrder.size() <= 10 && (cfg.widgetOrder.size() == 0 || cfg.widgetOrder[0] is string)))
+        && (!('visibleWidgets' in cfg) || (cfg.visibleWidgets is map && cfg.visibleWidgets.keys().hasOnly(['role', 'reasoning', 'memory', 'voice', 'notes'])));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'preferredTheme',
+          'activeRoleId',
+          'activeSessionId',
+          'config',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'bio',
+          'preferredTheme',
+          'activeRoleId',
+          'activeSessionId',
+          'config',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && data.preferredTheme is string
+        && data.preferredTheme in ['light', 'dark']
+        && isValidId(data.activeRoleId)
+        && isValidId(data.activeSessionId)
+        && isValidUserConfig(data.config)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'lastLoginAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'lastLoginAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp;
+    }
+
+    function isValidRole(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'domain',
+          'instructions',
+          'tone',
+          'starterPrompts',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'domain',
+          'instructions',
+          'tone',
+          'starterPrompts',
+          'visualStyle',
+          'isCustom',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.domain is string
+        && data.domain.size() <= 160
+        && data.instructions is string
+        && data.instructions.size() >= 1
+        && data.instructions.size() <= 4000
+        && data.tone is string
+        && data.tone.size() <= 200
+        && data.starterPrompts is list
+        && data.starterPrompts.size() <= 8
+        && (data.starterPrompts.size() == 0 || data.starterPrompts[0] is string)
+        && (!('visualStyle' in data) || (data.visualStyle is string && data.visualStyle in ['sapphire', 'blueprint', 'emerald', 'amber', 'teal', 'crimson']))
+        && (!('isCustom' in data) || data.isCustom is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemory(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'content',
+          'category',
+          'importance',
+          'pinned',
+          'sourceRole',
+          'lastUsedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'content',
+          'category',
+          'importance',
+          'pinned',
+          'sourceRole',
+          'origin',
+          'reinforcements',
+          'lastUsedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 1000
+        && data.category is string
+        && data.category in ['preferencias', 'conocimiento', 'proyectos', 'adaptacion']
+        && data.importance is number
+        && data.importance >= 1
+        && data.importance <= 5
+        && data.pinned is bool
+        && data.sourceRole is string
+        && data.sourceRole.size() <= 120
+        && (!('origin' in data) || (data.origin is string && data.origin in ['auto', 'manual']))
+        && (!('reinforcements' in data) || (data.reinforcements is number && data.reinforcements >= 1 && data.reinforcements <= 100000))
+        && data.lastUsedAt is number
+        && data.lastUsedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'roleId',
+          'roleTitle',
+          'roleIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'roleId',
+          'roleTitle',
+          'roleIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && isValidId(data.roleId)
+        && data.roleTitle is string
+        && data.roleTitle.size() >= 1
+        && data.roleTitle.size() <= 120
+        && data.roleIds is list
+        && data.roleIds.size() >= 1
+        && data.roleIds.size() <= 5
+        && data.roleIds[0] is string
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'sessionId',
+          'role',
+          'content',
+          'timestampMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'sessionId',
+          'role',
+          'content',
+          'timestampMs',
+          'latencyMs',
+          'modelUsed',
+          'roleId',
+          'roleTitle',
+          'memoriesUsed',
+          'inputMode',
+          'sentiment',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.sessionId is string
+        && data.sessionId == sessionId
+        && data.role is string
+        && data.role in ['user', 'assistant']
+        && data.content is string
+        && data.content.size() <= 32000
+        && data.timestampMs is number
+        && data.timestampMs >= 0
+        && (!('latencyMs' in data) || (data.latencyMs is number && data.latencyMs >= 0))
+        && (!('modelUsed' in data) || (data.modelUsed is string && data.modelUsed.size() <= 120))
+        && (!('roleId' in data) || isValidId(data.roleId))
+        && (!('roleTitle' in data) || (data.roleTitle is string && data.roleTitle.size() <= 120))
+        && (!('memoriesUsed' in data) || (data.memoriesUsed is number && data.memoriesUsed >= 0))
+        && (!('inputMode' in data) || (data.inputMode is string && data.inputMode in ['text', 'voice']))
+        && (!('sentiment' in data) || (data.sentiment is string && data.sentiment in ['positivo', 'analitico', 'empatico', 'urgente', 'critico', 'neutral']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'bio',
+          'preferredTheme',
+          'activeRoleId',
+          'activeSessionId',
+          'config',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(docId) && docId == 'account';
+        allow create: if isOwner(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidPrivateAccount(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().lastLoginAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidPrivateAccount(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().lastLoginAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'lastLoginAt']);
+        allow delete: if isOwner(userId) && isValidId(docId) && docId == 'account';
+      }
+
+      match /roles/{roleId} {
+        allow get: if isOwner(userId) && isValidId(roleId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(roleId)
+          && isValidRole(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(roleId)
+          && isValidRole(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'domain',
+            'instructions',
+            'tone',
+            'starterPrompts',
+            'visualStyle',
+            'isCustom',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(roleId);
+      }
+
+      match /memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(memoryId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(memoryId)
+          && isValidMemory(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(memoryId)
+          && isValidMemory(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'content',
+            'category',
+            'importance',
+            'pinned',
+            'sourceRole',
+            'origin',
+            'reinforcements',
+            'lastUsedAt',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(memoryId);
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidSession(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidSession(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'roleId',
+            'roleTitle',
+            'roleIds',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId)
+            && isValidId(sessionId)
+            && isValidId(messageId)
+            && isValidMessage(incoming(), userId, sessionId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId))
+            && get(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId)).data.ownerId == request.auth.uid;
+          allow update: if isOwner(userId)
+            && isValidId(sessionId)
+            && isValidId(messageId)
+            && isValidMessage(incoming(), userId, sessionId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().sessionId == existing().sessionId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'content',
+              'latencyMs',
+              'modelUsed',
+              'memoriesUsed',
+              'sentiment',
+              'updatedAt'
+            ])
+            && exists(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId))
+            && get(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId)).data.ownerId == request.auth.uid;
+          allow delete: if isOwner(userId)
+            && isValidId(sessionId)
+            && isValidId(messageId)
+            && exists(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId))
+            && get(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId)).data.ownerId == request.auth.uid;
+        }
+      }
+    }
+  }
+}
