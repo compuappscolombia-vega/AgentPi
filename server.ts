@@ -533,6 +533,408 @@ async function startServer() {
     }
   });
 
+  function resolveOllamaTarget(rawUrl?: string): { ok: true; url: string; isV1: boolean; isLoopback: boolean } | { ok: false; error: string } {
+    const candidate = (rawUrl || process.env.OLLAMA_BASE_URL || 'http://localhost:11434')
+      .trim()
+      .replace(/\/+$/, '');
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { ok: false, error: 'La URL de Ollama debe usar protocolo http:// o https://.' };
+      }
+      const host = parsed.hostname.toLowerCase();
+      const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+      const isV1 = parsed.pathname.replace(/\/+$/, '').endsWith('/v1');
+      return { ok: true, url: candidate, isV1, isLoopback };
+    } catch {
+      return { ok: false, error: 'URL de endpoint de Ollama no válida.' };
+    }
+  }
+
+  function buildOllamaHeaders(includeContentType = true): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (includeContentType) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const apiKey = process.env.OLLAMA_API_KEY?.trim();
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    return headers;
+  }
+
+  function isRequestLocal(req: express.Request): boolean {
+    const host = (req.hostname || req.headers.host || '').toLowerCase();
+    return host.startsWith('localhost') || host.startsWith('127.0.0.1');
+  }
+
+  app.post('/api/ollama/probe', async (req, res) => {
+    const body = (req.body || {}) as { baseUrl?: string };
+    const target = resolveOllamaTarget(body.baseUrl);
+    const hasApiKey = Boolean(process.env.OLLAMA_API_KEY?.trim());
+
+    if (!target.ok) {
+      res.status(400).json({
+        ok: false,
+        endpoint: body.baseUrl || '',
+        latencyMs: 0,
+        models: [],
+        via: 'server-proxy',
+        hasApiKey,
+        error: target.error,
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const startedAt = Date.now();
+
+    try {
+      const headers = buildOllamaHeaders(false);
+      if (target.isV1) {
+        const modelsRes = await fetch(`${target.url}/models`, {
+          method: 'GET',
+          headers,
+          signal: controller.signal,
+        });
+        const latencyMs = Math.max(1, Date.now() - startedAt);
+        if (!modelsRes.ok) {
+          throw new Error(`El endpoint OpenAI-compatible respondió ${modelsRes.status}.`);
+        }
+        const payload = (await modelsRes.json()) as {
+          data?: Array<{ id?: string }>;
+        };
+        const models = (payload.data || [])
+          .map((m) => (m.id || '').trim())
+          .filter(Boolean)
+          .map((name) => ({ name }));
+        res.json({
+          ok: true,
+          endpoint: target.url,
+          latencyMs,
+          models,
+          via: 'server-proxy',
+          hasApiKey,
+        });
+        return;
+      }
+
+      const [tagsRes, versionRes] = await Promise.allSettled([
+        fetch(`${target.url}/api/tags`, {
+          method: 'GET',
+          headers,
+          signal: controller.signal,
+        }),
+        fetch(`${target.url}/api/version`, {
+          method: 'GET',
+          headers,
+          signal: controller.signal,
+        }),
+      ]);
+
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      if (tagsRes.status === 'rejected') {
+        throw tagsRes.reason;
+      }
+      if (!tagsRes.value.ok) {
+        throw new Error(`Ollama respondió con estado ${tagsRes.value.status}.`);
+      }
+
+      const tagsData = (await tagsRes.value.json()) as {
+        models?: Array<{
+          name?: string;
+          model?: string;
+          size?: number;
+          modified_at?: string;
+          details?: {
+            parameter_size?: string;
+            quantization_level?: string;
+            family?: string;
+          };
+        }>;
+      };
+
+      const seen = new Set<string>();
+      const models = [];
+      for (const m of tagsData.models || []) {
+        const name = (m.name || m.model || '').trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        models.push({
+          name,
+          sizeBytes: typeof m.size === 'number' ? m.size : undefined,
+          parameterSize: m.details?.parameter_size,
+          quantization: m.details?.quantization_level,
+          family: m.details?.family,
+          modifiedAt: m.modified_at,
+        });
+      }
+
+      let version: string | undefined;
+      if (versionRes.status === 'fulfilled' && versionRes.value.ok) {
+        try {
+          const vData = (await versionRes.value.json()) as { version?: string };
+          if (vData.version) version = vData.version;
+        } catch {
+          // ignore
+        }
+      }
+
+      res.json({
+        ok: true,
+        endpoint: target.url,
+        latencyMs,
+        version,
+        models,
+        via: 'server-proxy',
+        hasApiKey,
+      });
+    } catch (err) {
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      let friendly = rawMsg;
+
+      if ((err as Error).name === 'AbortError') {
+        friendly = `Tiempo de espera agotado al consultar Ollama en ${target.url}.`;
+      } else if (target.isLoopback && !isRequestLocal(req)) {
+        friendly =
+          'El servidor de esta vista previa corre en la nube y no puede ver tu localhost:11434 directamente. Usa modo "Navegador" con OLLAMA_ORIGINS="*", expón un túnel HTTPS hacia Ollama o ejecuta la app en tu PC (npm run dev).';
+      }
+
+      res.json({
+        ok: false,
+        endpoint: target.url,
+        latencyMs,
+        models: [],
+        via: 'server-proxy',
+        hasApiKey,
+        error: friendly,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/ollama/chat', async (req, res) => {
+    const body = (req.body || {}) as StreamRequestBody & {
+      baseUrl?: string;
+      model?: string;
+    };
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const target = resolveOllamaTarget(body.baseUrl);
+    const model = (body.model || 'llama3.2').trim() || 'llama3.2';
+
+    if (messages.length === 0) {
+      res.status(400).json({ error: 'Se requiere al menos un mensaje para Ollama.' });
+      return;
+    }
+    if (!target.ok) {
+      res.status(400).json({ error: target.error });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    const upstreamAbort = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        upstreamAbort.abort();
+      }
+    });
+
+    try {
+      const systemInstruction = buildSystemInstruction(body);
+      const chatMessages = [
+        { role: 'system', content: systemInstruction },
+        ...messages.map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: String(m.content || ''),
+        })),
+      ];
+
+      const endpoint = target.isV1
+        ? `${target.url}/chat/completions`
+        : `${target.url}/api/chat`;
+
+      const upstreamRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: buildOllamaHeaders(),
+        signal: upstreamAbort.signal,
+        body: JSON.stringify({
+          model,
+          stream: true,
+          messages: chatMessages,
+        }),
+      });
+
+      if (!upstreamRes.ok || !upstreamRes.body) {
+        const errText = await upstreamRes.text().catch(() => '');
+        let parsedErr = errText;
+        try {
+          const parsed = JSON.parse(errText) as { error?: string | { message?: string } };
+          if (typeof parsed.error === 'string') parsedErr = parsed.error;
+          else if (parsed.error?.message) parsedErr = parsed.error.message;
+        } catch {
+          // keep raw
+        }
+        throw new Error(parsedErr || `Ollama respondió con estado ${upstreamRes.status}.`);
+      }
+
+      const reader = upstreamRes.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let emittedAny = false;
+
+      const processChunkLine = (rawLine: string) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) return;
+        const jsonPart = trimmed.startsWith('data:')
+          ? trimmed.slice(5).trim()
+          : trimmed;
+        if (!jsonPart || jsonPart === '[DONE]') return;
+
+        const parsed = JSON.parse(jsonPart) as {
+          error?: string | { message?: string };
+          message?: { content?: string };
+          choices?: Array<{ delta?: { content?: string } }>;
+        };
+        if (parsed.error) {
+          const msg =
+            typeof parsed.error === 'string'
+              ? parsed.error
+              : parsed.error.message || 'Error en Ollama.';
+          throw new Error(msg);
+        }
+        const delta =
+          parsed.message?.content ?? parsed.choices?.[0]?.delta?.content ?? '';
+        if (delta) {
+          emittedAny = true;
+          sendEvent({ delta });
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          processChunkLine(line);
+        }
+      }
+
+      if (buffer.trim()) {
+        processChunkLine(buffer);
+      }
+
+      if (!emittedAny && !upstreamAbort.signal.aborted) {
+        throw new Error('Ollama finalizó sin devolver contenido.');
+      }
+
+      if (!upstreamAbort.signal.aborted) {
+        sendEvent({ done: true, model: `ollama/${model}` });
+      }
+      if (!res.writableEnded) res.end();
+    } catch (err) {
+      if (!upstreamAbort.signal.aborted) {
+        const msg =
+          target.isLoopback && !isRequestLocal(req)
+            ? 'No se pudo alcanzar tu localhost:11434 desde el servidor en la nube. Cambia a modo "Navegador" (con OLLAMA_ORIGINS="*"), usa un túnel HTTPS o ejecuta Agent localmente.'
+            : err instanceof Error
+              ? err.message
+              : 'Error al consultar Ollama.';
+        sendEvent({ error: msg });
+      }
+      if (!res.writableEnded) res.end();
+    }
+  });
+
+  app.post('/api/ollama/extract-memory', async (req, res) => {
+    try {
+      const { baseUrl, model, userMessage, assistantMessage, roleTitle } = req.body as {
+        baseUrl?: string;
+        model?: string;
+        userMessage?: string;
+        assistantMessage?: string;
+        roleTitle?: string;
+      };
+      if (!userMessage?.trim() || !assistantMessage?.trim()) {
+        res.json({ memories: [] });
+        return;
+      }
+      const target = resolveOllamaTarget(baseUrl);
+      if (!target.ok) {
+        res.json({ memories: [] });
+        return;
+      }
+      const safeModel = (model || 'llama3.2').trim() || 'llama3.2';
+      const promptText = [
+        `Analiza esta interacción entre el usuario y el Agente Pi (rol activo: ${roleTitle || 'General'}).`,
+        'Devuelve exclusivamente un JSON con formato {"memories": [{"content": "...", "category": "preferencias|conocimiento|proyectos|adaptacion", "importance": 1..5}]}.',
+        'Si no hay aprendizajes duraderos o preferencias útiles, devuelve {"memories": []}.',
+        `Usuario: ${userMessage}`,
+        `Pi: ${assistantMessage.slice(0, 1200)}`,
+      ].join('\n\n');
+
+      const endpoint = target.isV1
+        ? `${target.url}/chat/completions`
+        : `${target.url}/api/chat`;
+
+      const upstreamRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: buildOllamaHeaders(),
+        body: JSON.stringify({
+          model: safeModel,
+          stream: false,
+          ...(target.isV1 ? {} : { format: 'json' }),
+          messages: [{ role: 'user', content: promptText }],
+        }),
+      });
+
+      if (!upstreamRes.ok) {
+        res.json({ memories: [] });
+        return;
+      }
+
+      const data = (await upstreamRes.json()) as {
+        message?: { content?: string };
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const raw = (
+        data.message?.content ??
+        data.choices?.[0]?.message?.content ??
+        '{}'
+      ).trim();
+      const parsed = JSON.parse(raw) as
+        | { memories?: Array<{ content: string; category: string; importance: number }> }
+        | Array<{ content: string; category: string; importance: number }>;
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.memories)
+          ? parsed.memories
+          : [];
+      res.json({
+        memories: list
+          .filter((m) => typeof m?.content === 'string' && m.content.trim().length > 5)
+          .slice(0, 3),
+      });
+    } catch {
+      res.json({ memories: [] });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

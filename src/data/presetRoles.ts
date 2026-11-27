@@ -95,6 +95,7 @@ export const DEFAULT_ROLES: AgentRole[] = [
 
 export const DEFAULT_CONFIG: PiControlConfig = {
   aiProvider: 'gemini',
+  ollamaConnectionMode: 'auto',
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: 'llama3.2',
   reasoningMode: 'fast',

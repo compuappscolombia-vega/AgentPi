@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   CheckCircle2,
+  Code2,
+  Copy,
   Cpu,
   Eye,
   EyeOff,
@@ -24,6 +27,7 @@ import type {
   AgentRole,
   AiProvider,
   MemoryItem,
+  OllamaConnectionMode,
   PanelWidgetId,
   PiControlConfig,
   ReasoningMode,
@@ -78,23 +82,27 @@ export function ControlPanel({
 }: ControlPanelProps) {
   const [panelView, setPanelView] = useState<'controls' | 'ollama'>('controls');
   const [customizing, setCustomizing] = useState(false);
+  const [snippetTab, setSnippetTab] = useState<'curl' | 'js' | 'python'>('curl');
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [ollamaModels, setOllamaModels] = useState<OllamaModelInfo[]>([]);
   const [ollamaChecking, setOllamaChecking] = useState(true);
   const [ollamaProbe, setOllamaProbe] = useState<OllamaProbeResult | null>(null);
   const probeAbortRef = useRef<AbortController | null>(null);
   const currentOllamaUrl = config.ollamaUrl || 'http://localhost:11434';
   const currentOllamaModel = config.ollamaModel || 'llama3.2';
+  const currentConnectionMode: OllamaConnectionMode =
+    config.ollamaConnectionMode || 'auto';
   const currentOllamaModelRef = useRef(currentOllamaModel);
   currentOllamaModelRef.current = currentOllamaModel;
 
   const runOllamaProbe = useCallback(
-    async (targetUrl: string) => {
+    async (targetUrl: string, mode: OllamaConnectionMode = currentConnectionMode) => {
       probeAbortRef.current?.abort();
       const controller = new AbortController();
       probeAbortRef.current = controller;
       setOllamaChecking(true);
 
-      const result = await probeOllamaHost(targetUrl, controller.signal);
+      const result = await probeOllamaHost(targetUrl, controller.signal, mode);
       if (controller.signal.aborted) return;
 
       setOllamaProbe(result);
@@ -108,17 +116,17 @@ export function ControlPanel({
       }
       setOllamaChecking(false);
     },
-    [onUpdateConfig],
+    [currentConnectionMode, onUpdateConfig],
   );
 
   // Real-time Ollama health & model detection every 10 seconds
   useEffect(() => {
     const initialTimer = window.setTimeout(() => {
-      void runOllamaProbe(currentOllamaUrl);
+      void runOllamaProbe(currentOllamaUrl, currentConnectionMode);
     }, 350);
 
     const intervalId = window.setInterval(() => {
-      void runOllamaProbe(currentOllamaUrl);
+      void runOllamaProbe(currentOllamaUrl, currentConnectionMode);
     }, 10_000);
 
     return () => {
@@ -126,7 +134,7 @@ export function ControlPanel({
       window.clearInterval(intervalId);
       probeAbortRef.current?.abort();
     };
-  }, [currentOllamaUrl, runOllamaProbe]);
+  }, [currentOllamaUrl, currentConnectionMode, runOllamaProbe]);
 
   const ollamaDotClass = ollamaChecking
     ? 'bg-orange-500 animate-pulse ring-2 ring-orange-500/25'
@@ -742,6 +750,7 @@ export function ControlPanel({
                 {[
                   'http://localhost:11434',
                   'http://127.0.0.1:11434',
+                  'https://ollama.com/api',
                 ].map((preset) => (
                   <button
                     key={preset}
@@ -756,9 +765,40 @@ export function ControlPanel({
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
                     }`}
                   >
-                    {preset.replace('http://', '')}
+                    {preset.replace(/^https?:\/\//, '')}
                   </button>
                 ))}
+              </div>
+
+              <div>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  Modo de conexión
+                </span>
+                <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto' },
+                      { id: 'proxy', label: 'Proxy JS' },
+                      { id: 'browser', label: 'Navegador' },
+                    ] as Array<{ id: OllamaConnectionMode; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        onUpdateConfig({ ollamaConnectionMode: opt.id });
+                        void runOllamaProbe(currentOllamaUrl, opt.id);
+                      }}
+                      className={`rounded px-1.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        currentConnectionMode === opt.id
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </form>
 
@@ -790,12 +830,20 @@ export function ControlPanel({
                 </div>
 
                 {ollamaProbe.ok ? (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] opacity-90">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] opacity-90">
                     <span className="font-mono">{ollamaProbe.endpoint}</span>
                     {ollamaProbe.version && (
                       <span className="font-mono">v{ollamaProbe.version}</span>
                     )}
                     <span>{ollamaProbe.models.length} modelo(s)</span>
+                    <span className="font-mono">
+                      {ollamaProbe.via === 'server-proxy' ? 'Proxy servidor' : 'Navegador'}
+                    </span>
+                    {ollamaProbe.hasApiKey && (
+                      <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                        OLLAMA_API_KEY activa
+                      </span>
+                    )}
                   </div>
                 ) : (
                   <p className="text-[11px] leading-relaxed">{ollamaProbe.error}</p>
@@ -937,9 +985,80 @@ export function ControlPanel({
             </div>
 
             <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Si accedes desde un dominio HTTPS, inicia Ollama con{' '}
-              <code className="font-mono">OLLAMA_ORIGINS=&quot;*&quot;</code> para permitir la detección automática desde el navegador.
+              Para autenticación Bearer (Ollama Cloud o túnel protegido), define{' '}
+              <code className="font-mono">OLLAMA_API_KEY</code> en{' '}
+              <strong>Settings &gt; Secrets</strong>; el proxy del servidor la adjuntará automáticamente sin exponerla al navegador.
             </p>
+          </section>
+
+          {/* Official Connection Examples: cURL, JavaScript, Python */}
+          <section className="pi-neon-subtle rounded-xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Code2 className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
+                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Conexión API (cURL · JS · Python)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const base = normalizeOllamaUrl(currentOllamaUrl);
+                  const model = currentOllamaModel || 'llama3.2';
+                  const snippetMap = {
+                    curl: `curl ${base}/api/chat \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer $OLLAMA_API_KEY" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"Hola"}],"stream":false}'`,
+                    js: `const res = await fetch("${base}/api/chat", {\n  method: "POST",\n  headers: {\n    "Content-Type": "application/json",\n    "Authorization": \`Bearer \${process.env.OLLAMA_API_KEY || ""}\`\n  },\n  body: JSON.stringify({\n    model: "${model}",\n    stream: false,\n    messages: [{ role: "user", content: "Hola" }]\n  })\n});\nconsole.log(await res.json());`,
+                    python: `import os, requests\n\nr = requests.post(\n    "${base}/api/chat",\n    headers={"Authorization": f"Bearer {os.getenv('OLLAMA_API_KEY', '')}"},\n    json={\n        "model": "${model}",\n        "stream": False,\n        "messages": [{"role": "user", "content": "Hola"}],\n    },\n)\nprint(r.json())`,
+                  };
+                  try {
+                    await navigator.clipboard.writeText(snippetMap[snippetTab]);
+                    setCopiedSnippet(true);
+                    window.setTimeout(() => setCopiedSnippet(false), 1500);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 dark:text-cyan-400"
+              >
+                {copiedSnippet ? (
+                  <Check className="h-3 w-3 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                <span>{copiedSnippet ? 'Copiado' : 'Copiar'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+              {(
+                [
+                  { id: 'curl', label: 'cURL' },
+                  { id: 'js', label: 'JavaScript' },
+                  { id: 'python', label: 'Python' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSnippetTab(tab.id)}
+                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                    snippetTab === tab.id
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <pre className="overflow-x-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[10px] leading-relaxed text-slate-100">
+              {snippetTab === 'curl'
+                ? `curl ${normalizeOllamaUrl(currentOllamaUrl)}/api/chat \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer $OLLAMA_API_KEY" \\\n  -d '{"model":"${currentOllamaModel || 'llama3.2'}","messages":[{"role":"user","content":"Hola"}],"stream":false}'`
+                : snippetTab === 'js'
+                  ? `const res = await fetch("${normalizeOllamaUrl(currentOllamaUrl)}/api/chat", {\n  method: "POST",\n  headers: {\n    "Content-Type": "application/json",\n    "Authorization": \`Bearer \${process.env.OLLAMA_API_KEY || ""}\`\n  },\n  body: JSON.stringify({\n    model: "${currentOllamaModel || 'llama3.2'}",\n    stream: false,\n    messages: [{ role: "user", content: "Hola" }]\n  })\n});`
+                  : `import os, requests\n\nr = requests.post(\n    "${normalizeOllamaUrl(currentOllamaUrl)}/api/chat",\n    headers={"Authorization": f"Bearer {os.getenv('OLLAMA_API_KEY', '')}"},\n    json={"model": "${currentOllamaModel || 'llama3.2'}", "stream": False, "messages": [{"role": "user", "content": "Hola"}]},\n)`}
+            </pre>
           </section>
         </div>
       ) : (

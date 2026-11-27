@@ -4,6 +4,8 @@ export type WorkspaceView = 'chat' | 'roles' | 'memory' | 'manual' | 'profile';
 
 export type AiProvider = 'gemini' | 'ollama';
 
+export type OllamaConnectionMode = 'auto' | 'proxy' | 'browser';
+
 export type ReasoningMode = 'fast' | 'balanced' | 'deep';
 
 export type ResponseStyle = 'concise' | 'balanced' | 'detailed';
@@ -89,6 +91,7 @@ export interface ConversationSession {
 
 export interface PiControlConfig {
   aiProvider?: AiProvider;
+  ollamaConnectionMode?: OllamaConnectionMode;
   ollamaUrl?: string;
   ollamaModel?: string;
   reasoningMode: ReasoningMode;

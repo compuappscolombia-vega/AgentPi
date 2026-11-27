@@ -33,7 +33,6 @@ import {
   retrieveRelevantMemories,
 } from './lib/memoryEngine';
 import {
-  buildClientSystemInstruction,
   extractOllamaMemories,
   normalizeOllamaUrl,
   streamOllamaChat,
@@ -740,24 +739,23 @@ export default function App() {
 
       try {
         if (useOllama) {
-          const systemInstruction = buildClientSystemInstruction({
-            roleTitle: activeRole.title,
-            roleInstructions: activeRole.instructions,
-            roleTone: activeRole.tone,
-            responseStyle: config.responseStyle,
-            language: config.voiceLanguage,
+          const result = await streamOllamaChat({
+            baseUrl: ollamaBaseUrl,
+            model: ollamaModel,
+            connectionMode: config.ollamaConnectionMode || 'auto',
+            roleConfig: {
+              title: activeRole.title,
+              instructions: activeRole.instructions,
+              tone: activeRole.tone,
+            },
             memories: relevantMemories.map((m) => ({
               content: m.content,
               category: m.category,
               pinned: m.pinned,
             })),
             userNotes: config.userNotes,
-          });
-
-          const result = await streamOllamaChat({
-            baseUrl: ollamaBaseUrl,
-            model: ollamaModel,
-            systemInstruction,
+            responseStyle: config.responseStyle,
+            language: config.voiceLanguage,
             messages: [
               ...prunedHistory.map((m) => ({ role: m.role, content: m.content })),
               { role: 'user', content: text },
@@ -950,6 +948,7 @@ export default function App() {
             void extractOllamaMemories({
               baseUrl: ollamaBaseUrl,
               model: ollamaModel,
+              connectionMode: config.ollamaConnectionMode || 'auto',
               userMessage: text,
               assistantMessage: accumulated,
               roleTitle: activeRole.title,
@@ -1012,6 +1011,7 @@ export default function App() {
       config.autoSpeakReplies,
       config.ecoContextPruning,
       config.maxInjectedMemories,
+      config.ollamaConnectionMode,
       config.ollamaModel,
       config.ollamaUrl,
       config.reasoningMode,
