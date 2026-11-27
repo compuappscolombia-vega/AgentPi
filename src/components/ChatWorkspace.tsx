@@ -628,9 +628,13 @@ export function ChatWorkspace({
                       <div className="prose prose-sm prose-slate max-w-none dark:prose-invert prose-pre:rounded-lg prose-pre:bg-slate-900 prose-pre:text-slate-100 prose-code:font-mono">
                         <Markdown>{msg.content}</Markdown>
                       </div>
-                    ) : (
+                    ) : isStreaming ? (
                       <span className="text-xs text-slate-500 dark:text-slate-400">
                         Procesando respuesta...
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Sin respuesta recibida.
                       </span>
                     )}
                   </div>

@@ -113,8 +113,8 @@ function buildStreamAttempts(mode: StreamRequestBody['mode']): ModelAttempt[] {
   if (mode === 'balanced') {
     return [
       { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
-      { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
       { model: 'gemini-3.1-flash-lite', thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } },
+      { model: 'gemini-4-hydrogen', thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } },
     ];
   }
   return [
@@ -202,6 +202,13 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   const raw = details.message;
   const combined = `${details.code ?? ''} ${details.status ?? ''} ${raw}`.toLowerCase();
 
+  if (raw === 'EMPTY_MODEL_RESPONSE') {
+    return {
+      status: 502,
+      message:
+        'El modelo finalizó sin emitir texto. Intenta reenviar tu mensaje o cambia a modo Estándar.',
+    };
+  }
   if (raw === 'MISSING_GEMINI_API_KEY') {
     return {
       status: 500,
@@ -267,6 +274,7 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     const sendEvent = (payload: Record<string, unknown>) => {
@@ -286,8 +294,10 @@ async function startServer() {
       }));
 
       let clientDisconnected = false;
-      req.on('close', () => {
-        clientDisconnected = true;
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          clientDisconnected = true;
+        }
       });
 
       let lastErr: unknown = null;
@@ -315,6 +325,10 @@ async function startServer() {
               emittedAnyDelta = true;
               sendEvent({ delta });
             }
+          }
+
+          if (!emittedAnyDelta && !clientDisconnected) {
+            throw new Error('EMPTY_MODEL_RESPONSE');
           }
 
           if (!clientDisconnected) {

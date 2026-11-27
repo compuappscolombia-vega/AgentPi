@@ -32,6 +32,12 @@ import {
   parseLocalCommand,
   retrieveRelevantMemories,
 } from './lib/memoryEngine';
+import {
+  buildClientSystemInstruction,
+  extractOllamaMemories,
+  normalizeOllamaUrl,
+  streamOllamaChat,
+} from './lib/ollamaClient';
 import { getRoleVisualTheme } from './lib/roleTheme';
 import { detectMessageSentiment } from './lib/sentimentEngine';
 import type {
@@ -728,73 +734,37 @@ export default function App() {
       let accumulated = '';
       let modelUsed = '';
 
+      const useOllama = config.aiProvider === 'ollama';
+      const ollamaBaseUrl = normalizeOllamaUrl(config.ollamaUrl);
+      const ollamaModel = (config.ollamaModel || 'llama3.2').trim();
+
       try {
-        const response = await fetch('/api/pi/stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            messages: [
-              ...prunedHistory.map((m) => ({ role: m.role, content: m.content })),
-              { role: 'user', content: text },
-            ],
-            roleConfig: {
-              title: activeRole.title,
-              instructions: activeRole.instructions,
-              tone: activeRole.tone,
-            },
+        if (useOllama) {
+          const systemInstruction = buildClientSystemInstruction({
+            roleTitle: activeRole.title,
+            roleInstructions: activeRole.instructions,
+            roleTone: activeRole.tone,
+            responseStyle: config.responseStyle,
+            language: config.voiceLanguage,
             memories: relevantMemories.map((m) => ({
               content: m.content,
               category: m.category,
               pinned: m.pinned,
             })),
             userNotes: config.userNotes,
-            mode: config.reasoningMode,
-            responseStyle: config.responseStyle,
-            language: config.voiceLanguage,
-          }),
-        });
+          });
 
-        if (!response.ok || !response.body) {
-          const errText = await response.text();
-          let parsedErr = errText;
-          try {
-            const parsed = JSON.parse(errText) as { error?: string };
-            if (parsed.error) parsedErr = parsed.error;
-          } catch {
-            // keep raw text
-          }
-          throw new Error(parsedErr || 'Error de conexión con Pi.');
-        }
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n\n');
-          buffer = lines.pop() ?? '';
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const jsonStr = trimmed.slice(5).trim();
-            if (!jsonStr) continue;
-            const payload = JSON.parse(jsonStr) as {
-              delta?: string;
-              done?: boolean;
-              model?: string;
-              error?: string;
-            };
-
-            if (payload.error) {
-              throw new Error(payload.error);
-            }
-            if (payload.delta) {
-              accumulated += payload.delta;
+          const result = await streamOllamaChat({
+            baseUrl: ollamaBaseUrl,
+            model: ollamaModel,
+            systemInstruction,
+            messages: [
+              ...prunedHistory.map((m) => ({ role: m.role, content: m.content })),
+              { role: 'user', content: text },
+            ],
+            signal: controller.signal,
+            onDelta: (delta) => {
+              accumulated += delta;
               setSessions((prev) =>
                 prev.map((s) =>
                   s.id === activeSession.id
@@ -807,11 +777,115 @@ export default function App() {
                     : s,
                 ),
               );
+            },
+          });
+          modelUsed = result.model;
+        } else {
+          const response = await fetch('/api/pi/stream', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              messages: [
+                ...prunedHistory.map((m) => ({ role: m.role, content: m.content })),
+                { role: 'user', content: text },
+              ],
+              roleConfig: {
+                title: activeRole.title,
+                instructions: activeRole.instructions,
+                tone: activeRole.tone,
+              },
+              memories: relevantMemories.map((m) => ({
+                content: m.content,
+                category: m.category,
+                pinned: m.pinned,
+              })),
+              userNotes: config.userNotes,
+              mode: config.reasoningMode,
+              responseStyle: config.responseStyle,
+              language: config.voiceLanguage,
+            }),
+          });
+
+          if (!response.ok || !response.body) {
+            const errText = await response.text();
+            let parsedErr = errText;
+            try {
+              const parsed = JSON.parse(errText) as { error?: string };
+              if (parsed.error) parsedErr = parsed.error;
+            } catch {
+              // keep raw text
             }
-            if (payload.model) {
-              modelUsed = payload.model;
+            throw new Error(parsedErr || 'Error de conexión con Pi.');
+          }
+
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const handleSseBlock = (block: string) => {
+            const dataLines = block
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => l.startsWith('data:'))
+              .map((l) => l.slice(5).trim())
+              .filter(Boolean);
+
+            for (const jsonStr of dataLines) {
+              const payload = JSON.parse(jsonStr) as {
+                delta?: string;
+                done?: boolean;
+                model?: string;
+                error?: string;
+              };
+
+              if (payload.error) {
+                throw new Error(payload.error);
+              }
+              if (payload.delta) {
+                accumulated += payload.delta;
+                setSessions((prev) =>
+                  prev.map((s) =>
+                    s.id === activeSession.id
+                      ? {
+                          ...s,
+                          messages: s.messages.map((m) =>
+                            m.id === assistantMsgId ? { ...m, content: accumulated } : m,
+                          ),
+                        }
+                      : s,
+                  ),
+                );
+              }
+              if (payload.model) {
+                modelUsed = payload.model;
+              }
+            }
+          };
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() ?? '';
+
+            for (const block of blocks) {
+              if (block.trim()) {
+                handleSseBlock(block);
+              }
             }
           }
+
+          if (buffer.trim()) {
+            handleSseBlock(buffer);
+          }
+        }
+
+        if (!accumulated.trim()) {
+          throw new Error(
+            'El modelo no devolvió contenido. Verifica la conexión o reintenta tu mensaje.',
+          );
         }
 
         const latencyMs = Math.round(performance.now() - startTime);
@@ -846,43 +920,58 @@ export default function App() {
 
         // Background self-learning memory extraction & reinforcement
         if (config.autoLearnMemory && accumulated.length > 15) {
-          void fetch('/api/pi/extract-memory', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          const applyLearnedMemories = (
+            learnedList: Array<{ content: string; category: string; importance: number }>,
+          ) => {
+            if (!Array.isArray(learnedList) || learnedList.length === 0) return;
+            setMemories((prev) => {
+              const merged = mergeLearnedMemories(
+                prev,
+                learnedList,
+                activeRole.title,
+                'auto',
+              );
+              if (merged.addedCount > 0 || merged.reinforcedCount > 0) {
+                const parts: string[] = [];
+                if (merged.addedCount > 0) {
+                  parts.push(`${merged.addedCount} nuevo(s)`);
+                }
+                if (merged.reinforcedCount > 0) {
+                  parts.push(`${merged.reinforcedCount} reforzado(s)`);
+                }
+                setLearnedNotice(`Auto-aprendizaje local: ${parts.join(' · ')}.`);
+                window.setTimeout(() => setLearnedNotice(null), 4000);
+              }
+              return merged.nextMemories;
+            });
+          };
+
+          if (useOllama) {
+            void extractOllamaMemories({
+              baseUrl: ollamaBaseUrl,
+              model: ollamaModel,
               userMessage: text,
               assistantMessage: accumulated,
               roleTitle: activeRole.title,
-            }),
-          })
-            .then((r) => r.json())
-            .then((data: { memories?: Array<{ content: string; category: string; importance: number }> }) => {
-              if (Array.isArray(data.memories) && data.memories.length > 0) {
-                setMemories((prev) => {
-                  const merged = mergeLearnedMemories(
-                    prev,
-                    data.memories || [],
-                    activeRole.title,
-                    'auto',
-                  );
-                  if (merged.addedCount > 0 || merged.reinforcedCount > 0) {
-                    const parts: string[] = [];
-                    if (merged.addedCount > 0) {
-                      parts.push(`${merged.addedCount} nuevo(s)`);
-                    }
-                    if (merged.reinforcedCount > 0) {
-                      parts.push(`${merged.reinforcedCount} reforzado(s)`);
-                    }
-                    setLearnedNotice(`Auto-aprendizaje local: ${parts.join(' · ')}.`);
-                    window.setTimeout(() => setLearnedNotice(null), 4000);
-                  }
-                  return merged.nextMemories;
-                });
-              }
+            }).then(applyLearnedMemories);
+          } else {
+            void fetch('/api/pi/extract-memory', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                userMessage: text,
+                assistantMessage: accumulated,
+                roleTitle: activeRole.title,
+              }),
             })
-            .catch(() => {
-              // ignore background extraction error
-            });
+              .then((r) => r.json())
+              .then((data: { memories?: Array<{ content: string; category: string; importance: number }> }) => {
+                applyLearnedMemories(data.memories || []);
+              })
+              .catch(() => {
+                // ignore background extraction error
+              });
+          }
         }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
@@ -918,10 +1007,13 @@ export default function App() {
       activeSession,
       addManualMemory,
       assignQuickRole,
+      config.aiProvider,
       config.autoLearnMemory,
       config.autoSpeakReplies,
       config.ecoContextPruning,
       config.maxInjectedMemories,
+      config.ollamaModel,
+      config.ollamaUrl,
       config.reasoningMode,
       config.responseStyle,
       config.userNotes,

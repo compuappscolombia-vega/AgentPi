@@ -1,15 +1,28 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
+  Cpu,
   Eye,
   EyeOff,
+  Globe,
+  RefreshCw,
+  Server,
   SlidersHorizontal,
+  WifiOff,
   X,
 } from 'lucide-react';
+import {
+  normalizeOllamaUrl,
+  probeOllamaHost,
+  type OllamaModelInfo,
+  type OllamaProbeResult,
+} from '../lib/ollamaClient';
 import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
 import type {
   AgentRole,
+  AiProvider,
   MemoryItem,
   PanelWidgetId,
   PiControlConfig,
@@ -47,6 +60,14 @@ const VOICE_LANGUAGES: Array<{ code: VoiceLanguage; label: string }> = [
   { code: 'ja-JP', label: '日本語' },
 ];
 
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  const mb = bytes / (1024 * 1024);
+  return `${Math.round(mb)} MB`;
+}
+
 export function ControlPanel({
   config,
   activeRole,
@@ -55,7 +76,69 @@ export function ControlPanel({
   onUpdateActiveRole,
   onCloseMobile,
 }: ControlPanelProps) {
+  const [panelView, setPanelView] = useState<'controls' | 'ollama'>('controls');
   const [customizing, setCustomizing] = useState(false);
+  const [ollamaModels, setOllamaModels] = useState<OllamaModelInfo[]>([]);
+  const [ollamaChecking, setOllamaChecking] = useState(true);
+  const [ollamaProbe, setOllamaProbe] = useState<OllamaProbeResult | null>(null);
+  const probeAbortRef = useRef<AbortController | null>(null);
+  const currentOllamaUrl = config.ollamaUrl || 'http://localhost:11434';
+  const currentOllamaModel = config.ollamaModel || 'llama3.2';
+  const currentOllamaModelRef = useRef(currentOllamaModel);
+  currentOllamaModelRef.current = currentOllamaModel;
+
+  const runOllamaProbe = useCallback(
+    async (targetUrl: string) => {
+      probeAbortRef.current?.abort();
+      const controller = new AbortController();
+      probeAbortRef.current = controller;
+      setOllamaChecking(true);
+
+      const result = await probeOllamaHost(targetUrl, controller.signal);
+      if (controller.signal.aborted) return;
+
+      setOllamaProbe(result);
+      setOllamaModels(result.models);
+      if (result.ok && result.models.length > 0) {
+        const names = result.models.map((m) => m.name);
+        const activeModel = currentOllamaModelRef.current;
+        if (!activeModel || !names.includes(activeModel)) {
+          onUpdateConfig({ ollamaModel: names[0] });
+        }
+      }
+      setOllamaChecking(false);
+    },
+    [onUpdateConfig],
+  );
+
+  // Real-time Ollama health & model detection every 10 seconds
+  useEffect(() => {
+    const initialTimer = window.setTimeout(() => {
+      void runOllamaProbe(currentOllamaUrl);
+    }, 350);
+
+    const intervalId = window.setInterval(() => {
+      void runOllamaProbe(currentOllamaUrl);
+    }, 10_000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      probeAbortRef.current?.abort();
+    };
+  }, [currentOllamaUrl, runOllamaProbe]);
+
+  const ollamaDotClass = ollamaChecking
+    ? 'bg-orange-500 animate-pulse ring-2 ring-orange-500/25'
+    : ollamaProbe?.ok
+      ? 'bg-emerald-500 ring-2 ring-emerald-500/25'
+      : 'bg-red-500 ring-2 ring-red-500/25';
+
+  const ollamaDotTitle = ollamaChecking
+    ? `Ollama (${currentOllamaUrl}): verificando conexión...`
+    : ollamaProbe?.ok
+      ? `Ollama conectado (${ollamaProbe.latencyMs} ms)`
+      : `Ollama sin conexión (${ollamaProbe?.error || currentOllamaUrl})`;
 
   const moveWidget = (id: PanelWidgetId, dir: -1 | 1) => {
     const idx = config.widgetOrder.indexOf(id);
@@ -171,41 +254,160 @@ export function ControlPanel({
     }
 
     if (id === 'reasoning') {
+      const provider: AiProvider = config.aiProvider || 'gemini';
+      const ollamaUrl = config.ollamaUrl || 'http://localhost:11434';
+      const ollamaModel = config.ollamaModel || 'llama3.2';
+
       return (
         <section key={id} className="p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
               Motor y latencia
             </h3>
-            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {config.reasoningMode === 'fast'
-                ? 'Flash Lite'
-                : 'Hydrogen'}
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
+              {provider === 'ollama'
+                ? ollamaModel
+                : config.reasoningMode === 'fast'
+                  ? 'Flash Lite'
+                  : 'Hydrogen'}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
-            {(
-              [
-                { id: 'fast', label: 'Rápido' },
-                { id: 'balanced', label: 'Estándar' },
-                { id: 'deep', label: 'Profundo' },
-              ] as Array<{ id: ReasoningMode; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onUpdateConfig({ reasoningMode: opt.id })}
-                className={`rounded px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                  config.reasoningMode === opt.id
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div>
+            <span className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+              Proveedor de inferencia
+            </span>
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+              {(
+                [
+                  { id: 'gemini', label: 'Gemini (Nube)' },
+                  { id: 'ollama', label: 'Ollama (Local)' },
+                ] as Array<{ id: AiProvider; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateConfig({ aiProvider: opt.id })}
+                  className={`rounded px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    provider === opt.id
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
+
+          {provider === 'gemini' ? (
+            <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+              {(
+                [
+                  { id: 'fast', label: 'Rápido' },
+                  { id: 'balanced', label: 'Estándar' },
+                  { id: 'deep', label: 'Profundo' },
+                ] as Array<{ id: ReasoningMode; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateConfig({ reasoningMode: opt.id })}
+                  className={`rounded px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    config.reasoningMode === opt.id
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <label className="block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Endpoint local de Ollama
+                </span>
+                <input
+                  type="url"
+                  value={ollamaUrl}
+                  onChange={(e) => onUpdateConfig({ ollamaUrl: e.target.value })}
+                  onBlur={() =>
+                    onUpdateConfig({ ollamaUrl: normalizeOllamaUrl(ollamaUrl) })
+                  }
+                  placeholder="http://localhost:11434"
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                />
+              </label>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Modelo local
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void runOllamaProbe(ollamaUrl)}
+                    disabled={ollamaChecking}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 disabled:opacity-50 dark:text-cyan-400 dark:hover:text-cyan-300"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${ollamaChecking ? 'animate-spin' : ''}`}
+                    />
+                    <span>{ollamaChecking ? 'Probando...' : 'Detectar'}</span>
+                  </button>
+                </div>
+
+                {ollamaModels.length > 0 ? (
+                  <select
+                    value={ollamaModel}
+                    onChange={(e) => onUpdateConfig({ ollamaModel: e.target.value })}
+                    className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    {!ollamaModels.some((m) => m.name === ollamaModel) && (
+                      <option value={ollamaModel}>{ollamaModel}</option>
+                    )}
+                    {ollamaModels.map((m) => (
+                      <option key={m.name} value={m.name}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={ollamaModel}
+                    onChange={(e) => onUpdateConfig({ ollamaModel: e.target.value })}
+                    placeholder="llama3.2, qwen2.5, gemma3..."
+                    className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                )}
+              </div>
+
+              {ollamaProbe && (
+                <p
+                  className={`text-[11px] leading-snug ${
+                    ollamaProbe.ok
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-400'
+                  }`}
+                >
+                  {ollamaProbe.ok
+                    ? `Conectado (${ollamaProbe.latencyMs} ms) · ${ollamaProbe.models.length} modelo(s)`
+                    : ollamaProbe.error}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setPanelView('ollama')}
+                className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Abrir vista de conexión Ollama →
+              </button>
+            </div>
+          )}
 
           <label className="flex items-center justify-between gap-2 pt-1 cursor-pointer">
             <div>
@@ -390,22 +592,36 @@ export function ControlPanel({
   return (
     <aside className="flex h-full w-full flex-col bg-white dark:bg-slate-900">
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
-        <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-          Panel de control
-        </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+            Panel de control
+          </span>
           <button
             type="button"
-            onClick={() => setCustomizing((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              customizing
-                ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
-            }`}
+            onClick={() => setPanelView('ollama')}
+            title={ollamaDotTitle}
+            aria-label={ollamaDotTitle}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 shrink-0"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>{customizing ? 'Listo' : 'Personalizar'}</span>
+            <span className={`h-2 w-2 rounded-full ${ollamaDotClass}`} />
+            <span>Ollama</span>
           </button>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {panelView === 'controls' && (
+            <button
+              type="button"
+              onClick={() => setCustomizing((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                customizing
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{customizing ? 'Listo' : 'Personalizar'}</span>
+            </button>
+          )}
           {onCloseMobile && (
             <button
               type="button"
@@ -419,78 +635,389 @@ export function ControlPanel({
         </div>
       </div>
 
-      {customizing && (
-        <div className="border-b border-slate-200 bg-slate-50 p-3 space-y-2 dark:border-slate-800 dark:bg-slate-950">
-          <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-            Activa, oculta o reordena los módulos de tu panel:
-          </p>
-          <div className="space-y-1">
-            {config.widgetOrder.map((id, index) => {
-              const visible = config.visibleWidgets[id];
-              return (
-                <div
-                  key={id}
-                  className="flex items-center justify-between rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <span
-                    className={
-                      visible
-                        ? 'font-medium text-slate-800 dark:text-slate-200'
-                        : 'text-slate-400 line-through'
-                    }
+      {/* View Switcher inside ControlPanel */}
+      <div className="border-b border-slate-200 px-3 py-2 dark:border-slate-800">
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
+          <button
+            type="button"
+            onClick={() => setPanelView('controls')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+              panelView === 'controls'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Ajustes</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPanelView('ollama')}
+            title={ollamaDotTitle}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+              panelView === 'ollama'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            <Server className="h-3.5 w-3.5" />
+            <span>Ollama Local</span>
+            <span
+              aria-label={ollamaDotTitle}
+              className={`h-2 w-2 rounded-full ${ollamaDotClass}`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {panelView === 'ollama' ? (
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {/* Endpoint Config & Connection Tester */}
+          <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Server className="h-4 w-4 text-blue-600 dark:text-cyan-400" />
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Servidor Ollama local
+                </h3>
+              </div>
+              <span
+                title={ollamaDotTitle}
+                className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[10px] font-medium ${
+                  ollamaChecking
+                    ? 'bg-orange-50 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300'
+                    : ollamaProbe?.ok
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${ollamaDotClass}`} />
+                <span>
+                  {ollamaChecking
+                    ? 'Verificando...'
+                    : ollamaProbe?.ok
+                      ? 'Conectado'
+                      : 'Error'}
+                </span>
+              </span>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = normalizeOllamaUrl(currentOllamaUrl);
+                onUpdateConfig({ ollamaUrl: clean });
+                void runOllamaProbe(clean);
+              }}
+              className="space-y-2"
+            >
+              <label className="block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  URL del endpoint
+                </span>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <input
+                    type="url"
+                    value={currentOllamaUrl}
+                    onChange={(e) => onUpdateConfig({ ollamaUrl: e.target.value })}
+                    placeholder="http://localhost:11434"
+                    className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    disabled={ollamaChecking}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
                   >
-                    {WIDGET_LABELS[id]}
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${ollamaChecking ? 'animate-spin' : ''}`}
+                    />
+                    <span>Probar</span>
+                  </button>
+                </div>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-slate-400">Rápidos:</span>
+                {[
+                  'http://localhost:11434',
+                  'http://127.0.0.1:11434',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      onUpdateConfig({ ollamaUrl: preset });
+                      void runOllamaProbe(preset);
+                    }}
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                      normalizeOllamaUrl(currentOllamaUrl) === preset
+                        ? 'border-blue-500/60 bg-blue-50 text-blue-700 dark:border-cyan-500/50 dark:bg-cyan-950/40 dark:text-cyan-300'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
+                    }`}
+                  >
+                    {preset.replace('http://', '')}
+                  </button>
+                ))}
+              </div>
+            </form>
+
+            {/* Live Connection Diagnostics */}
+            {ollamaProbe && (
+              <div
+                className={`rounded-lg border p-2.5 text-xs space-y-1.5 ${
+                  ollamaProbe.ok
+                    ? 'border-emerald-200 bg-emerald-50/60 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200'
+                    : 'border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    {ollamaProbe.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <WifiOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    )}
+                    <span>
+                      {ollamaProbe.ok
+                        ? 'Host Ollama operativo'
+                        : 'No se pudo conectar al host'}
+                    </span>
                   </span>
-                  <div className="flex items-center gap-1">
+                  <span className="font-mono text-[11px] tabular-nums opacity-80">
+                    {ollamaProbe.latencyMs} ms
+                  </span>
+                </div>
+
+                {ollamaProbe.ok ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] opacity-90">
+                    <span className="font-mono">{ollamaProbe.endpoint}</span>
+                    {ollamaProbe.version && (
+                      <span className="font-mono">v{ollamaProbe.version}</span>
+                    )}
+                    <span>{ollamaProbe.models.length} modelo(s)</span>
+                  </div>
+                ) : (
+                  <p className="text-[11px] leading-relaxed">{ollamaProbe.error}</p>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Detected Models List */}
+          <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-slate-600 dark:text-slate-300" />
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Modelos detectados en el host
+                </h3>
+              </div>
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {ollamaModels.length}
+              </span>
+            </div>
+
+            {ollamaModels.length > 0 ? (
+              <div className="space-y-1.5">
+                {ollamaModels.map((model) => {
+                  const isSelected =
+                    currentOllamaModel === model.name &&
+                    config.aiProvider === 'ollama';
+                  const isConfigured = currentOllamaModel === model.name;
+                  const metaParts = [
+                    model.parameterSize,
+                    model.quantization,
+                    formatBytes(model.sizeBytes),
+                  ].filter(Boolean);
+
+                  return (
                     <button
+                      key={model.name}
                       type="button"
-                      aria-label={`Subir ${WIDGET_LABELS[id]}`}
-                      disabled={index === 0}
-                      onClick={() => moveWidget(id, -1)}
-                      className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800"
+                      onClick={() =>
+                        onUpdateConfig({
+                          aiProvider: 'ollama',
+                          ollamaModel: model.name,
+                        })
+                      }
+                      className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                        isSelected
+                          ? 'border-blue-600 bg-blue-50/70 dark:border-cyan-400 dark:bg-cyan-950/35'
+                          : isConfigured
+                            ? 'border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/60'
+                            : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:hover:bg-slate-900'
+                      }`}
                     >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Bajar ${WIDGET_LABELS[id]}`}
-                      disabled={index === config.widgetOrder.length - 1}
-                      onClick={() => moveWidget(id, 1)}
-                      className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={visible ? `Ocultar ${WIDGET_LABELS[id]}` : `Mostrar ${WIDGET_LABELS[id]}`}
-                      onClick={() => toggleWidgetVisibility(id)}
-                      className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      {visible ? (
-                        <Eye className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                      ) : (
-                        <EyeOff className="h-3.5 w-3.5" />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {model.name}
+                        </span>
+                        <span
+                          className={`text-[10px] font-medium whitespace-nowrap ${
+                            isSelected
+                              ? 'text-blue-700 dark:text-cyan-300'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {isSelected ? 'Activo en chat' : 'Usar'}
+                        </span>
+                      </div>
+                      {metaParts.length > 0 && (
+                        <p className="mt-0.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                          {metaParts.join(' · ')}
+                        </p>
                       )}
                     </button>
-                  </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  {ollamaProbe?.ok
+                    ? 'El servidor respondió sin modelos descargados. Ejecuta por ejemplo: ollama pull llama3.2'
+                    : 'No hay modelos listados aún. Introduce la URL de tu servidor Ollama y pulsa Probar.'}
+                </p>
+                <label className="block">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Nombre manual del modelo
+                  </span>
+                  <input
+                    type="text"
+                    value={currentOllamaModel}
+                    onChange={(e) =>
+                      onUpdateConfig({ ollamaModel: e.target.value })
+                    }
+                    placeholder="llama3.2"
+                    className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </label>
+              </div>
+            )}
+          </section>
+
+          {/* Active Inference Switch + CORS Note */}
+          <section className="pi-neon-subtle rounded-xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Motor de respuesta activo
+              </span>
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {config.aiProvider === 'ollama' ? 'Ollama' : 'Gemini'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onUpdateConfig({ aiProvider: 'ollama' })}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  config.aiProvider === 'ollama'
+                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-300'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300'
+                }`}
+              >
+                <Server className="h-3.5 w-3.5" />
+                <span>Usar Ollama</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onUpdateConfig({ aiProvider: 'gemini' })}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  config.aiProvider !== 'ollama'
+                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-300'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>Usar Gemini</span>
+              </button>
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Si accedes desde un dominio HTTPS, inicia Ollama con{' '}
+              <code className="font-mono">OLLAMA_ORIGINS=&quot;*&quot;</code> para permitir la detección automática desde el navegador.
+            </p>
+          </section>
+        </div>
+      ) : (
+        <>
+          {customizing && (
+            <div className="border-b border-slate-200 bg-slate-50 p-3 space-y-2 dark:border-slate-800 dark:bg-slate-950">
+              <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                Activa, oculta o reordena los módulos de tu panel:
+              </p>
+              <div className="space-y-1">
+                {config.widgetOrder.map((id, index) => {
+                  const visible = config.visibleWidgets[id];
+                  return (
+                    <div
+                      key={id}
+                      className="flex items-center justify-between rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <span
+                        className={
+                          visible
+                            ? 'font-medium text-slate-800 dark:text-slate-200'
+                            : 'text-slate-400 line-through'
+                        }
+                      >
+                        {WIDGET_LABELS[id]}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Subir ${WIDGET_LABELS[id]}`}
+                          disabled={index === 0}
+                          onClick={() => moveWidget(id, -1)}
+                          className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Bajar ${WIDGET_LABELS[id]}`}
+                          disabled={index === config.widgetOrder.length - 1}
+                          onClick={() => moveWidget(id, 1)}
+                          className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30 dark:hover:bg-slate-800"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={visible ? `Ocultar ${WIDGET_LABELS[id]}` : `Mostrar ${WIDGET_LABELS[id]}`}
+                          onClick={() => toggleWidgetVisibility(id)}
+                          className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          {visible ? (
+                            <Eye className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            {config.widgetOrder.map((id) => {
+              const widget = renderWidget(id);
+              if (!widget) return null;
+              return (
+                <div key={id} className="pi-neon-subtle rounded-xl overflow-hidden">
+                  {widget}
                 </div>
               );
             })}
           </div>
-        </div>
+        </>
       )}
-
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {config.widgetOrder.map((id) => {
-          const widget = renderWidget(id);
-          if (!widget) return null;
-          return (
-            <div key={id} className="pi-neon-subtle rounded-xl overflow-hidden">
-              {widget}
-            </div>
-          );
-        })}
-      </div>
     </aside>
   );
 }

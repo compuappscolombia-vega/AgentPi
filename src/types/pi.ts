@@ -2,6 +2,8 @@ import type { MessageSentiment } from '../lib/sentimentEngine';
 
 export type WorkspaceView = 'chat' | 'roles' | 'memory' | 'manual' | 'profile';
 
+export type AiProvider = 'gemini' | 'ollama';
+
 export type ReasoningMode = 'fast' | 'balanced' | 'deep';
 
 export type ResponseStyle = 'concise' | 'balanced' | 'detailed';
@@ -86,6 +88,9 @@ export interface ConversationSession {
 }
 
 export interface PiControlConfig {
+  aiProvider?: AiProvider;
+  ollamaUrl?: string;
+  ollamaModel?: string;
   reasoningMode: ReasoningMode;
   responseStyle: ResponseStyle;
   autoLearnMemory: boolean;
