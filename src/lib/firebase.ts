@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import {
+  disableNetwork,
   doc,
   enableNetwork,
   getDocFromServer,
@@ -18,6 +19,9 @@ function createFirestoreInstance(): Firestore {
       app,
       {
         experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: {
+          timeoutSeconds: 5,
+        },
       },
       firebaseConfig.firestoreDatabaseId,
     );
@@ -83,53 +87,149 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-let connectionTested = false;
+let inFlightProbe: Promise<boolean> | null = null;
+let firestoreNetworkAvailable = false;
+let networkDisabledByGuard = false;
+let onlineListenerRegistered = false;
 
-export async function testFirestoreConnection(): Promise<boolean> {
-  if (connectionTested) return true;
+function scheduleRetryOnOnline(): void {
+  if (onlineListenerRegistered || typeof window === 'undefined') return;
+  onlineListenerRegistered = true;
+  window.addEventListener(
+    'online',
+    () => {
+      onlineListenerRegistered = false;
+      void testFirestoreConnection(true);
+    },
+    { once: true },
+  );
+}
 
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    if (typeof window !== 'undefined') {
-      window.addEventListener(
-        'online',
-        () => {
-          void testFirestoreConnection();
-        },
-        { once: true },
-      );
-    }
-    return false;
-  }
-
-  connectionTested = true;
-  const probe = async () => getDocFromServer(doc(db, 'test', 'connection'));
-
+async function probeFirestoreRestReachability(timeoutMs = 2500): Promise<boolean> {
+  if (typeof fetch === 'undefined') return true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    await probe();
+    const projectId = encodeURIComponent(firebaseConfig.projectId);
+    const databaseId = encodeURIComponent(firebaseConfig.firestoreDatabaseId);
+    const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+    const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents/test/connection?key=${apiKey}`;
+    await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    // Any HTTP response (including 403 PERMISSION_DENIED) proves live HTTPS reachability.
     return true;
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('the client is offline')) {
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function silenceFirestoreNetwork(reason: string): Promise<void> {
+  firestoreNetworkAvailable = false;
+  if (!networkDisabledByGuard) {
+    networkDisabledByGuard = true;
+    try {
+      await disableNetwork(db);
+    } catch {
+      // ignore
+    }
+  }
+  console.warn(reason);
+  scheduleRetryOnOnline();
+}
+
+export function isFirestoreNetworkAvailable(): boolean {
+  return firestoreNetworkAvailable;
+}
+
+export async function testFirestoreConnection(force = false): Promise<boolean> {
+  if (inFlightProbe) return inFlightProbe;
+  if (!force && firestoreNetworkAvailable) return true;
+
+  const run = (async (): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await silenceFirestoreNetwork(
+        'Navegador sin conexión; Cloud Firestore permanecerá en modo local hasta recuperar la red.',
+      );
+      return false;
+    }
+
+    const restReachable = await probeFirestoreRestReachability(2500);
+    if (!restReachable) {
+      await silenceFirestoreNetwork(
+        'Cloud Firestore no está accesible desde esta red; operando en modo local sin conexión.',
+      );
+      return false;
+    }
+
+    if (networkDisabledByGuard) {
       try {
         await enableNetwork(db);
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        await probe();
-        return true;
-      } catch (retryError) {
-        const retryMsg =
-          retryError instanceof Error ? retryError.message : String(retryError);
-        if (retryMsg.includes('the client is offline')) {
-          console.warn(
-            'Cloud Firestore no está accesible en este momento; operando en modo local sin conexión.',
-          );
-          return false;
-        }
-        return true;
+        networkDisabledByGuard = false;
+      } catch {
+        // ignore
       }
     }
-    // Permission denied on /test/connection still proves live connectivity to Firestore.
+
+    // Race getDocFromServer against a <10s guard so Firestore's internal 10s OnlineStateTracker
+    // timer is cancelled via disableNetwork(db) before it can emit a console.error.
+    const WATCH_GUARD_MS = 6500;
+    let guardTimer: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
+
+    const timeoutPromise = new Promise<'timeout'>((resolve) => {
+      guardTimer = setTimeout(() => {
+        timedOut = true;
+        resolve('timeout');
+      }, WATCH_GUARD_MS);
+    });
+
+    const sdkProbePromise = (async (): Promise<'ok' | 'offline'> => {
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+        return 'ok';
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg.includes('the client is offline')) {
+          return 'offline';
+        }
+        // Permission denied on /test/connection proves live Watch connectivity to Firestore.
+        return 'ok';
+      }
+    })();
+
+    const outcome = await Promise.race([sdkProbePromise, timeoutPromise]);
+    if (guardTimer !== null) {
+      clearTimeout(guardTimer);
+    }
+
+    if (timedOut || outcome === 'timeout' || outcome === 'offline') {
+      await silenceFirestoreNetwork(
+        'Cloud Firestore no respondió al canal en tiempo real; operando en modo local sin conexión.',
+      );
+      return false;
+    }
+
+    firestoreNetworkAvailable = true;
     return true;
-  }
+  })();
+
+  inFlightProbe = run.finally(() => {
+    if (inFlightProbe === run) {
+      inFlightProbe = null;
+    }
+  });
+
+  return inFlightProbe;
+}
+
+export async function ensureFirestoreNetworkReady(): Promise<boolean> {
+  if (firestoreNetworkAvailable) return true;
+  return testFirestoreConnection(true);
 }
 
 void testFirestoreConnection();

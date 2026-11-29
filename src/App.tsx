@@ -11,7 +11,12 @@ import { TopBar } from './components/TopBar';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { DEFAULT_CONFIG, DEFAULT_ROLES } from './data/presetRoles';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
-import { auth, googleProvider } from './lib/firebase';
+import {
+  auth,
+  ensureFirestoreNetworkReady,
+  googleProvider,
+  isFirestoreNetworkAvailable,
+} from './lib/firebase';
 import {
   loadOrCreateCloudWorkspace,
   removeCloudMemory,
@@ -290,6 +295,10 @@ export default function App() {
         setCloudSyncStatus('syncing');
         setCloudSyncError(null);
         try {
+          const cloudReady = await ensureFirestoreNetworkReady();
+          if (!cloudReady) {
+            throw new Error('the client is offline');
+          }
           const seedSnap = buildSnapshotRef.current();
           const { profile, snapshot } = await loadOrCreateCloudWorkspace(
             firebaseUser,
@@ -421,7 +430,8 @@ export default function App() {
       !activeSessionId ||
       activeUser?.authSource !== 'cloud' ||
       !auth.currentUser ||
-      auth.currentUser.uid !== activeUser.id
+      auth.currentUser.uid !== activeUser.id ||
+      !isFirestoreNetworkAvailable()
     ) {
       return;
     }
