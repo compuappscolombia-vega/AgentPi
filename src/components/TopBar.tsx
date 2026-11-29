@@ -28,31 +28,29 @@ export function TopBar({
   return (
     <header className="shrink-0 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
       <div className="flex h-14 items-center justify-between gap-8">
-        {/* Zone 1: Single-line brand mark with 3D photographic Agent(π) icon */}
+        {/* Zone 1: Single logo mark (provided image without duplicate "Agent" text) */}
         <button
           type="button"
+          aria-label="Inicio"
           onClick={() => onSelectView('chat')}
-          className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
+          className="flex items-center text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
         >
           {logoError ? (
             <span
               aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-sm font-semibold text-white dark:bg-blue-600"
+              className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-900 text-base font-semibold text-white dark:bg-blue-600"
             >
               π
             </span>
           ) : (
             <img
               src={PI_ASSETS.logo}
-              alt="Símbolo del Agente"
+              alt="Pi Agent"
               referrerPolicy="no-referrer"
               onError={() => setLogoError(true)}
-              className="h-8 w-8 rounded-lg border border-slate-300/70 object-cover dark:border-slate-700"
+              className="h-10 w-10 rounded-lg border border-slate-300/70 object-cover dark:border-slate-700"
             />
           )}
-          <span className="font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-            Agent
-          </span>
         </button>
 
         {/* Zone 2: 5 concise single-line text navigation links */}

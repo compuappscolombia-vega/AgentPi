@@ -1,4 +1,19 @@
 import type { PiLocalSnapshot } from '../types/pi';
+import { compactAttachmentsForStorage } from './fileAttachments';
+
+function compactSnapshotAttachments(snapshot: PiLocalSnapshot): PiLocalSnapshot {
+  return {
+    ...snapshot,
+    sessions: snapshot.sessions.map((s) => ({
+      ...s,
+      messages: s.messages.map((m) =>
+        m.attachments && m.attachments.length > 0
+          ? { ...m, attachments: compactAttachmentsForStorage(m.attachments) }
+          : m,
+      ),
+    })),
+  };
+}
 
 const DB_NAME = 'pi_31416_local_vault';
 const DB_VERSION = 1;
@@ -116,7 +131,8 @@ export function savePlainSnapshotSyncMirror(
 ): void {
   try {
     const { fallbackLsKey } = getKeys(scopeId);
-    localStorage.setItem(fallbackLsKey, JSON.stringify(snapshot));
+    const compacted = compactSnapshotAttachments(snapshot);
+    localStorage.setItem(fallbackLsKey, JSON.stringify(compacted));
   } catch {
     // ignore quota errors
   }
@@ -154,8 +170,9 @@ export async function savePlainSnapshot(
   scopeId?: string | null,
 ): Promise<void> {
   const { snapshotKey, fallbackLsKey } = getKeys(scopeId);
-  savePlainSnapshotSyncMirror(snapshot, scopeId);
-  await idbSet(snapshotKey, snapshot, fallbackLsKey);
+  const compacted = compactSnapshotAttachments(snapshot);
+  savePlainSnapshotSyncMirror(compacted, scopeId);
+  await idbSet(snapshotKey, compacted, fallbackLsKey);
 }
 
 export async function loadEncryptedEnvelope(

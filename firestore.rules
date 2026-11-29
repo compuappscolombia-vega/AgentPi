@@ -36,6 +36,13 @@ service cloud.firestore {
           'ollamaConnectionMode',
           'ollamaUrl',
           'ollamaModel',
+          'proxyEnabled',
+          'corporateProxyUrl',
+          'webservicePlatform',
+          'webserviceUrl',
+          'webserviceModel',
+          'webserviceHeaderName',
+          'webserviceHeaderValue',
           'reasoningMode',
           'responseStyle',
           'autoLearnMemory',
@@ -51,10 +58,17 @@ service cloud.firestore {
           'widgetOrder',
           'visibleWidgets'
         ])
-        && (!('aiProvider' in cfg) || (cfg.aiProvider is string && cfg.aiProvider in ['gemini', 'ollama']))
+        && (!('aiProvider' in cfg) || (cfg.aiProvider is string && cfg.aiProvider in ['gemini', 'ollama', 'webservice']))
         && (!('ollamaConnectionMode' in cfg) || (cfg.ollamaConnectionMode is string && cfg.ollamaConnectionMode in ['auto', 'proxy', 'browser']))
         && (!('ollamaUrl' in cfg) || (cfg.ollamaUrl is string && cfg.ollamaUrl.size() <= 300))
         && (!('ollamaModel' in cfg) || (cfg.ollamaModel is string && cfg.ollamaModel.size() <= 160))
+        && (!('proxyEnabled' in cfg) || cfg.proxyEnabled is bool)
+        && (!('corporateProxyUrl' in cfg) || (cfg.corporateProxyUrl is string && cfg.corporateProxyUrl.size() <= 300))
+        && (!('webservicePlatform' in cfg) || (cfg.webservicePlatform is string && cfg.webservicePlatform in ['openai-compat', 'lmstudio', 'openwebui', 'custom-rest']))
+        && (!('webserviceUrl' in cfg) || (cfg.webserviceUrl is string && cfg.webserviceUrl.size() <= 300))
+        && (!('webserviceModel' in cfg) || (cfg.webserviceModel is string && cfg.webserviceModel.size() <= 160))
+        && (!('webserviceHeaderName' in cfg) || (cfg.webserviceHeaderName is string && cfg.webserviceHeaderName.size() <= 80))
+        && (!('webserviceHeaderValue' in cfg) || (cfg.webserviceHeaderValue is string && cfg.webserviceHeaderValue.size() <= 300))
         && (!('reasoningMode' in cfg) || (cfg.reasoningMode is string && cfg.reasoningMode in ['fast', 'balanced', 'deep']))
         && (!('responseStyle' in cfg) || (cfg.responseStyle is string && cfg.responseStyle in ['concise', 'balanced', 'detailed']))
         && (!('autoLearnMemory' in cfg) || cfg.autoLearnMemory is bool)

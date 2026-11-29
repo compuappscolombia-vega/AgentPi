@@ -2,9 +2,15 @@ import type { MessageSentiment } from '../lib/sentimentEngine';
 
 export type WorkspaceView = 'chat' | 'roles' | 'memory' | 'manual' | 'profile';
 
-export type AiProvider = 'gemini' | 'ollama';
+export type AiProvider = 'gemini' | 'ollama' | 'webservice';
 
 export type OllamaConnectionMode = 'auto' | 'proxy' | 'browser';
+
+export type WebservicePlatform =
+  | 'openai-compat'
+  | 'lmstudio'
+  | 'openwebui'
+  | 'custom-rest';
 
 export type ReasoningMode = 'fast' | 'balanced' | 'deep';
 
@@ -66,6 +72,24 @@ export interface MemoryItem {
   lastUsedAt: number;
 }
 
+export type AttachmentKind = 'image' | 'pdf' | 'text' | 'csv';
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: AttachmentKind;
+  /** Base64 payload without data URI prefix for images and PDFs */
+  base64Data?: string;
+  /** Lightweight preview data URL for image rendering after reload */
+  previewDataUrl?: string;
+  /** Decoded UTF-8 content for text/csv files */
+  textContent?: string;
+  /** Compact metadata label (e.g. "42 filas · 5 cols") */
+  previewMeta?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -78,6 +102,7 @@ export interface ChatMessage {
   memoriesUsed?: number;
   inputMode?: 'text' | 'voice';
   sentiment?: MessageSentiment;
+  attachments?: ChatAttachment[];
 }
 
 export interface ConversationSession {
@@ -96,6 +121,13 @@ export interface PiControlConfig {
   ollamaConnectionMode?: OllamaConnectionMode;
   ollamaUrl?: string;
   ollamaModel?: string;
+  proxyEnabled?: boolean;
+  corporateProxyUrl?: string;
+  webservicePlatform?: WebservicePlatform;
+  webserviceUrl?: string;
+  webserviceModel?: string;
+  webserviceHeaderName?: string;
+  webserviceHeaderValue?: string;
   reasoningMode: ReasoningMode;
   responseStyle: ResponseStyle;
   autoLearnMemory: boolean;

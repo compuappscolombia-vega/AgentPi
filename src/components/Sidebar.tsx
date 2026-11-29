@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Moon, Search, Sun, Trash2, UserCircle2 } from 'lucide-react';
+import { Check, FileDown, Moon, Search, Sun, Trash2, UserCircle2 } from 'lucide-react';
 import type { AgentRole, ConversationSession, UserProfile, WorkspaceView } from '../types/pi';
 
 interface SidebarProps {
@@ -12,6 +12,7 @@ interface SidebarProps {
   theme: 'light' | 'dark';
   onSelectSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
+  onExportActiveMarkdown: () => void;
   onToggleTheme: () => void;
   onNavigateView: (view: WorkspaceView) => void;
 }
@@ -26,10 +27,12 @@ export function Sidebar({
   theme,
   onSelectSession,
   onDeleteSession,
+  onExportActiveMarkdown,
   onToggleTheme,
   onNavigateView,
 }: SidebarProps) {
   const [query, setQuery] = useState('');
+  const [exportedMd, setExportedMd] = useState(false);
 
   const filteredSessions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -42,10 +45,16 @@ export function Sidebar({
     );
   }, [query, sessions]);
 
+  const handleExportMdClick = () => {
+    onExportActiveMarkdown();
+    setExportedMd(true);
+    window.setTimeout(() => setExportedMd(false), 2000);
+  };
+
   return (
     <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950">
       {/* Active Role Summary */}
-      <div className="border-b border-slate-200 p-3.5 dark:border-slate-800">
+      <div className="border-b border-slate-200 p-3.5 dark:border-slate-800 space-y-2.5">
         <div className="pi-neon-subtle rounded-lg p-3">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -66,6 +75,20 @@ export function Sidebar({
             {activeRole.domain}
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={handleExportMdClick}
+          title="Exportar conversación activa e información del rol a un archivo Markdown (.md)"
+          className="pi-neon-subtle flex w-full items-center justify-between rounded-md px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:text-slate-900 dark:text-slate-200 dark:hover:text-white"
+        >
+          <span>{exportedMd ? 'Markdown exportado' : 'Exportar chat (.md)'}</span>
+          {exportedMd ? (
+            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+          ) : (
+            <FileDown className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+          )}
+        </button>
       </div>
 
       {/* Session Search */}

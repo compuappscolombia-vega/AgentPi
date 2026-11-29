@@ -1,4 +1,9 @@
-import type { OllamaConnectionMode, ResponseStyle } from '../types/pi';
+import type {
+  ChatAttachment,
+  OllamaConnectionMode,
+  ResponseStyle,
+  WebservicePlatform,
+} from '../types/pi';
 
 export const LOCAL_FREE_OLLAMA_PRESETS = [
   'qwen3.5',
@@ -9,6 +14,43 @@ export const LOCAL_FREE_OLLAMA_PRESETS = [
   'deepseek-r1',
   'mistral',
 ] as const;
+
+export const WEBSERVICE_PLATFORM_PRESETS: Array<{
+  id: WebservicePlatform;
+  label: string;
+  defaultUrl: string;
+  defaultModel: string;
+  description: string;
+}> = [
+  {
+    id: 'openai-compat',
+    label: 'OpenAI-Compat / vLLM',
+    defaultUrl: 'http://localhost:8000/v1',
+    defaultModel: 'gpt-4o-mini',
+    description: 'vLLM, LiteLLM, LocalAI, OpenRouter o Gateway corporativo /v1.',
+  },
+  {
+    id: 'lmstudio',
+    label: 'LM Studio',
+    defaultUrl: 'http://localhost:1234/v1',
+    defaultModel: 'local-model',
+    description: 'Servidor webservice local de LM Studio (/v1/chat/completions).',
+  },
+  {
+    id: 'openwebui',
+    label: 'Open WebUI',
+    defaultUrl: 'http://localhost:3000',
+    defaultModel: 'llama3.2',
+    description: 'Instancia corporativa o personal de Open WebUI.',
+  },
+  {
+    id: 'custom-rest',
+    label: 'Webservice REST',
+    defaultUrl: 'https://api.miempresa.com/v1/agent',
+    defaultModel: 'default',
+    description: 'Endpoint JSON REST propio ({ model, system, prompt, messages }).',
+  },
+];
 
 export function normalizeOllamaUrl(url?: string): string {
   const trimmed = (url || 'http://localhost:11434').trim().replace(/\/+$/, '');
@@ -58,7 +100,9 @@ function isAppRunningLocally(): boolean {
 export function shouldUseServerProxy(
   baseUrl: string,
   mode: OllamaConnectionMode = 'auto',
+  hasCorporateProxy = false,
 ): boolean {
+  if (hasCorporateProxy) return true;
   if (mode === 'proxy') return true;
   if (mode === 'browser') return false;
   const cleanUrl = normalizeOllamaUrl(baseUrl);
@@ -155,6 +199,7 @@ export interface OllamaProbeResult {
   version?: string;
   models: OllamaModelInfo[];
   via?: 'server-proxy' | 'browser';
+  proxyActive?: boolean;
   hasApiKey?: boolean;
   error?: string;
 }
@@ -163,15 +208,21 @@ export async function probeOllamaHost(
   baseUrl: string,
   externalSignal?: AbortSignal,
   mode: OllamaConnectionMode = 'auto',
+  proxyOptions?: {
+    proxyUrl?: string;
+    customHeaderName?: string;
+    customHeaderValue?: string;
+  },
 ): Promise<OllamaProbeResult> {
   const cleanUrl = normalizeOllamaUrl(baseUrl);
-  const useProxy = shouldUseServerProxy(cleanUrl, mode);
+  const proxyUrl = proxyOptions?.proxyUrl?.trim() || '';
+  const useProxy = shouldUseServerProxy(cleanUrl, mode, Boolean(proxyUrl));
 
   if (useProxy) {
     const controller = new AbortController();
     const onExternalAbort = () => controller.abort();
     externalSignal?.addEventListener('abort', onExternalAbort);
-    const timer = window.setTimeout(() => controller.abort(), 6000);
+    const timer = window.setTimeout(() => controller.abort(), 6500);
     const startedAt = performance.now();
 
     try {
@@ -179,7 +230,12 @@ export async function probeOllamaHost(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
-        body: JSON.stringify({ baseUrl: cleanUrl }),
+        body: JSON.stringify({
+          baseUrl: cleanUrl,
+          proxyUrl: proxyUrl || undefined,
+          customHeaderName: proxyOptions?.customHeaderName,
+          customHeaderValue: proxyOptions?.customHeaderValue,
+        }),
       });
       const data = (await res.json()) as OllamaProbeResult;
       return {
@@ -367,18 +423,30 @@ export async function streamOllamaChat(params: {
   baseUrl: string;
   model: string;
   connectionMode?: OllamaConnectionMode;
+  proxyUrl?: string;
+  customHeaderName?: string;
+  customHeaderValue?: string;
   roleConfig: { title: string; instructions: string; tone?: string };
   memories: Array<{ content: string; category: string; pinned?: boolean }>;
   userNotes?: string;
   responseStyle: ResponseStyle;
   language: string;
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  messages: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    attachments?: ChatAttachment[];
+  }>;
   signal: AbortSignal;
   onDelta: (delta: string) => void;
 }): Promise<{ model: string }> {
   const cleanUrl = normalizeOllamaUrl(params.baseUrl);
   const model = params.model.trim() || 'llama3.2';
-  const useProxy = shouldUseServerProxy(cleanUrl, params.connectionMode || 'auto');
+  const proxyUrl = params.proxyUrl?.trim() || '';
+  const useProxy = shouldUseServerProxy(
+    cleanUrl,
+    params.connectionMode || 'auto',
+    Boolean(proxyUrl),
+  );
 
   if (useProxy) {
     const response = await fetch('/api/ollama/chat', {
@@ -388,6 +456,9 @@ export async function streamOllamaChat(params: {
       body: JSON.stringify({
         baseUrl: cleanUrl,
         model,
+        proxyUrl: proxyUrl || undefined,
+        customHeaderName: params.customHeaderName,
+        customHeaderValue: params.customHeaderValue,
         messages: params.messages,
         roleConfig: params.roleConfig,
         memories: params.memories,
@@ -477,10 +548,46 @@ export async function streamOllamaChat(params: {
         stream: true,
         messages: [
           { role: 'system', content: systemInstruction },
-          ...params.messages.map((m) => ({
-            role: m.role,
-            content: m.content,
-          })),
+          ...params.messages.map((m) => {
+            const atts = m.attachments || [];
+            const extraText = atts
+              .map((att) => {
+                if ((att.kind === 'text' || att.kind === 'csv') && att.textContent) {
+                  return `[Archivo adjunto: ${att.name} (${att.kind.toUpperCase()})]\n\`\`\`\n${att.textContent}\n\`\`\``;
+                }
+                if (att.kind === 'pdf') {
+                  return `[Documento PDF adjunto: ${att.name} — Para lectura visual nativa de PDFs usa el motor Gemini o el proxy del servidor]`;
+                }
+                if (att.kind === 'image') {
+                  return `[Imagen adjunta: ${att.name}]`;
+                }
+                return '';
+              })
+              .filter(Boolean)
+              .join('\n\n');
+            const fullText = [extraText, m.content].filter(Boolean).join('\n\n');
+            const imgs = atts
+              .filter((att) => att.kind === 'image' && att.base64Data)
+              .map((att) => ({ mimeType: att.mimeType, data: att.base64Data! }));
+
+            if (isV1 && imgs.length > 0) {
+              return {
+                role: m.role,
+                content: [
+                  { type: 'text', text: fullText },
+                  ...imgs.map((img) => ({
+                    type: 'image_url',
+                    image_url: { url: `data:${img.mimeType};base64,${img.data}` },
+                  })),
+                ],
+              };
+            }
+            return {
+              role: m.role,
+              content: fullText,
+              ...(imgs.length > 0 ? { images: imgs.map((img) => img.data) } : {}),
+            };
+          }),
         ],
       }),
     });
@@ -554,13 +661,21 @@ export async function extractOllamaMemories(params: {
   baseUrl: string;
   model: string;
   connectionMode?: OllamaConnectionMode;
+  proxyUrl?: string;
+  customHeaderName?: string;
+  customHeaderValue?: string;
   userMessage: string;
   assistantMessage: string;
   roleTitle: string;
 }): Promise<Array<{ content: string; category: string; importance: number }>> {
   const cleanUrl = normalizeOllamaUrl(params.baseUrl);
   const model = params.model.trim() || 'llama3.2';
-  const useProxy = shouldUseServerProxy(cleanUrl, params.connectionMode || 'auto');
+  const proxyUrl = params.proxyUrl?.trim() || '';
+  const useProxy = shouldUseServerProxy(
+    cleanUrl,
+    params.connectionMode || 'auto',
+    Boolean(proxyUrl),
+  );
 
   if (useProxy) {
     try {
@@ -570,6 +685,9 @@ export async function extractOllamaMemories(params: {
         body: JSON.stringify({
           baseUrl: cleanUrl,
           model,
+          proxyUrl: proxyUrl || undefined,
+          customHeaderName: params.customHeaderName,
+          customHeaderValue: params.customHeaderValue,
           userMessage: params.userMessage,
           assistantMessage: params.assistantMessage,
           roleTitle: params.roleTitle,
@@ -634,4 +752,149 @@ export async function extractOllamaMemories(params: {
   } catch {
     return [];
   }
+}
+
+export interface WebserviceProbeResult {
+  ok: boolean;
+  endpoint: string;
+  latencyMs: number;
+  models: Array<{ name: string }>;
+  proxyActive?: boolean;
+  hasApiKey?: boolean;
+  error?: string;
+}
+
+export async function probeWebserviceHost(params: {
+  baseUrl: string;
+  platform: WebservicePlatform;
+  proxyUrl?: string;
+  customHeaderName?: string;
+  customHeaderValue?: string;
+}): Promise<WebserviceProbeResult> {
+  const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
+  const startedAt = performance.now();
+  try {
+    const res = await fetch('/api/webservice/probe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        baseUrl: cleanUrl,
+        platform: params.platform,
+        proxyUrl: params.proxyUrl?.trim() || undefined,
+        customHeaderName: params.customHeaderName,
+        customHeaderValue: params.customHeaderValue,
+      }),
+    });
+    return (await res.json()) as WebserviceProbeResult;
+  } catch (err) {
+    return {
+      ok: false,
+      endpoint: cleanUrl,
+      latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      models: [],
+      error:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo consultar el webservice externo.',
+    };
+  }
+}
+
+export async function streamWebserviceChat(params: {
+  baseUrl: string;
+  platform: WebservicePlatform;
+  model: string;
+  proxyUrl?: string;
+  customHeaderName?: string;
+  customHeaderValue?: string;
+  roleConfig: { title: string; instructions: string; tone?: string };
+  memories: Array<{ content: string; category: string; pinned?: boolean }>;
+  userNotes?: string;
+  responseStyle: ResponseStyle;
+  language: string;
+  messages: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    attachments?: ChatAttachment[];
+  }>;
+  signal: AbortSignal;
+  onDelta: (delta: string) => void;
+}): Promise<{ model: string }> {
+  const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
+  const model = params.model.trim() || 'gpt-4o-mini';
+
+  const response = await fetch('/api/webservice/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: params.signal,
+    body: JSON.stringify({
+      baseUrl: cleanUrl,
+      platform: params.platform,
+      model,
+      proxyUrl: params.proxyUrl?.trim() || undefined,
+      customHeaderName: params.customHeaderName,
+      customHeaderValue: params.customHeaderValue,
+      messages: params.messages,
+      roleConfig: params.roleConfig,
+      memories: params.memories,
+      userNotes: params.userNotes,
+      responseStyle: params.responseStyle,
+      language: params.language,
+    }),
+  });
+
+  if (!response.ok || !response.body) {
+    const errText = await response.text().catch(() => '');
+    let parsedErr = errText;
+    try {
+      const parsed = JSON.parse(errText) as { error?: string };
+      if (parsed.error) parsedErr = parsed.error;
+    } catch {
+      // keep raw
+    }
+    throw new Error(parsedErr || 'Error al consumir el webservice externo.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let modelUsed = `ws/${model}`;
+
+  const handleSseBlock = (block: string) => {
+    const dataLines = block
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trim())
+      .filter(Boolean);
+
+    for (const jsonStr of dataLines) {
+      const payload = JSON.parse(jsonStr) as {
+        delta?: string;
+        done?: boolean;
+        model?: string;
+        error?: string;
+      };
+      if (payload.error) throw new Error(payload.error);
+      if (payload.delta) params.onDelta(payload.delta);
+      if (payload.model) modelUsed = payload.model;
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const blocks = buffer.split(/\r?\n\r?\n/);
+    buffer = blocks.pop() ?? '';
+    for (const block of blocks) {
+      if (block.trim()) handleSseBlock(block);
+    }
+  }
+
+  if (buffer.trim()) {
+    handleSseBlock(buffer);
+  }
+
+  return { model: modelUsed };
 }

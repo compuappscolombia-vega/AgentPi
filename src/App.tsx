@@ -51,11 +51,14 @@ import {
   extractOllamaMemories,
   normalizeOllamaUrl,
   streamOllamaChat,
+  streamWebserviceChat,
 } from './lib/ollamaClient';
+import { downloadConversationMarkdown } from './lib/markdownExport';
 import { getRoleVisualTheme } from './lib/roleTheme';
 import { detectMessageSentiment } from './lib/sentimentEngine';
 import type {
   AgentRole,
+  ChatAttachment,
   ChatMessage,
   ConversationSession,
   MemoryCategory,
@@ -96,6 +99,25 @@ function normalizeSessions(
       roleIds,
     };
   });
+}
+
+function formatCloudErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : fallback;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed?.error) {
+      if (parsed.error.includes('the client is offline') || parsed.error.includes('offline')) {
+        return 'Sin conexión con Cloud Firestore en este momento. Tus cambios siguen guardados localmente.';
+      }
+      if (parsed.error.includes('Missing or insufficient permissions')) {
+        return 'Permisos insuficientes en Firestore. Verifica las reglas publicadas en Firebase.';
+      }
+      return parsed.error;
+    }
+  } catch {
+    // non-JSON message
+  }
+  return raw || fallback;
 }
 
 export default function App() {
@@ -151,6 +173,7 @@ export default function App() {
     userMsgId: string;
     text: string;
     mode: 'text' | 'voice';
+    attachments?: ChatAttachment[];
   } | null>(null);
   const scopeId = activeUser?.id ?? null;
 
@@ -306,9 +329,10 @@ export default function App() {
           if (!active) return;
           setCloudSyncStatus('error');
           setCloudSyncError(
-            err instanceof Error
-              ? err.message
-              : 'No se pudo sincronizar con Cloud Firestore.',
+            formatCloudErrorMessage(
+              err,
+              'No se pudo sincronizar con Cloud Firestore.',
+            ),
           );
           if (firstAuthResolution) {
             const initialUser = getActiveProfile();
@@ -516,9 +540,10 @@ export default function App() {
         } catch (err) {
           setCloudSyncStatus('error');
           setCloudSyncError(
-            err instanceof Error
-              ? err.message
-              : 'Error al guardar cambios en Cloud Firestore.',
+            formatCloudErrorMessage(
+              err,
+              'Error al guardar cambios en Cloud Firestore.',
+            ),
           );
         }
       })();
@@ -909,7 +934,9 @@ export default function App() {
     [activeRole, activeSessionId],
   );
 
-  const sendMessageRef = useRef<(text: string, mode?: 'text' | 'voice') => void>(() => {});
+  const sendMessageRef = useRef<
+    (text: string, mode?: 'text' | 'voice', attachments?: ChatAttachment[]) => void
+  >(() => {});
 
   const voice = useVoiceEngine({
     language: config.voiceLanguage,
@@ -924,12 +951,17 @@ export default function App() {
   });
 
   const handleSendMessage = useCallback(
-    async (rawText: string, inputMode: 'text' | 'voice' = 'text') => {
+    async (
+      rawText: string,
+      inputMode: 'text' | 'voice' = 'text',
+      attachments?: ChatAttachment[],
+    ) => {
       const text = rawText.trim();
-      if (!text || isStreaming) return;
+      const hasAttachments = Boolean(attachments && attachments.length > 0);
+      if ((!text && !hasAttachments) || isStreaming) return;
 
       // Check instant local commands first (zero latency, zero API cost)
-      const localCmd = parseLocalCommand(text);
+      const localCmd = !hasAttachments ? parseLocalCommand(text) : null;
       if (localCmd) {
         if (localCmd.type === 'role') {
           assignQuickRole(localCmd.roleName);
@@ -990,17 +1022,23 @@ export default function App() {
       lastFailedPromptRef.current = null;
       const userMsgId = `msg_${Date.now()}_u`;
       const assistantMsgId = `msg_${Date.now()}_a`;
-      const userSentiment = detectMessageSentiment(text);
+      const effectiveText =
+        text ||
+        (attachments && attachments.length > 0
+          ? `Adjuntó: ${attachments.map((a) => a.name).join(', ')}`
+          : '');
+      const userSentiment = detectMessageSentiment(effectiveText);
 
       const userMessage: ChatMessage = {
         id: userMsgId,
         role: 'user',
-        content: text,
+        content: effectiveText,
         timestamp: Date.now(),
         roleId: activeRole.id,
         roleTitle: activeRole.title,
         inputMode,
         sentiment: userSentiment,
+        ...(hasAttachments ? { attachments } : {}),
       };
 
       const placeholderAssistant: ChatMessage = {
@@ -1022,7 +1060,7 @@ export default function App() {
         : priorMessages.slice(-24);
 
       const relevantMemories = retrieveRelevantMemories(
-        text,
+        effectiveText,
         memories,
         config.maxInjectedMemories,
         activeRole.title,
@@ -1037,9 +1075,10 @@ export default function App() {
         );
       }
 
+      const titleSeed = text || attachments?.[0]?.name || 'Archivo adjunto';
       const nextTitle =
         priorMessages.length === 0
-          ? text.slice(0, 44) + (text.length > 44 ? '…' : '')
+          ? titleSeed.slice(0, 44) + (titleSeed.length > 44 ? '…' : '')
           : activeSession.title;
 
       setSessions((prev) =>
@@ -1065,15 +1104,22 @@ export default function App() {
       let modelUsed = '';
 
       const useOllama = config.aiProvider === 'ollama';
+      const useWebservice = config.aiProvider === 'webservice';
       const ollamaBaseUrl = normalizeOllamaUrl(config.ollamaUrl);
       const ollamaModel = (config.ollamaModel || 'llama3.2').trim();
+      const activeProxyUrl = config.proxyEnabled
+        ? (config.corporateProxyUrl || '').trim() || undefined
+        : undefined;
 
       try {
-        if (useOllama) {
-          const result = await streamOllamaChat({
-            baseUrl: ollamaBaseUrl,
-            model: ollamaModel,
-            connectionMode: config.ollamaConnectionMode || 'auto',
+        if (useWebservice) {
+          const result = await streamWebserviceChat({
+            baseUrl: config.webserviceUrl || 'http://localhost:1234/v1',
+            platform: config.webservicePlatform || 'openai-compat',
+            model: config.webserviceModel || 'gpt-4o-mini',
+            proxyUrl: activeProxyUrl,
+            customHeaderName: config.webserviceHeaderName,
+            customHeaderValue: config.webserviceHeaderValue,
             roleConfig: {
               title: activeRole.title,
               instructions: activeRole.instructions,
@@ -1088,8 +1134,67 @@ export default function App() {
             responseStyle: config.responseStyle,
             language: config.voiceLanguage,
             messages: [
-              ...prunedHistory.map((m) => ({ role: m.role, content: m.content })),
-              { role: 'user', content: text },
+              ...prunedHistory.map((m) => ({
+                role: m.role,
+                content: m.content,
+                ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+              })),
+              {
+                role: 'user',
+                content: text || 'Analiza los archivos adjuntos.',
+                ...(hasAttachments ? { attachments } : {}),
+              },
+            ],
+            signal: controller.signal,
+            onDelta: (delta) => {
+              accumulated += delta;
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id === activeSession.id
+                    ? {
+                        ...s,
+                        messages: s.messages.map((m) =>
+                          m.id === assistantMsgId ? { ...m, content: accumulated } : m,
+                        ),
+                      }
+                    : s,
+                ),
+              );
+            },
+          });
+          modelUsed = result.model;
+        } else if (useOllama) {
+          const result = await streamOllamaChat({
+            baseUrl: ollamaBaseUrl,
+            model: ollamaModel,
+            connectionMode: config.ollamaConnectionMode || 'auto',
+            proxyUrl: activeProxyUrl,
+            customHeaderName: config.webserviceHeaderName,
+            customHeaderValue: config.webserviceHeaderValue,
+            roleConfig: {
+              title: activeRole.title,
+              instructions: activeRole.instructions,
+              tone: activeRole.tone,
+            },
+            memories: relevantMemories.map((m) => ({
+              content: m.content,
+              category: m.category,
+              pinned: m.pinned,
+            })),
+            userNotes: config.userNotes,
+            responseStyle: config.responseStyle,
+            language: config.voiceLanguage,
+            messages: [
+              ...prunedHistory.map((m) => ({
+                role: m.role,
+                content: m.content,
+                ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+              })),
+              {
+                role: 'user',
+                content: text || 'Analiza los archivos adjuntos.',
+                ...(hasAttachments ? { attachments } : {}),
+              },
             ],
             signal: controller.signal,
             onDelta: (delta) => {
@@ -1116,8 +1221,16 @@ export default function App() {
             signal: controller.signal,
             body: JSON.stringify({
               messages: [
-                ...prunedHistory.map((m) => ({ role: m.role, content: m.content })),
-                { role: 'user', content: text },
+                ...prunedHistory.map((m) => ({
+                  role: m.role,
+                  content: m.content,
+                  ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+                })),
+                {
+                  role: 'user',
+                  content: text || 'Analiza los archivos adjuntos.',
+                  ...(hasAttachments ? { attachments } : {}),
+                },
               ],
               roleConfig: {
                 title: activeRole.title,
@@ -1280,11 +1393,14 @@ export default function App() {
               baseUrl: ollamaBaseUrl,
               model: ollamaModel,
               connectionMode: config.ollamaConnectionMode || 'auto',
+              proxyUrl: activeProxyUrl,
+              customHeaderName: config.webserviceHeaderName,
+              customHeaderValue: config.webserviceHeaderValue,
               userMessage: text,
               assistantMessage: accumulated,
               roleTitle: activeRole.title,
             }).then(applyLearnedMemories);
-          } else {
+          } else if (!useWebservice) {
             void fetch('/api/pi/extract-memory', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1314,6 +1430,7 @@ export default function App() {
               userMsgId,
               text,
               mode: inputMode,
+              attachments,
             };
             setSessions((prev) =>
               prev.map((s) =>
@@ -1340,15 +1457,22 @@ export default function App() {
       config.aiProvider,
       config.autoLearnMemory,
       config.autoSpeakReplies,
+      config.corporateProxyUrl,
       config.ecoContextPruning,
       config.maxInjectedMemories,
       config.ollamaConnectionMode,
       config.ollamaModel,
       config.ollamaUrl,
+      config.proxyEnabled,
       config.reasoningMode,
       config.responseStyle,
       config.userNotes,
       config.voiceLanguage,
+      config.webserviceHeaderName,
+      config.webserviceHeaderValue,
+      config.webserviceModel,
+      config.webservicePlatform,
+      config.webserviceUrl,
       isStreaming,
       memories,
       voice,
@@ -1374,9 +1498,14 @@ export default function App() {
       ),
     );
     window.setTimeout(() => {
-      void handleSendMessage(failed.text, failed.mode);
+      void handleSendMessage(failed.text, failed.mode, failed.attachments);
     }, 20);
   }, [handleSendMessage, isStreaming]);
+
+  const handleExportActiveMarkdown = useCallback(() => {
+    if (!activeSession) return;
+    downloadConversationMarkdown(activeSession, roles, activeRole);
+  }, [activeRole, activeSession, roles]);
 
   const handleStopStreaming = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -1443,6 +1572,7 @@ export default function App() {
           theme={config.theme}
           onSelectSession={handleSelectSession}
           onDeleteSession={handleDeleteSession}
+          onExportActiveMarkdown={handleExportActiveMarkdown}
           onToggleTheme={() =>
             updateConfig({ theme: config.theme === 'dark' ? 'light' : 'dark' })
           }
@@ -1487,6 +1617,16 @@ export default function App() {
                   ))}
               </div>
               <div className="border-t border-slate-200 p-3 space-y-2 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleExportActiveMarkdown();
+                    setMobileSessionsOpen(false);
+                  }}
+                  className="pi-neon-subtle w-full rounded-md px-3 py-1.5 text-left text-xs font-medium text-slate-800 dark:text-slate-100"
+                >
+                  Exportar conversación activa (.md)
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1569,6 +1709,8 @@ export default function App() {
                     config={config}
                     activeRole={activeRole}
                     lastUsedMemories={lastUsedMemories}
+                    sessionMessages={activeSession.messages}
+                    isStreaming={isStreaming}
                     onUpdateConfig={updateConfig}
                     onUpdateActiveRole={updateActiveRole}
                   />
@@ -1582,6 +1724,8 @@ export default function App() {
                       config={config}
                       activeRole={activeRole}
                       lastUsedMemories={lastUsedMemories}
+                      sessionMessages={activeSession.messages}
+                      isStreaming={isStreaming}
                       onUpdateConfig={updateConfig}
                       onUpdateActiveRole={updateActiveRole}
                       onCloseMobile={() => setMobilePanelOpen(false)}

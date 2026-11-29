@@ -74,11 +74,22 @@ function timestampToMs(ts: unknown, fallback: number): number {
 }
 
 export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unknown> {
-  const aiProvider = cfg.aiProvider === 'ollama' ? 'ollama' : 'gemini';
+  const aiProvider =
+    cfg.aiProvider === 'ollama'
+      ? 'ollama'
+      : cfg.aiProvider === 'webservice'
+        ? 'webservice'
+        : 'gemini';
   const ollamaConnectionMode =
     cfg.ollamaConnectionMode === 'proxy' || cfg.ollamaConnectionMode === 'browser'
       ? cfg.ollamaConnectionMode
       : 'auto';
+  const webservicePlatform =
+    cfg.webservicePlatform === 'lmstudio' ||
+    cfg.webservicePlatform === 'openwebui' ||
+    cfg.webservicePlatform === 'custom-rest'
+      ? cfg.webservicePlatform
+      : 'openai-compat';
   const reasoningMode =
     cfg.reasoningMode === 'balanced' || cfg.reasoningMode === 'deep'
       ? cfg.reasoningMode
@@ -100,6 +111,13 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
     ollamaConnectionMode,
     ollamaUrl: clampString(cfg.ollamaUrl || DEFAULT_CONFIG.ollamaUrl, 300),
     ollamaModel: clampString(cfg.ollamaModel || DEFAULT_CONFIG.ollamaModel, 160),
+    proxyEnabled: Boolean(cfg.proxyEnabled),
+    corporateProxyUrl: clampString(cfg.corporateProxyUrl || '', 300),
+    webservicePlatform,
+    webserviceUrl: clampString(cfg.webserviceUrl || DEFAULT_CONFIG.webserviceUrl, 300),
+    webserviceModel: clampString(cfg.webserviceModel || DEFAULT_CONFIG.webserviceModel, 160),
+    webserviceHeaderName: clampString(cfg.webserviceHeaderName || '', 80),
+    webserviceHeaderValue: clampString(cfg.webserviceHeaderValue || '', 300),
     reasoningMode,
     responseStyle,
     autoLearnMemory: Boolean(cfg.autoLearnMemory),

@@ -7,13 +7,18 @@ import {
   Check,
   Compass,
   Copy,
+  Eye,
+  FileSpreadsheet,
+  FileText,
   HeartHandshake,
   History,
+  Image as ImageIcon,
   Mic,
   MicOff,
   Minus,
   Moon,
   PanelRight,
+  Paperclip,
   Plus,
   Send,
   Smile,
@@ -24,9 +29,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  parseAttachmentFile,
+} from '../lib/fileAttachments';
+import {
   LOCAL_FREE_OLLAMA_PRESETS,
 } from '../lib/ollamaClient';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
+import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { VoiceWaveform } from './VoiceWaveform';
 import { getRoleVisualTheme } from '../lib/roleTheme';
 import {
@@ -37,6 +47,7 @@ import {
 import type {
   AgentRole,
   AiProvider,
+  ChatAttachment,
   ChatMessage,
   PiControlConfig,
   VoiceLanguage,
@@ -60,7 +71,11 @@ interface ChatWorkspaceProps {
   voiceError: string | null;
   audioLevels: number[];
   voiceDraft: { id: number; text: string } | null;
-  onSendMessage: (text: string, mode?: 'text' | 'voice') => void;
+  onSendMessage: (
+    text: string,
+    mode?: 'text' | 'voice',
+    attachments?: ChatAttachment[],
+  ) => void;
   onRetryLastMessage?: () => void;
   onStopStreaming: () => void;
   onAssignQuickRole: (roleTitle: string) => void;
@@ -186,6 +201,10 @@ export function ChatWorkspace({
   onOpenMobileSessions,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<ChatAttachment | null>(null);
   const [customRoleInput, setCustomRoleInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedMemId, setSavedMemId] = useState<string | null>(null);
@@ -193,6 +212,7 @@ export function ChatWorkspace({
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const roleTheme = useMemo(() => getRoleVisualTheme(activeRole), [activeRole]);
 
@@ -227,12 +247,58 @@ export function ChatWorkspace({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [visibleMessages.length, isStreaming]);
 
+  const handleFilesAdded = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    setAttachmentError(null);
+
+    const remainingSlots = MAX_ATTACHMENTS_PER_MESSAGE - pendingAttachments.length;
+    if (remainingSlots <= 0) {
+      setAttachmentError(
+        `Máximo ${MAX_ATTACHMENTS_PER_MESSAGE} archivos adjuntos por mensaje.`,
+      );
+      return;
+    }
+
+    const toProcess = files.slice(0, remainingSlots);
+    const parsedList: ChatAttachment[] = [];
+    const errors: string[] = [];
+
+    for (const file of toProcess) {
+      try {
+        const parsed = await parseAttachmentFile(file);
+        parsedList.push(parsed);
+      } catch (err) {
+        errors.push(
+          err instanceof Error ? err.message : `No se pudo leer ${file.name}.`,
+        );
+      }
+    }
+
+    if (files.length > remainingSlots) {
+      errors.push(
+        `Solo se añadieron ${remainingSlots} archivo(s) (límite ${MAX_ATTACHMENTS_PER_MESSAGE} por mensaje).`,
+      );
+    }
+
+    if (parsedList.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...parsedList]);
+    }
+    if (errors.length > 0) {
+      setAttachmentError(errors.join(' '));
+    }
+  };
+
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     const text = draft.trim();
-    if (!text || isStreaming) return;
+    if ((!text && pendingAttachments.length === 0) || isStreaming) return;
+    const attachmentsToSend =
+      pendingAttachments.length > 0 ? [...pendingAttachments] : undefined;
     setDraft('');
-    onSendMessage(text, 'text');
+    setPendingAttachments([]);
+    setAttachmentError(null);
+    onSendMessage(text, 'text', attachmentsToSend);
   };
 
   const handleRoleAssignSubmit = (e: React.FormEvent) => {
@@ -626,8 +692,61 @@ export function ChatWorkspace({
                         : sentimentStyle.assistantContainer
                     }`}
                   >
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <div className="mb-2.5 flex flex-wrap gap-2">
+                        {msg.attachments.map((att) => {
+                          const imgSrc =
+                            att.kind === 'image'
+                              ? att.previewDataUrl ||
+                                (att.base64Data
+                                  ? `data:${att.mimeType};base64,${att.base64Data}`
+                                  : undefined)
+                              : undefined;
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              onClick={() => setPreviewAttachment(att)}
+                              title={`Ver ${att.name}`}
+                              className={`group/att flex items-center gap-2 rounded-lg border p-1.5 text-left text-xs transition-colors ${
+                                isUser
+                                  ? 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+                                  : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {imgSrc ? (
+                                <img
+                                  src={imgSrc}
+                                  alt={att.name}
+                                  className="h-12 w-12 rounded-md object-cover shrink-0"
+                                />
+                              ) : att.kind === 'csv' ? (
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-500">
+                                  <FileSpreadsheet className="h-4 w-4" />
+                                </span>
+                              ) : (
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-500">
+                                  <FileText className="h-4 w-4" />
+                                </span>
+                              )}
+                              <div className="min-w-0 max-w-[180px] pr-1">
+                                <p className="truncate font-medium">{att.name}</p>
+                                <p className="truncate text-[10px] opacity-75">
+                                  {att.kind.toUpperCase()}
+                                  {att.previewMeta ? ` · ${att.previewMeta}` : ''}
+                                </p>
+                              </div>
+                              <Eye className="h-3.5 w-3.5 shrink-0 opacity-60 group-hover/att:opacity-100" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {isUser ? (
-                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                      msg.content ? (
+                        <p className="whitespace-pre-wrap">{msg.content}</p>
+                      ) : null
                     ) : msg.content ? (
                       <div className="prose prose-sm prose-slate max-w-none dark:prose-invert prose-pre:rounded-lg prose-pre:bg-slate-900 prose-pre:text-slate-100 prose-code:font-mono">
                         <Markdown>{msg.content}</Markdown>
@@ -787,26 +906,149 @@ export function ChatWorkspace({
       {/* Composer */}
       <form
         onSubmit={handleSubmit}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!isDraggingFiles) setIsDraggingFiles(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+          setIsDraggingFiles(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingFiles(false);
+          if (e.dataTransfer?.files?.length) {
+            void handleFilesAdded(e.dataTransfer.files);
+          }
+        }}
         className="border-t border-slate-200 bg-white/95 p-3 sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className={`pi-neon-card mx-auto max-w-3xl rounded-xl p-2 ${roleTheme.focusRing}`}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/gif,.pdf,application/pdf,.txt,.md,.log,.json,.yaml,.yml,.csv,.tsv,text/plain,text/csv"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              void handleFilesAdded(e.target.files);
+              e.target.value = '';
+            }
+          }}
+        />
+
+        <div
+          className={`pi-neon-card mx-auto max-w-3xl rounded-xl p-2 transition-colors ${roleTheme.focusRing} ${
+            isDraggingFiles ? 'ring-2 ring-blue-500 bg-blue-50/40 dark:bg-blue-950/30' : ''
+          }`}
+        >
+          {attachmentError && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
+              <span>{attachmentError}</span>
+              <button
+                type="button"
+                aria-label="Cerrar aviso de archivo"
+                onClick={() => setAttachmentError(null)}
+                className="p-0.5 hover:opacity-75"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          {pendingAttachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2 px-1 pt-1">
+              {pendingAttachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPreviewAttachment(att)}
+                    className="flex items-center gap-1.5 text-left hover:opacity-80"
+                    title={`Vista previa de ${att.name}`}
+                  >
+                    {att.kind === 'image' && att.previewDataUrl ? (
+                      <img
+                        src={att.previewDataUrl}
+                        alt={att.name}
+                        className="h-7 w-7 rounded object-cover shrink-0"
+                      />
+                    ) : att.kind === 'image' ? (
+                      <ImageIcon className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400 shrink-0" />
+                    ) : att.kind === 'csv' ? (
+                      <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    )}
+                    <div className="min-w-0 max-w-[150px]">
+                      <p className="truncate text-[11px] font-medium">{att.name}</p>
+                      <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                        {att.kind.toUpperCase()}
+                        {att.previewMeta ? ` · ${att.previewMeta}` : ''}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Quitar ${att.name}`}
+                    onClick={() =>
+                      setPendingAttachments((prev) =>
+                        prev.filter((item) => item.id !== att.id),
+                      )
+                    }
+                    className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-rose-600 dark:hover:bg-slate-700 dark:hover:text-rose-400"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <textarea
             ref={textareaRef}
             rows={2}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => {
+              if (e.clipboardData?.files?.length) {
+                const pasted = Array.from(e.clipboardData.files);
+                if (pasted.length > 0) {
+                  e.preventDefault();
+                  void handleFilesAdded(pasted);
+                }
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 handleSubmit();
               }
             }}
-            placeholder={`Escribe o dicta a Pi como ${activeRole.title}...`}
+            placeholder={
+              isDraggingFiles
+                ? 'Suelta aquí imágenes, PDF, TXT o CSV...'
+                : `Escribe, dicta o adjunta archivos (Img, PDF, TXT, CSV) para ${activeRole.title}...`
+            }
             className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
           />
 
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isStreaming}
+                title="Adjuntar imagen, PDF, TXT o CSV"
+                aria-label="Adjuntar archivo"
+                className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/70 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <Paperclip className="h-3.5 w-3.5" />
+                <span>Adjuntar</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onToggleListening}
@@ -853,7 +1095,14 @@ export function ChatWorkspace({
               >
                 <option value="gemini">Motor: Gemini (Gratis)</option>
                 <option value="ollama">Motor: Ollama Local</option>
+                <option value="webservice">Motor: Webservice / Proxy</option>
               </select>
+
+              {config.aiProvider === 'webservice' && (
+                <span className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300 truncate max-w-[140px]">
+                  {config.webserviceModel || 'gpt-4o-mini'}
+                </span>
+              )}
 
               {config.aiProvider === 'ollama' && (
                 <select
@@ -892,7 +1141,7 @@ export function ChatWorkspace({
             ) : (
               <button
                 type="submit"
-                disabled={!draft.trim()}
+                disabled={!draft.trim() && pendingAttachments.length === 0}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 ${roleTheme.primaryButton}`}
               >
                 <Send className="h-3.5 w-3.5" />
@@ -902,6 +1151,11 @@ export function ChatWorkspace({
           </div>
         </div>
       </form>
+
+      <AttachmentPreviewModal
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </div>
   );
 }

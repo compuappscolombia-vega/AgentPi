@@ -1,8 +1,8 @@
 import { jsPDF } from 'jspdf';
 
 export const PI_ASSETS = {
-  logo: '/src/assets/images/pi_agent_logo_1795728793355.jpg',
-  wordmarkLogo: '/src/assets/images/pi_agent_wordmark_logo_1795737318902.jpg',
+  logo: '/assets/aistudio/pi_agent_wordmark_logo_1795737318902_2920f775.jpg',
+  wordmarkLogo: '/assets/aistudio/pi_agent_wordmark_logo_1795737318902_2920f775.jpg',
   workspace: '/src/assets/images/pi_workspace_preview_1795728794094.jpg',
   memory: '/src/assets/images/pi_memory_crystal_1795728794112.jpg',
   voice: '/src/assets/images/pi_voice_wave_1795728795383.jpg',

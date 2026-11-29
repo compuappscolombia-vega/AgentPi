@@ -10,23 +10,30 @@ import {
   Eye,
   EyeOff,
   Globe,
+  Network,
   RefreshCw,
   Server,
+  ShieldCheck,
   SlidersHorizontal,
   WifiOff,
   X,
 } from 'lucide-react';
 import {
   LOCAL_FREE_OLLAMA_PRESETS,
+  WEBSERVICE_PLATFORM_PRESETS,
   normalizeOllamaUrl,
   probeOllamaHost,
+  probeWebserviceHost,
   type OllamaModelInfo,
   type OllamaProbeResult,
+  type WebserviceProbeResult,
 } from '../lib/ollamaClient';
 import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
+import { LatencyChart } from './LatencyChart';
 import type {
   AgentRole,
   AiProvider,
+  ChatMessage,
   MemoryItem,
   OllamaConnectionMode,
   PanelWidgetId,
@@ -35,12 +42,15 @@ import type {
   ResponseStyle,
   RoleVisualStyleId,
   VoiceLanguage,
+  WebservicePlatform,
 } from '../types/pi';
 
 interface ControlPanelProps {
   config: PiControlConfig;
   activeRole: AgentRole;
   lastUsedMemories: MemoryItem[];
+  sessionMessages?: ChatMessage[];
+  isStreaming?: boolean;
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
   onUpdateActiveRole: (patch: Partial<AgentRole>) => void;
   onCloseMobile?: () => void;
@@ -77,17 +87,21 @@ export function ControlPanel({
   config,
   activeRole,
   lastUsedMemories,
+  sessionMessages = [],
+  isStreaming = false,
   onUpdateConfig,
   onUpdateActiveRole,
   onCloseMobile,
 }: ControlPanelProps) {
-  const [panelView, setPanelView] = useState<'controls' | 'ollama'>('controls');
+  const [panelView, setPanelView] = useState<'controls' | 'ollama' | 'proxy'>('controls');
   const [customizing, setCustomizing] = useState(false);
   const [snippetTab, setSnippetTab] = useState<'curl' | 'js' | 'python'>('curl');
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [ollamaModels, setOllamaModels] = useState<OllamaModelInfo[]>([]);
   const [ollamaChecking, setOllamaChecking] = useState(true);
   const [ollamaProbe, setOllamaProbe] = useState<OllamaProbeResult | null>(null);
+  const [wsChecking, setWsChecking] = useState(false);
+  const [wsProbe, setWsProbe] = useState<WebserviceProbeResult | null>(null);
   const [showPaidCloudModels, setShowPaidCloudModels] = useState(false);
   const [customModelDraft, setCustomModelDraft] = useState(
     () => config.ollamaModel || 'qwen3.5',
@@ -97,6 +111,10 @@ export function ControlPanel({
   const currentOllamaModel = config.ollamaModel || 'qwen3.5';
   const currentConnectionMode: OllamaConnectionMode =
     config.ollamaConnectionMode || 'auto';
+  const currentProxyUrl = config.proxyEnabled ? (config.corporateProxyUrl || '') : '';
+  const currentWsPlatform: WebservicePlatform = config.webservicePlatform || 'openai-compat';
+  const currentWsUrl = config.webserviceUrl || 'http://localhost:1234/v1';
+  const currentWsModel = config.webserviceModel || 'gpt-4o-mini';
   const currentOllamaModelRef = useRef(currentOllamaModel);
   currentOllamaModelRef.current = currentOllamaModel;
 
@@ -111,13 +129,24 @@ export function ControlPanel({
     : freeOllamaModels;
 
   const runOllamaProbe = useCallback(
-    async (targetUrl: string, mode: OllamaConnectionMode = currentConnectionMode) => {
+    async (
+      targetUrl: string,
+      mode: OllamaConnectionMode = currentConnectionMode,
+      proxyOverride?: string,
+    ) => {
       probeAbortRef.current?.abort();
       const controller = new AbortController();
       probeAbortRef.current = controller;
       setOllamaChecking(true);
 
-      const result = await probeOllamaHost(targetUrl, controller.signal, mode);
+      const effectiveProxy =
+        proxyOverride !== undefined ? proxyOverride : currentProxyUrl;
+
+      const result = await probeOllamaHost(targetUrl, controller.signal, mode, {
+        proxyUrl: effectiveProxy || undefined,
+        customHeaderName: config.webserviceHeaderName,
+        customHeaderValue: config.webserviceHeaderValue,
+      });
       if (controller.signal.aborted) return;
 
       setOllamaProbe(result);
@@ -128,7 +157,43 @@ export function ControlPanel({
       }
       setOllamaChecking(false);
     },
-    [currentConnectionMode, onUpdateConfig],
+    [
+      config.webserviceHeaderName,
+      config.webserviceHeaderValue,
+      currentConnectionMode,
+      currentProxyUrl,
+      onUpdateConfig,
+    ],
+  );
+
+  const runWebserviceProbe = useCallback(
+    async (
+      targetUrl: string = currentWsUrl,
+      platform: WebservicePlatform = currentWsPlatform,
+    ) => {
+      setWsChecking(true);
+      const result = await probeWebserviceHost({
+        baseUrl: targetUrl,
+        platform,
+        proxyUrl: currentProxyUrl || undefined,
+        customHeaderName: config.webserviceHeaderName,
+        customHeaderValue: config.webserviceHeaderValue,
+      });
+      setWsProbe(result);
+      if (result.ok && result.models.length > 0 && !config.webserviceModel) {
+        onUpdateConfig({ webserviceModel: result.models[0].name });
+      }
+      setWsChecking(false);
+    },
+    [
+      config.webserviceHeaderName,
+      config.webserviceHeaderValue,
+      config.webserviceModel,
+      currentProxyUrl,
+      currentWsPlatform,
+      currentWsUrl,
+      onUpdateConfig,
+    ],
   );
 
   // Real-time Ollama health & model detection every 10 seconds
@@ -287,28 +352,33 @@ export function ControlPanel({
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
               {provider === 'ollama'
                 ? ollamaModel
-                : config.reasoningMode === 'fast'
-                  ? 'Flash Lite'
-                  : 'Hydrogen'}
+                : provider === 'webservice'
+                  ? currentWsModel
+                  : config.reasoningMode === 'fast'
+                    ? 'Flash Lite'
+                    : 'Hydrogen'}
             </span>
           </div>
+
+          <LatencyChart messages={sessionMessages} isStreaming={isStreaming} />
 
           <div>
             <span className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
               Proveedor de inferencia
             </span>
-            <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+            <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
               {(
                 [
-                  { id: 'gemini', label: 'Gemini (Nube)' },
-                  { id: 'ollama', label: 'Ollama (Local)' },
+                  { id: 'gemini', label: 'Gemini' },
+                  { id: 'ollama', label: 'Ollama' },
+                  { id: 'webservice', label: 'Webservice' },
                 ] as Array<{ id: AiProvider; label: string }>
               ).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => onUpdateConfig({ aiProvider: opt.id })}
-                  className={`rounded px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  className={`rounded px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
                     provider === opt.id
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
@@ -347,6 +417,37 @@ export function ControlPanel({
               <p className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                 <strong className="font-medium text-slate-800 dark:text-slate-200">Modo gratuito:</strong> requiere <code className="font-mono">GEMINI_API_KEY</code> en Settings &gt; Secrets o usar <strong className="font-medium">Ollama Local</strong> (descargando tu modelo). Con <strong className="font-medium">API de pago</strong> se amplía la cuota manteniendo toda la persistencia local de AgentPi.
               </p>
+            </div>
+          ) : provider === 'webservice' ? (
+            <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400">Plataforma</span>
+                <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
+                  {WEBSERVICE_PLATFORM_PRESETS.find((p) => p.id === currentWsPlatform)?.label ||
+                    currentWsPlatform}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400 shrink-0">Endpoint</span>
+                <span className="font-mono text-slate-700 dark:text-slate-300 truncate">
+                  {currentWsUrl}
+                </span>
+              </div>
+              {config.proxyEnabled && config.corporateProxyUrl && (
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-500 dark:text-slate-400 shrink-0">Proxy</span>
+                  <span className="font-mono text-emerald-700 dark:text-emerald-400 truncate">
+                    {config.corporateProxyUrl}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setPanelView('proxy')}
+                className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Configurar Proxy y Webservices →
+              </button>
             </div>
           ) : (
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
@@ -732,17 +833,17 @@ export function ControlPanel({
 
       {/* View Switcher inside ControlPanel */}
       <div className="border-b border-slate-200 px-3 py-2 dark:border-slate-800">
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
           <button
             type="button"
             onClick={() => setPanelView('controls')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
               panelView === 'controls'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <SlidersHorizontal className="h-3 w-3 shrink-0" />
             <span>Ajustes</span>
           </button>
 
@@ -750,23 +851,306 @@ export function ControlPanel({
             type="button"
             onClick={() => setPanelView('ollama')}
             title={ollamaDotTitle}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
               panelView === 'ollama'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            <Server className="h-3.5 w-3.5" />
-            <span>Ollama Local</span>
+            <Server className="h-3 w-3 shrink-0" />
+            <span>Ollama</span>
             <span
               aria-label={ollamaDotTitle}
-              className={`h-2 w-2 rounded-full ${ollamaDotClass}`}
+              className={`h-1.5 w-1.5 rounded-full shrink-0 ${ollamaDotClass}`}
             />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPanelView('proxy')}
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+              panelView === 'proxy'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            <Network className="h-3 w-3 shrink-0" />
+            <span>Proxy/API</span>
           </button>
         </div>
       </div>
 
-      {panelView === 'ollama' ? (
+      {panelView === 'proxy' ? (
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {/* Corporate Proxy Config for Ollama & External Webservices */}
+          <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  Proxy corporativo (Ollama / APIs)
+                </h3>
+              </div>
+              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                {config.proxyEnabled ? 'Activo' : 'Directo'}
+              </span>
+            </div>
+
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <div>
+                <span className="block text-xs font-medium text-slate-700 dark:text-slate-200">
+                  Enrutar tráfico por servidor proxy
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  Útil en redes corporativas o entornos restringidos
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(config.proxyEnabled)}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  onUpdateConfig({ proxyEnabled: enabled });
+                  void runOllamaProbe(
+                    currentOllamaUrl,
+                    currentConnectionMode,
+                    enabled ? (config.corporateProxyUrl || '') : '',
+                  );
+                }}
+                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                URL del servidor proxy HTTP/HTTPS
+              </span>
+              <input
+                type="url"
+                value={config.corporateProxyUrl || ''}
+                onChange={(e) => onUpdateConfig({ corporateProxyUrl: e.target.value })}
+                placeholder="http://proxy.empresa.local:8080"
+                className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="block">
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Cabecera opcional
+                </span>
+                <input
+                  type="text"
+                  value={config.webserviceHeaderName || ''}
+                  onChange={(e) => onUpdateConfig({ webserviceHeaderName: e.target.value })}
+                  placeholder="X-Tenant-Id"
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Valor cabecera
+                </span>
+                <input
+                  type="text"
+                  value={config.webserviceHeaderValue || ''}
+                  onChange={(e) => onUpdateConfig({ webserviceHeaderValue: e.target.value })}
+                  placeholder="corp-prod"
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={ollamaChecking}
+                onClick={() => {
+                  onUpdateConfig({ proxyEnabled: true });
+                  void runOllamaProbe(
+                    currentOllamaUrl,
+                    'proxy',
+                    config.corporateProxyUrl || '',
+                  );
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${ollamaChecking ? 'animate-spin' : ''}`} />
+                <span>Probar Ollama con Proxy</span>
+              </button>
+            </div>
+
+            {ollamaProbe && (
+              <p
+                className={`text-[11px] leading-snug ${
+                  ollamaProbe.ok
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-amber-700 dark:text-amber-400'
+                }`}
+              >
+                {ollamaProbe.ok
+                  ? `Ollama vía ${ollamaProbe.proxyActive ? 'Proxy corporativo' : ollamaProbe.via} (${ollamaProbe.latencyMs} ms)`
+                  : ollamaProbe.error}
+              </p>
+            )}
+          </section>
+
+          {/* External Platforms / Webservice Connector */}
+          <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Network className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  Otras plataformas (Webservice)
+                </h3>
+              </div>
+              {config.aiProvider === 'webservice' && (
+                <span className="font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                  Activo
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+              {WEBSERVICE_PLATFORM_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateConfig({
+                      webservicePlatform: preset.id,
+                      webserviceUrl: preset.defaultUrl,
+                      webserviceModel: preset.defaultModel,
+                    })
+                  }
+                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors truncate ${
+                    currentWsPlatform === preset.id
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {WEBSERVICE_PLATFORM_PRESETS.find((p) => p.id === currentWsPlatform)
+                ?.description || 'Consume un webservice externo.'}
+            </p>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runWebserviceProbe(currentWsUrl, currentWsPlatform);
+              }}
+              className="space-y-2"
+            >
+              <label className="block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Endpoint del Webservice
+                </span>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <input
+                    type="url"
+                    value={currentWsUrl}
+                    onChange={(e) => onUpdateConfig({ webserviceUrl: e.target.value })}
+                    placeholder="http://localhost:1234/v1"
+                    className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    disabled={wsChecking}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${wsChecking ? 'animate-spin' : ''}`} />
+                    <span>Probar</span>
+                  </button>
+                </div>
+              </label>
+
+              {wsProbe && wsProbe.models.length > 0 && (
+                <label className="block">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Modelos detectados en la plataforma
+                  </span>
+                  <select
+                    aria-label="Modelo detectado del webservice"
+                    value={currentWsModel}
+                    onChange={(e) => onUpdateConfig({ webserviceModel: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {!wsProbe.models.some((m) => m.name === currentWsModel) && (
+                      <option value={currentWsModel}>{currentWsModel}</option>
+                    )}
+                    {wsProbe.models.map((m) => (
+                      <option key={m.name} value={m.name}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <label className="block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Identificador de modelo
+                </span>
+                <input
+                  type="text"
+                  value={currentWsModel}
+                  onChange={(e) => onUpdateConfig({ webserviceModel: e.target.value })}
+                  placeholder="gpt-4o-mini / local-model"
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </label>
+            </form>
+
+            {wsProbe && (
+              <div
+                className={`rounded-lg border p-2 text-[11px] ${
+                  wsProbe.ok
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200'
+                    : 'border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 font-medium">
+                  <span>
+                    {wsProbe.ok
+                      ? `Conectado · ${wsProbe.models.length} modelo(s)${wsProbe.proxyActive ? ' · Proxy' : ''}`
+                      : 'Error al conectar webservice'}
+                  </span>
+                  <span className="font-mono tabular-nums">{wsProbe.latencyMs} ms</span>
+                </div>
+                {!wsProbe.ok && wsProbe.error && (
+                  <p className="mt-1 opacity-90">{wsProbe.error}</p>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onUpdateConfig({ aiProvider: 'webservice' })}
+              className={`w-full rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                config.aiProvider === 'webservice'
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500'
+              }`}
+            >
+              {config.aiProvider === 'webservice'
+                ? 'Webservice activo en el chat'
+                : 'Usar este Webservice en el chat'}
+            </button>
+
+            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Para tokens Bearer o URL fija de proxy, define{' '}
+              <code className="font-mono">WEBSERVICE_API_KEY</code> y{' '}
+              <code className="font-mono">CORPORATE_PROXY_URL</code> en{' '}
+              <strong>Settings &gt; Secrets</strong>; el servidor los adjunta de forma segura.
+            </p>
+          </section>
+        </div>
+      ) : panelView === 'ollama' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           {/* Endpoint Config & Connection Tester */}
           <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
