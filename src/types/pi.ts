@@ -18,7 +18,7 @@ export type ResponseStyle = 'concise' | 'balanced' | 'detailed';
 
 export type VoiceLanguage = 'auto' | 'es-ES' | 'en-US' | 'fr-FR' | 'pt-BR' | 'de-DE' | 'it-IT' | 'ja-JP';
 
-export type MemoryCategory = 'preferencias' | 'conocimiento' | 'proyectos' | 'adaptacion';
+export type MemoryCategory = 'preferencias' | 'conocimiento' | 'proyectos' | 'adaptacion' | 'tecnico';
 
 export type RoleVisualStyleId =
   | 'sapphire'
@@ -133,6 +133,7 @@ export interface PiControlConfig {
   autoLearnMemory: boolean;
   maxInjectedMemories: number;
   ecoContextPruning: boolean;
+  cloudMemoryCategories?: MemoryCategory[];
   voiceLanguage: VoiceLanguage;
   autoSpeakReplies: boolean;
   voiceRate: number;

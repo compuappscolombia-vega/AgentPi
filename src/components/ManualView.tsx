@@ -1,5 +1,17 @@
 import { useState } from 'react';
-import { BookOpen, CheckCircle2, Download, FileText, Layers, Mic, Shield } from 'lucide-react';
+import {
+  Activity,
+  BookOpen,
+  CheckCircle2,
+  Cloud,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Layers,
+  Mic,
+  Server,
+  Shield,
+} from 'lucide-react';
 import { generatePiManualPdf, PI_ASSETS } from '../lib/pdfManualGenerator';
 
 function ResilientPhoto({
@@ -60,15 +72,15 @@ export function ManualView() {
           <div className="max-w-2xl">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
               <BookOpen className="h-3.5 w-3.5" />
-              <span>Documentación oficial</span>
+              <span>Documentación oficial actualizada</span>
               <span aria-hidden="true">·</span>
-              <span>Agent</span>
+              <span>Pi Agent</span>
             </div>
             <h1 className="mt-2 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
-              Manual de instrucciones y uso de Agent
+              Manual de instrucciones y uso de Pi Agent
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-              Guía visual interactiva de la interfaz adaptativa por rol, gestión de hasta 5 roles independientes, memoria de auto-aprendizaje y comandos de voz. Descarga la versión ilustrada en PDF cuando lo necesites.
+              Guía completa de la interfaz adaptativa por rol, análisis multimodal (imágenes, PDF, TXT y CSV), motores Gemini / Ollama / Proxy, exportación a Markdown, memoria de auto-aprendizaje y redundancia selectiva en Cloud Firestore.
             </p>
           </div>
 
@@ -94,13 +106,13 @@ export function ManualView() {
           <div className="pi-neon-card rounded-xl p-5 flex flex-col justify-between">
             <ResilientPhoto
               src={PI_ASSETS.wordmarkLogo}
-              alt="Logo oficial 3D de Agent con emblema π"
-              fallbackTitle="Agent"
+              alt="Logo oficial 3D de Pi Agent con emblema π"
+              fallbackTitle="Pi Agent"
               aspectClass="aspect-square"
             />
             <div className="mt-4">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Identidad Agent (π)
+                Identidad Pi Agent (π)
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                 Emblema arquitectónico en titanio cepillado y cristal zafiro que simboliza precisión matemática y adaptabilidad continua.
@@ -120,7 +132,7 @@ export function ManualView() {
                 Interfaz adaptable por rol y panel personalizable
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Al asignar un rol, Pi transforma sutilmente la retícula del lienzo, el color de acento y el enfoque de sus respuestas. Puedes reordenar u ocultar cualquier módulo desde el botón Personalizar del panel derecho.
+                Al asignar un rol, Pi transforma la retícula del lienzo, el color de acento y sus instrucciones. En el panel derecho puedes alternar entre Control, Ollama Local y Proxy/Webservices, además de reordenar u ocultar módulos.
               </p>
             </div>
           </div>
@@ -131,20 +143,20 @@ export function ManualView() {
           <article className="pi-neon-subtle rounded-xl p-5 space-y-4">
             <ResilientPhoto
               src={PI_ASSETS.memory}
-              alt="Representación 3D del motor de memoria local de auto-aprendizaje"
+              alt="Representación 3D del motor de memoria de auto-aprendizaje"
               fallbackTitle="Memoria de auto-aprendizaje"
               aspectClass="aspect-[4/3]"
             />
             <div>
               <div className="flex items-center gap-2 text-xs font-medium text-blue-700 dark:text-blue-400">
                 <Layers className="h-3.5 w-3.5" />
-                <span>Aprendizaje continuo 100% local</span>
+                <span>Categorías y redundancia configurable</span>
               </div>
               <h3 className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-white">
                 Memoria de auto-aprendizaje
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Pi analiza cada conversación para extraer preferencias de estilo, proyectos en curso y correcciones que hagas. Cuando detecta un hábito recurrente, lo refuerza automáticamente para adaptarse mejor a tu forma de trabajar.
+                Pi clasifica automáticamente recuerdos en Preferencias, Conocimiento, Técnico, Proyectos y Adaptación, reforzando patrones repetidos. Desde Perfil puedes elegir qué categorías sincronizar siempre con Cloud Firestore.
               </p>
             </div>
           </article>
@@ -171,6 +183,61 @@ export function ManualView() {
           </article>
         </section>
 
+        {/* Latest Capabilities Grid: Multimodal, Ollama/Proxy, Cloud Persistence, Markdown */}
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>Multimodal y Exportación</span>
+            </div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Lectura de imágenes, PDF, TXT y CSV + Exportación Markdown
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Adjunta o arrastra imágenes, documentos PDF, archivos de texto (.txt) y tablas CSV al compositor para que Pi los analice con vista previa interactiva. Desde la barra lateral puedes exportar cualquier sesión completa a un archivo <span className="font-mono">.md</span> con toda la metadata del rol.
+            </p>
+          </div>
+
+          <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
+              <Server className="h-4 w-4" />
+              <span>Ollama, Proxy Corporativo y Webservices</span>
+            </div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Detección de modelos, Bearer API Key y Proxy
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Prueba tu servidor Ollama local, detecta modelos vía <span className="font-mono">/api/tags</span>, cámbialos dinámicamente y monitorea el punto de estado en vivo cada 10s (verde, rojo, naranja). Incluye soporte <span className="font-mono">OLLAMA_API_KEY</span>, proxy corporativo y webservices (LM Studio, OpenWebUI, OpenAI-Compat, REST).
+            </p>
+          </div>
+
+          <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
+              <Activity className="h-4 w-4" />
+              <span>Telemetría de Sesión</span>
+            </div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Gráfico de latencia en tiempo real (ms)
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Visualiza en el Panel de Control la latencia promedio y la evolución por respuesta (ms) durante la sesión activa para comparar la velocidad entre Gemini, Ollama Local y servicios externos.
+            </p>
+          </div>
+
+          <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
+              <Cloud className="h-4 w-4" />
+              <span>Perfil y Persistencia de Datos</span>
+            </div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Redundancia selectiva en Cloud Firestore y Bóveda AES-256-GCM
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Inicia sesión con Google para respaldar sesiones y elige en <strong className="font-medium">Persistencia de Datos</strong> qué categorías de memoria (ej. Preferencias, Conocimiento, Técnico) sincronizar siempre con Cloud Firestore, manteniendo cifrado AES-256-GCM y respaldo JSON local.
+            </p>
+          </div>
+        </section>
+
         {/* Step-by-Step Operational Guide */}
         <section className="pi-neon-surface rounded-xl p-6 space-y-6">
           <div className="flex items-center gap-2">
@@ -186,25 +253,25 @@ export function ManualView() {
                 01. Asignar hasta 5 roles independientes por sesión
               </h3>
               <p>
-                En la barra superior del chat puedes añadir hasta 5 roles distintos (predefinidos o creados al instante). Cada rol mantiene su propio historial aislado para que Pi nunca mezcle contextos ni personalidades entre ellos.
+                En la barra superior del chat puedes añadir hasta 5 roles distintos (predefinidos o creados al instante). Cada rol mantiene su propio historial aislado para que Pi nunca mezcle contextos entre ellos.
               </p>
             </div>
 
             <div className="space-y-2">
               <h3 className="font-semibold text-slate-900 dark:text-white">
-                02. Cambiar de rol al crear una nueva sesión
+                02. Analizar archivos y exportar conversaciones
               </h3>
               <p>
-                Al abrir una nueva sesión puedes seleccionar el rol inicial directamente en la pantalla de bienvenida o usar el selector rápido «Nueva sesión con…» para comenzar de inmediato con la perspectiva deseada.
+                Adjunta imágenes, PDF, TXT o CSV desde el compositor y haz clic sobre ellos para inspeccionarlos en detalle. Cuando necesites archivar una sesión, pulsa «Exportar chat (.md)» en la barra lateral.
               </p>
             </div>
 
             <div className="space-y-2">
               <h3 className="font-semibold text-slate-900 dark:text-white">
-                03. Consistencia persistente y privacidad local
+                03. Configurar Ollama, Proxy y Redundancia Cloud
               </h3>
               <p>
-                Todas tus sesiones, roles y preferencias del panel de control se sincronizan automáticamente en la bóveda local IndexedDB del navegador con copia síncrona de respaldo, sin usar Firestore ni nube externa.
+                En modo gratuito usa <span className="font-mono">GEMINI_API_KEY</span> o Ollama Local; con API de pago amplías cuota manteniendo persistencia total. En Perfil → Persistencia de Datos define qué categorías respaldar en Cloud Firestore.
               </p>
             </div>
 
@@ -221,7 +288,7 @@ export function ManualView() {
           <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-4 dark:border-slate-800">
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <Shield className="h-3.5 w-3.5 text-emerald-600" />
-              <span>El archivo PDF se genera localmente en tu navegador con todas las ilustraciones incluidas.</span>
+              <span>El manual PDF de 6 páginas se genera localmente en tu navegador con todas las ilustraciones incluidas.</span>
             </div>
             <button
               type="button"

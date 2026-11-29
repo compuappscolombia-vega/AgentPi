@@ -230,6 +230,7 @@ function buildSystemInstruction(body: StreamRequestBody): string {
     `Tono de comunicación: ${roleTone}.`,
     `Estilo de respuesta: ${styleGuide}`,
     `Idioma: ${languageRule}`,
+    'Formato de código: Cuando generes código de programación, scripts, consultas SQL, configuraciones JSON/YAML o comandos de terminal, colócalo siempre en bloques Markdown con triple acento grave y su lenguaje (ej. ```python) separados del texto explicativo.',
     `Aislamiento estricto de rol: En una misma sesión pueden convivir varios roles independientes. Cumple EXCLUSIVAMENTE el rol "${roleTitle}" sin mezclar instrucciones, memoria de personaje ni contexto de otros roles.`,
     memoryBlock,
     notesBlock,
@@ -609,7 +610,7 @@ async function startServer() {
                     },
                     category: {
                       type: Type.STRING,
-                      description: 'Una de: preferencias, conocimiento, proyectos, adaptacion',
+                      description: 'Una de: preferencias, conocimiento, tecnico, proyectos, adaptacion',
                     },
                     importance: {
                       type: Type.INTEGER,
@@ -1460,7 +1461,7 @@ async function startServer() {
       const safeModel = (model || 'llama3.2').trim() || 'llama3.2';
       const promptText = [
         `Analiza esta interacción entre el usuario y el Agente Pi (rol activo: ${roleTitle || 'General'}).`,
-        'Devuelve exclusivamente un JSON con formato {"memories": [{"content": "...", "category": "preferencias|conocimiento|proyectos|adaptacion", "importance": 1..5}]}.',
+        'Devuelve exclusivamente un JSON con formato {"memories": [{"content": "...", "category": "preferencias|conocimiento|tecnico|proyectos|adaptacion", "importance": 1..5}]}.',
         'Si no hay aprendizajes duraderos o preferencias útiles, devuelve {"memories": []}.',
         `Usuario: ${userMessage}`,
         `Pi: ${assistantMessage.slice(0, 1200)}`,

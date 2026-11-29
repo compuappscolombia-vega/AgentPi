@@ -41,7 +41,16 @@ const VALID_MEMORY_CATEGORIES = new Set<MemoryCategory>([
   'conocimiento',
   'proyectos',
   'adaptacion',
+  'tecnico',
 ]);
+
+export const DEFAULT_CLOUD_MEMORY_CATEGORIES: MemoryCategory[] = [
+  'preferencias',
+  'conocimiento',
+  'tecnico',
+  'proyectos',
+  'adaptacion',
+];
 
 const VALID_SENTIMENTS = new Set([
   'positivo',
@@ -123,6 +132,15 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
     autoLearnMemory: Boolean(cfg.autoLearnMemory),
     maxInjectedMemories: Math.min(20, Math.max(0, Number(cfg.maxInjectedMemories ?? 6))),
     ecoContextPruning: Boolean(cfg.ecoContextPruning),
+    cloudMemoryCategories: Array.isArray(cfg.cloudMemoryCategories)
+      ? Array.from(
+          new Set(
+            cfg.cloudMemoryCategories.filter((c): c is MemoryCategory =>
+              VALID_MEMORY_CATEGORIES.has(c as MemoryCategory),
+            ),
+          ),
+        ).slice(0, 10)
+      : [...DEFAULT_CLOUD_MEMORY_CATEGORIES],
     voiceLanguage: clampString(cfg.voiceLanguage || 'auto', 16),
     autoSpeakReplies: Boolean(cfg.autoSpeakReplies),
     voiceRate: Math.min(2.5, Math.max(0.5, Number(cfg.voiceRate ?? 1.05))),
@@ -344,7 +362,13 @@ export async function loadOrCreateCloudWorkspace(
         data: buildRolePayload(uid, r, true),
       });
     }
+    const selectedCloudCats = new Set<MemoryCategory>(
+      Array.isArray(seedSnapshot.config?.cloudMemoryCategories)
+        ? seedSnapshot.config.cloudMemoryCategories
+        : DEFAULT_CLOUD_MEMORY_CATEGORIES,
+    );
     for (const m of seedSnapshot.memories || []) {
+      if (!selectedCloudCats.has(m.category)) continue;
       const mid = sanitizeFirestoreId(m.id, 'mem');
       operations.push({
         ref: doc(db, 'users', uid, 'memories', mid),

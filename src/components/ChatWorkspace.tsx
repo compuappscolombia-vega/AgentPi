@@ -37,7 +37,9 @@ import {
 } from '../lib/ollamaClient';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
+import { CodeBlockCard } from './CodeBlockCard';
 import { VoiceWaveform } from './VoiceWaveform';
+import { parseMessageSegments } from '../lib/codeBlocks';
 import { getRoleVisualTheme } from '../lib/roleTheme';
 import {
   detectMessageSentiment,
@@ -534,7 +536,7 @@ export function ChatWorkspace({
       </div>
 
       {/* Messages Viewport */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-6 sm:px-6">
         {visibleMessages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-2xl flex-col justify-center py-6">
             <div className="pi-neon-card rounded-2xl p-5 sm:p-6">
@@ -685,82 +687,208 @@ export function ChatWorkspace({
                     )}
                   </div>
 
-                  <div
-                    className={`max-w-[92%] sm:max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${
-                      isUser
-                        ? sentimentStyle.userContainer
-                        : sentimentStyle.assistantContainer
-                    }`}
-                  >
-                    {msg.attachments && msg.attachments.length > 0 && (
-                      <div className="mb-2.5 flex flex-wrap gap-2">
-                        {msg.attachments.map((att) => {
-                          const imgSrc =
-                            att.kind === 'image'
-                              ? att.previewDataUrl ||
-                                (att.base64Data
-                                  ? `data:${att.mimeType};base64,${att.base64Data}`
-                                  : undefined)
-                              : undefined;
-                          return (
-                            <button
-                              key={att.id}
-                              type="button"
-                              onClick={() => setPreviewAttachment(att)}
-                              title={`Ver ${att.name}`}
-                              className={`group/att flex items-center gap-2 rounded-lg border p-1.5 text-left text-xs transition-colors ${
-                                isUser
-                                  ? 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-                                  : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
-                              }`}
+                  {(() => {
+                    const isStreamingThisMsg =
+                      isStreaming &&
+                      !isUser &&
+                      visibleMessages[visibleMessages.length - 1]?.id === msg.id;
+
+                    const attachmentStrip =
+                      msg.attachments && msg.attachments.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                          {msg.attachments.map((att) => {
+                            const imgSrc =
+                              att.kind === 'image'
+                                ? att.previewDataUrl ||
+                                  (att.base64Data
+                                    ? `data:${att.mimeType};base64,${att.base64Data}`
+                                    : undefined)
+                                : undefined;
+                            return (
+                              <button
+                                key={att.id}
+                                type="button"
+                                onClick={() => setPreviewAttachment(att)}
+                                title={`Ver ${att.name}`}
+                                className={`group/att flex items-center gap-2 rounded-lg border p-1.5 text-left text-xs transition-colors ${
+                                  isUser
+                                    ? 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+                                    : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                {imgSrc ? (
+                                  <img
+                                    src={imgSrc}
+                                    alt={att.name}
+                                    className="h-12 w-12 rounded-md object-cover shrink-0"
+                                  />
+                                ) : att.kind === 'csv' ? (
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-500">
+                                    <FileSpreadsheet className="h-4 w-4" />
+                                  </span>
+                                ) : (
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-500">
+                                    <FileText className="h-4 w-4" />
+                                  </span>
+                                )}
+                                <div className="min-w-0 max-w-[180px] pr-1">
+                                  <p className="truncate font-medium">{att.name}</p>
+                                  <p className="truncate text-[10px] opacity-75">
+                                    {att.kind.toUpperCase()}
+                                    {att.previewMeta ? ` · ${att.previewMeta}` : ''}
+                                  </p>
+                                </div>
+                                <Eye className="h-3.5 w-3.5 shrink-0 opacity-60 group-hover/att:opacity-100" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null;
+
+                    if (isUser) {
+                      return (
+                        <div
+                          className={`max-w-[92%] sm:max-w-[85%] min-w-0 rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${sentimentStyle.userContainer}`}
+                        >
+                          {attachmentStrip && <div className="mb-2.5">{attachmentStrip}</div>}
+                          {msg.content ? (
+                            <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                          ) : null}
+                        </div>
+                      );
+                    }
+
+                    if (!msg.content) {
+                      return (
+                        <div
+                          className={`max-w-[92%] sm:max-w-[85%] min-w-0 rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${sentimentStyle.assistantContainer}`}
+                        >
+                          {attachmentStrip && <div className="mb-2.5">{attachmentStrip}</div>}
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            {isStreamingThisMsg
+                              ? 'Procesando respuesta...'
+                              : 'Sin respuesta recibida.'}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    const segments = parseMessageSegments(msg.content, {
+                      isStreaming: isStreamingThisMsg,
+                    });
+                    const hasCodeSegment = segments.some((s) => s.type === 'code');
+
+                    const renderProseMarkdown = (text: string) => (
+                      <Markdown
+                        components={{
+                          p: ({ children }) => (
+                            <p className="mb-2.5 last:mb-0 leading-relaxed break-words">
+                              {children}
+                            </p>
+                          ),
+                          h1: ({ children }) => (
+                            <h1 className="mb-2 mt-3 first:mt-0 text-base font-semibold text-slate-900 dark:text-white">
+                              {children}
+                            </h1>
+                          ),
+                          h2: ({ children }) => (
+                            <h2 className="mb-2 mt-3 first:mt-0 text-sm font-semibold text-slate-900 dark:text-white">
+                              {children}
+                            </h2>
+                          ),
+                          h3: ({ children }) => (
+                            <h3 className="mb-1.5 mt-2.5 first:mt-0 text-sm font-medium text-slate-900 dark:text-slate-100">
+                              {children}
+                            </h3>
+                          ),
+                          ul: ({ children }) => (
+                            <ul className="mb-2.5 list-disc space-y-1 pl-5 last:mb-0">
+                              {children}
+                            </ul>
+                          ),
+                          ol: ({ children }) => (
+                            <ol className="mb-2.5 list-decimal space-y-1 pl-5 last:mb-0">
+                              {children}
+                            </ol>
+                          ),
+                          li: ({ children }) => (
+                            <li className="leading-relaxed break-words">{children}</li>
+                          ),
+                          blockquote: ({ children }) => (
+                            <blockquote className="my-2 border-l-2 border-cyan-500/60 pl-3 text-slate-600 dark:text-slate-300">
+                              {children}
+                            </blockquote>
+                          ),
+                          a: ({ href, children }) => (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-600 underline underline-offset-2 hover:text-blue-500 dark:text-cyan-400"
                             >
-                              {imgSrc ? (
-                                <img
-                                  src={imgSrc}
-                                  alt={att.name}
-                                  className="h-12 w-12 rounded-md object-cover shrink-0"
-                                />
-                              ) : att.kind === 'csv' ? (
-                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-500">
-                                  <FileSpreadsheet className="h-4 w-4" />
-                                </span>
-                              ) : (
-                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-500">
-                                  <FileText className="h-4 w-4" />
-                                </span>
+                              {children}
+                            </a>
+                          ),
+                          code: ({ children }) => (
+                            <code className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[12px] text-slate-900 dark:bg-slate-800 dark:text-cyan-300">
+                              {children}
+                            </code>
+                          ),
+                          pre: ({ children }) => (
+                            <pre className="my-2 overflow-x-auto rounded-lg bg-slate-900 p-3 font-mono text-xs text-slate-100">
+                              {children}
+                            </pre>
+                          ),
+                          hr: () => (
+                            <hr className="my-3 border-slate-200 dark:border-slate-800" />
+                          ),
+                        }}
+                      >
+                        {text}
+                      </Markdown>
+                    );
+
+                    const firstSegmentIsMarkdown = segments[0]?.type === 'markdown';
+
+                    return (
+                      <div
+                        className={`flex ${hasCodeSegment ? 'w-full' : 'w-fit'} max-w-[92%] sm:max-w-[85%] min-w-0 flex-col gap-2.5`}
+                      >
+                        {attachmentStrip && !firstSegmentIsMarkdown && (
+                          <div
+                            className={`min-w-0 rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${sentimentStyle.assistantContainer}`}
+                          >
+                            {attachmentStrip}
+                          </div>
+                        )}
+
+                        {segments.map((seg, segIdx) => {
+                          if (seg.type === 'code') {
+                            return (
+                              <CodeBlockCard
+                                key={`${msg.id}-code-${segIdx}`}
+                                code={seg.code}
+                                displayLanguage={seg.displayLanguage}
+                                filename={seg.filename}
+                                isStreamingOpen={seg.isStreamingOpen}
+                              />
+                            );
+                          }
+                          return (
+                            <div
+                              key={`${msg.id}-md-${segIdx}`}
+                              className={`min-w-0 max-w-full rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${sentimentStyle.assistantContainer}`}
+                            >
+                              {segIdx === 0 && attachmentStrip && (
+                                <div className="mb-2.5">{attachmentStrip}</div>
                               )}
-                              <div className="min-w-0 max-w-[180px] pr-1">
-                                <p className="truncate font-medium">{att.name}</p>
-                                <p className="truncate text-[10px] opacity-75">
-                                  {att.kind.toUpperCase()}
-                                  {att.previewMeta ? ` · ${att.previewMeta}` : ''}
-                                </p>
-                              </div>
-                              <Eye className="h-3.5 w-3.5 shrink-0 opacity-60 group-hover/att:opacity-100" />
-                            </button>
+                              {renderProseMarkdown(seg.content)}
+                            </div>
                           );
                         })}
                       </div>
-                    )}
-
-                    {isUser ? (
-                      msg.content ? (
-                        <p className="whitespace-pre-wrap">{msg.content}</p>
-                      ) : null
-                    ) : msg.content ? (
-                      <div className="prose prose-sm prose-slate max-w-none dark:prose-invert prose-pre:rounded-lg prose-pre:bg-slate-900 prose-pre:text-slate-100 prose-code:font-mono">
-                        <Markdown>{msg.content}</Markdown>
-                      </div>
-                    ) : isStreaming ? (
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Procesando respuesta...
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Sin respuesta recibida.
-                      </span>
-                    )}
-                  </div>
+                    );
+                  })()}
 
                   {!isUser && msg.content && (
                     <div className="mt-1.5 flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">

@@ -18,6 +18,7 @@ import {
   isFirestoreNetworkAvailable,
 } from './lib/firebase';
 import {
+  DEFAULT_CLOUD_MEMORY_CATEGORIES,
   loadOrCreateCloudWorkspace,
   removeCloudMemory,
   removeCloudRole,
@@ -492,8 +493,14 @@ export default function App() {
             }
           }
 
-          // Sync Memories
-          const currentMemIds = new Set(memories.map((m) => m.id));
+          // Sync Memories (filtered by selected Cloud Firestore persistence categories)
+          const selectedCloudCategories = new Set<MemoryCategory>(
+            config.cloudMemoryCategories ?? DEFAULT_CLOUD_MEMORY_CATEGORIES,
+          );
+          const memoriesForCloud = memories.filter((m) =>
+            selectedCloudCategories.has(m.category),
+          );
+          const currentMemIds = new Set(memoriesForCloud.map((m) => m.id));
           for (const mid of Array.from(track.memories.keys())) {
             if (!currentMemIds.has(mid)) {
               await removeCloudMemory(uid, mid);
@@ -501,7 +508,7 @@ export default function App() {
               didWrite = true;
             }
           }
-          for (const m of memories) {
+          for (const m of memoriesForCloud) {
             const fp = JSON.stringify([m.content, m.category, m.importance, m.pinned, m.sourceRole, m.origin, m.reinforcements, m.lastUsedAt]);
             const prevFp = track.memories.get(m.id);
             if (prevFp !== fp) {
@@ -614,6 +621,74 @@ export default function App() {
     setCloudSyncError(null);
     await signInWithPopup(auth, googleProvider);
   }, []);
+
+  const handleForceCloudSync = useCallback(async () => {
+    if (
+      activeUser?.authSource !== 'cloud' ||
+      !auth.currentUser ||
+      auth.currentUser.uid !== activeUser.id
+    ) {
+      return;
+    }
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
+    try {
+      const ready = await ensureFirestoreNetworkReady();
+      if (!ready) {
+        throw new Error('the client is offline');
+      }
+      const uid = activeUser.id;
+      const selectedCats = new Set<MemoryCategory>(
+        config.cloudMemoryCategories ?? DEFAULT_CLOUD_MEMORY_CATEGORIES,
+      );
+      const memoriesForCloud = memories.filter((m) => selectedCats.has(m.category));
+      const track = cloudTrackRef.current;
+
+      await updateCloudUserHeader(uid, {
+        displayName: activeUser.name,
+        bio: activeUser.bio,
+        preferredTheme: activeUser.preferredTheme,
+        activeRoleId,
+        activeSessionId,
+        config,
+      });
+
+      const currentMemIds = new Set(memoriesForCloud.map((m) => m.id));
+      for (const mid of Array.from(track.memories.keys())) {
+        if (!currentMemIds.has(mid)) {
+          await removeCloudMemory(uid, mid);
+          track.memories.delete(mid);
+        }
+      }
+      for (const m of memoriesForCloud) {
+        const isNew = !track.memories.has(m.id);
+        await upsertCloudMemory(uid, m, isNew);
+        track.memories.set(
+          m.id,
+          JSON.stringify([
+            m.content,
+            m.category,
+            m.importance,
+            m.pinned,
+            m.sourceRole,
+            m.origin,
+            m.reinforcements,
+            m.lastUsedAt,
+          ]),
+        );
+      }
+
+      setCloudSyncStatus('synced');
+    } catch (err) {
+      setCloudSyncStatus('error');
+      setCloudSyncError(
+        formatCloudErrorMessage(
+          err,
+          'No se pudo respaldar en Cloud Firestore en este momento.',
+        ),
+      );
+    }
+  }, [activeRoleId, activeSessionId, activeUser, config, memories]);
 
   const handleLogin = useCallback(
     async (input: { email: string; password: string }) => {
@@ -1838,6 +1913,14 @@ export default function App() {
               sessionsCount={sessions.length}
               memoriesCount={memories.length}
               rolesCount={roles.length}
+              memories={memories}
+              cloudMemoryCategories={
+                config.cloudMemoryCategories ?? DEFAULT_CLOUD_MEMORY_CATEGORIES
+              }
+              onChangeCloudMemoryCategories={(cats) =>
+                updateConfig({ cloudMemoryCategories: cats })
+              }
+              onForceCloudSync={handleForceCloudSync}
               cloudSyncStatus={cloudSyncStatus}
               cloudSyncError={cloudSyncError}
               onCloudGoogleLogin={handleCloudGoogleLogin}

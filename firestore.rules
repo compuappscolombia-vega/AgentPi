@@ -48,6 +48,7 @@ service cloud.firestore {
           'autoLearnMemory',
           'maxInjectedMemories',
           'ecoContextPruning',
+          'cloudMemoryCategories',
           'voiceLanguage',
           'autoSpeakReplies',
           'voiceRate',
@@ -74,6 +75,7 @@ service cloud.firestore {
         && (!('autoLearnMemory' in cfg) || cfg.autoLearnMemory is bool)
         && (!('maxInjectedMemories' in cfg) || (cfg.maxInjectedMemories is number && cfg.maxInjectedMemories >= 0 && cfg.maxInjectedMemories <= 20))
         && (!('ecoContextPruning' in cfg) || cfg.ecoContextPruning is bool)
+        && (!('cloudMemoryCategories' in cfg) || (cfg.cloudMemoryCategories is list && cfg.cloudMemoryCategories.size() <= 10 && (cfg.cloudMemoryCategories.size() == 0 || cfg.cloudMemoryCategories[0] is string)))
         && (!('voiceLanguage' in cfg) || (cfg.voiceLanguage is string && cfg.voiceLanguage.size() <= 16))
         && (!('autoSpeakReplies' in cfg) || cfg.autoSpeakReplies is bool)
         && (!('voiceRate' in cfg) || (cfg.voiceRate is number && cfg.voiceRate >= 0.5 && cfg.voiceRate <= 2.5))
@@ -213,7 +215,7 @@ service cloud.firestore {
         && data.content.size() >= 1
         && data.content.size() <= 1000
         && data.category is string
-        && data.category in ['preferencias', 'conocimiento', 'proyectos', 'adaptacion']
+        && data.category in ['preferencias', 'conocimiento', 'proyectos', 'adaptacion', 'tecnico']
         && data.importance is number
         && data.importance >= 1
         && data.importance <= 5

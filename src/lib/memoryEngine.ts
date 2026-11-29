@@ -78,6 +78,7 @@ export function mergeLearnedMemories(
     'conocimiento',
     'proyectos',
     'adaptacion',
+    'tecnico',
   ]);
 
   const now = Date.now();

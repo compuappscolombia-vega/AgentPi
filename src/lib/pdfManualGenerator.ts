@@ -35,7 +35,7 @@ function addPageHeader(doc: jsPDF, pageTitle: string, pageNumber: number) {
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.text('AGENT  ·  MANUAL OFICIAL DE USO', 14, 9);
+  doc.text('PI AGENT  ·  MANUAL OFICIAL DE USO (EDICIÓN ACTUALIZADA)', 14, 9);
   doc.setFont('helvetica', 'normal');
   doc.text(`${pageTitle}  |  Pág. ${pageNumber}`, 196, 9, { align: 'right' });
 }
@@ -46,11 +46,24 @@ function writeParagraph(
   x: number,
   y: number,
   maxWidth: number,
-  lineHeight = 5.2,
+  lineHeight = 5.1,
 ): number {
   const lines = doc.splitTextToSize(text, maxWidth) as string[];
   doc.text(lines, x, y);
   return y + lines.length * lineHeight;
+}
+
+function writeBullet(
+  doc: jsPDF,
+  bulletText: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight = 5.0,
+): number {
+  const lines = doc.splitTextToSize(`• ${bulletText}`, maxWidth) as string[];
+  doc.text(lines, x, y);
+  return y + lines.length * lineHeight + 1.5;
 }
 
 export async function generatePiManualPdf(): Promise<void> {
@@ -65,7 +78,7 @@ export async function generatePiManualPdf(): Promise<void> {
 
   // ==================== PAGE 1: COVER ====================
   doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, 210, 105, 'F');
+  doc.rect(0, 0, 210, 102, 'F');
 
   if (logoData) {
     doc.addImage(logoData, 'JPEG', 14, 22, 46, 46);
@@ -79,63 +92,64 @@ export async function generatePiManualPdf(): Promise<void> {
 
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(26);
-  doc.text('Agent', 70, 38);
+  doc.setFontSize(25);
+  doc.text('Pi Agent', 70, 37);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(12);
+  doc.setFontSize(11.5);
   doc.setTextColor(148, 163, 184);
-  doc.text('Manual Oficial de Instrucciones, Interfaz y Funciones', 70, 48);
-  doc.setFontSize(10);
+  doc.text('Manual Oficial de Instrucciones, Interfaz y Funciones', 70, 47);
+  doc.setFontSize(9.5);
   doc.text(
-    'Sistema Agéntico Adaptable · Multi-Rol Independiente · Memoria de Auto-Aprendizaje',
+    'Multi-Rol · Multimodal (Imágenes/PDF/CSV) · Ollama & Proxy · Cloud Firestore Selectivo',
     70,
-    58,
+    57,
   );
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('1. Propósito del Sistema Agéntico Agent', 14, 124);
+  doc.text('1. Arquitectura Híbrida y Capacidades del Sistema', 14, 118);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10.5);
+  doc.setFontSize(10);
   let y = writeParagraph(
     doc,
-    'Agent es un asistente agéntico adaptable diseñado para asumir cualquier rol asignado por el usuario con precisión técnica, consistencia persistente y baja latencia. Toda la información del usuario (sesiones, roles personalizados, configuraciones y memoria) se conserva localmente en el navegador sin depender de Firestore ni bases de datos en la nube.',
+    'Pi Agent es un sistema agéntico adaptable diseñado para asumir múltiples roles especializados con precisión técnica, baja latencia y máxima privacidad. Opera bajo una arquitectura híbrida local-first: tus sesiones, roles, recuerdos y archivos adjuntos se guardan al instante en tu navegador (IndexedDB + espejo síncrono) y, si inicias sesión con Google, puedes sincronizar con Cloud Firestore eligiendo qué categorías de memoria mantener con redundancia en la nube.',
     14,
-    132,
+    126,
     182,
   );
 
-  y += 6;
+  y += 5;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
+  doc.setFontSize(12.5);
   doc.text('Índice de Contenidos', 14, y);
-  y += 8;
+  y += 7;
 
   const toc = [
-    'Página 1 · Identidad Agent y arquitectura local',
-    'Página 2 · Anatomía de la interfaz adaptable y estilos por rol',
-    'Página 3 · Gestión multi-rol (máximo 5 roles independientes) e indicador emocional',
-    'Página 4 · Memoria de auto-aprendizaje e interacción fluida por voz y texto',
-    'Página 5 · Panel de control personalizable, privacidad AES-256-GCM y comandos',
+    'Página 1 · Arquitectura híbrida e identidad Pi Agent (π)',
+    'Página 2 · Anatomía de la interfaz adaptativa por rol y estilos visuales',
+    'Página 3 · Multi-rol (máx. 5), análisis multimodal (Imágenes/PDF/TXT/CSV) y exportación .md',
+    'Página 4 · Motores Gemini, Ollama Local (API Key / Tags), Proxy Corporativo y Latencia',
+    'Página 5 · Memoria de auto-aprendizaje por categorías y comandos de voz multilingües',
+    'Página 6 · Perfil, Persistencia de Datos en Cloud Firestore, AES-256-GCM y comandos',
   ];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   for (const item of toc) {
     doc.text(item, 18, y);
-    y += 7;
+    y += 6.2;
   }
 
   if (workspaceData) {
-    doc.addImage(workspaceData, 'JPEG', 14, y + 4, 182, 78);
+    doc.addImage(workspaceData, 'JPEG', 14, y + 3, 182, 74);
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      'Figura 1.1 — Consola arquitectónica del Agente Pi con paneles modulares y emblema 3D.',
+      'Figura 1.1 — Consola adaptativa de Pi Agent con paneles modulares y métricas en tiempo real.',
       14,
-      y + 87,
+      y + 82,
     );
   }
 
@@ -145,76 +159,84 @@ export async function generatePiManualPdf(): Promise<void> {
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('2. Anatomía de la Interfaz y Diseño Adaptativo por Rol', 14, 26);
+  doc.setFontSize(13.5);
+  doc.text('2. Anatomía de la Interfaz y Diseño Adaptativo por Rol', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'La interfaz del Agente Pi cambia su identidad visual (color de acento, retícula de lienzo y cabecera) automáticamente según el rol activo. Esto permite distinguir de un vistazo si estás trabajando con el Arquitecto de Software (Plano Técnico), Estratega Financiero (Estrategia Ejecutiva), Tutor Políglota (Taller Políglota) o cualquier rol personalizado.',
+    'La interfaz adapta su color de acento, retícula de lienzo y cabecera según el rol activo, e integra barra lateral de sesiones con exportación Markdown, compositor multimodal y un panel derecho con pestañas para Control, Ollama Local y Proxy/Webservices.',
     14,
-    34,
+    33,
     182,
   );
 
-  // Vector UI Schematic Diagram of Pi Interface
+  // Vector UI Schematic Diagram
   const diagY = y + 4;
   doc.setDrawColor(203, 213, 225);
   doc.setFillColor(248, 250, 252);
-  doc.roundedRect(14, diagY, 182, 92, 2, 2, 'FD');
+  doc.roundedRect(14, diagY, 182, 96, 2, 2, 'FD');
 
-  // Top bar inside diagram
   doc.setFillColor(15, 23, 42);
   doc.rect(14, diagY, 182, 10, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(7.5);
-  doc.text('Agent    |    Conversación · Roles · Memoria · Manual · Perfil    |    [Nueva sesión]', 18, diagY + 6.5);
+  doc.text(
+    'Logo Pi  |  Conversación · Roles · Memoria · Manual · Perfil  |  [Nueva sesión]',
+    18,
+    diagY + 6.5,
+  );
 
-  // Left sidebar in diagram
+  // Left sidebar
   doc.setFillColor(241, 245, 249);
-  doc.rect(14, diagY + 10, 38, 82, 'FD');
+  doc.rect(14, diagY + 10, 40, 86, 'FD');
   doc.setTextColor(51, 65, 85);
   doc.setFont('helvetica', 'bold');
   doc.text('Barra Lateral', 17, diagY + 17);
   doc.setFont('helvetica', 'normal');
   doc.text('- Rol activo', 17, diagY + 24);
-  doc.text('- Sesiones locales', 17, diagY + 30);
-  doc.text('- Recuerdos y KB', 17, diagY + 36);
-  doc.text('- Tema Claro/Oscuro', 17, diagY + 42);
+  doc.text('- Buscar sesiones', 17, diagY + 30);
+  doc.text('- Exportar chat (.md)', 17, diagY + 36);
+  doc.text('- Historial local/nube', 17, diagY + 42);
+  doc.text('- Tema Claro / Oscuro', 17, diagY + 48);
 
-  // Center chat in diagram
+  // Center chat
   doc.setFillColor(255, 255, 255);
-  doc.rect(52, diagY + 10, 96, 82, 'FD');
+  doc.rect(54, diagY + 10, 92, 86, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(37, 99, 235);
-  doc.text('Roles en sesión (1/5 - 5/5)  |  Solo rol / Toda la sesión', 55, diagY + 17);
+  doc.text('Roles (1/5 - 5/5) | Solo rol / Toda sesión', 57, diagY + 17);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(56, diagY + 23, 88, 16, 1.5, 1.5, 'D');
+  doc.roundedRect(58, diagY + 23, 84, 17, 1.5, 1.5, 'D');
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'normal');
-  doc.text('Mensaje Usuario + Sentimiento (Positivo / Analítico...)', 58, diagY + 31);
-  doc.roundedRect(56, diagY + 43, 88, 22, 1.5, 1.5, 'D');
-  doc.text('Respuesta Pi + Latencia (ms) + Acciones Voz/Memoria', 58, diagY + 52);
+  doc.text('Mensaje + Adjuntos (IMG/PDF/CSV/TXT)', 60, diagY + 30);
+  doc.text('+ Indicador emocional', 60, diagY + 36);
+  doc.roundedRect(58, diagY + 44, 84, 21, 1.5, 1.5, 'D');
+  doc.text('Respuesta Pi + Latencia (ms) + Modelo', 60, diagY + 52);
+  doc.text('+ Leer en voz alta / Guardar recuerdo', 60, diagY + 58);
   doc.setFillColor(241, 245, 249);
-  doc.roundedRect(56, diagY + 72, 88, 14, 1.5, 1.5, 'FD');
-  doc.text('Compositor: Dictado por voz · Idioma Auto · Enviar', 58, diagY + 80);
+  doc.roundedRect(58, diagY + 71, 84, 18, 1.5, 1.5, 'FD');
+  doc.text('Compositor: Adjuntar archivo · Voz · Enviar', 60, diagY + 78);
+  doc.text('Soporte drag & drop y pegado de imágenes', 60, diagY + 84);
 
-  // Right control panel in diagram
+  // Right control panel
   doc.setFillColor(248, 250, 252);
-  doc.rect(148, diagY + 10, 48, 82, 'FD');
+  doc.rect(146, diagY + 10, 50, 86, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(15, 23, 42);
-  doc.text('Panel Dinámico', 151, diagY + 17);
+  doc.text('Panel de Control', 149, diagY + 17);
   doc.setFont('helvetica', 'normal');
-  doc.text('1. Rol y directivas', 151, diagY + 25);
-  doc.text('2. Motor y latencia', 151, diagY + 32);
-  doc.text('3. Memoria activa', 151, diagY + 39);
-  doc.text('4. Voz e idioma', 151, diagY + 46);
-  doc.text('5. Directivas fijas', 151, diagY + 53);
-  doc.text('(Reordenable)', 151, diagY + 62);
+  doc.text('Tabs: Control | Ollama | Proxy', 149, diagY + 24);
+  doc.text('• Estado en vivo (10s)', 149, diagY + 32);
+  doc.text('• Selector modelo /api/tags', 149, diagY + 38);
+  doc.text('• Gráfico latencia (ms)', 149, diagY + 44);
+  doc.text('• Razonamiento y memoria', 149, diagY + 50);
+  doc.text('• Voz, idioma y notas', 149, diagY + 56);
+  doc.text('• Personalizar widgets', 149, diagY + 63);
 
-  y = diagY + 102;
+  y = diagY + 105;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(15, 23, 42);
@@ -223,173 +245,234 @@ export async function generatePiManualPdf(): Promise<void> {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   const stylesList = [
-    '• Zafiro Universal: Entorno equilibrado limpio para tareas multidisciplinarias.',
-    '• Plano Técnico (Arquitecto): Retícula de puntos técnicos y acento azul cielo.',
-    '• Estrategia Ejecutiva (Finanzas): Paleta esmeralda de alta legibilidad tabular.',
-    '• Taller Políglota (Idiomas): Acento cálido ámbar orientado a conversación natural.',
-    '• Observatorio Científico (Ciencia): Grilla cartesiana sutil en tono verde azulado.',
-    '• Estudio Editorial (Redacción): Contraste editorial carmesí enfocado en lectura.',
+    'Zafiro Universal: Entorno equilibrado limpio para tareas multidisciplinarias.',
+    'Plano Técnico (Arquitecto): Retícula de puntos técnicos y acento azul cielo.',
+    'Estrategia Ejecutiva (Finanzas): Paleta esmeralda de alta legibilidad tabular.',
+    'Taller Políglota (Idiomas): Acento cálido ámbar orientado a conversación natural.',
+    'Observatorio Científico (Ciencia): Grilla cartesiana sutil en tono verde azulado.',
+    'Estudio Editorial (Redacción): Contraste editorial carmesí enfocado en lectura.',
   ];
   for (const s of stylesList) {
-    doc.text(s, 14, y);
-    y += 6;
+    y = writeBullet(doc, s, 14, y, 182, 4.8);
   }
 
-  // ==================== PAGE 3: MULTI-ROLE & SENTIMENT ====================
+  // ==================== PAGE 3: MULTI-ROLE, MULTIMODAL & MARKDOWN EXPORT ====================
   doc.addPage();
-  addPageHeader(doc, 'Roles Independientes y Sentimiento', 3);
+  addPageHeader(doc, 'Multi-Rol, Multimodal y Exportación', 3);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('3. Sistema Multi-Rol (Máximo 5 Roles por Sesión)', 14, 26);
+  doc.setFontSize(13.5);
+  doc.text('3. Sistema Multi-Rol (Máximo 5 Roles) y Sentimiento', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'Dentro de una misma sesión puedes asignar hasta 5 roles independientes. Cada rol mantiene su propio carril de conversación e historial aislado: Pi nunca mezcla instrucciones ni contexto entre roles distintos en la misma sesión.',
+    'Cada sesión admite hasta 5 roles independientes con su propio carril e historial aislado. Alterna entre pestañas sin mezclar contexto y revisa la vista "Solo rol activo" o "Toda la sesión". Cada mensaje incluye un indicador emocional (Positivo, Analítico, Cercano, Urgente, Crítico o Neutral).',
     14,
-    34,
+    33,
     182,
   );
 
-  y += 4;
-  const roleSteps = [
-    'Paso 1 — Cambiar rol en una nueva sesión: Pulsa "Nueva sesión" en la barra superior o elige un rol desde el selector "Nueva sesión con..." o desde el Estudio de Roles.',
-    'Paso 2 — Añadir roles a la sesión actual: Usa el selector "+ Añadir rol (X/5)" o escribe cualquier rol personalizado en la barra superior del chat.',
-    'Paso 3 — Alternar sin mezclar contexto: Haz clic en cualquiera de las pestañas de rol activas en la sesión. Por defecto ves "Solo rol activo", o puedes pulsar "Toda la sesión" para revisar el flujo completo etiquetado por rol.',
-    'Paso 4 — Límite estricto de 5 roles: Al alcanzar 5/5 roles, Pi protege la claridad evitando un sexto rol hasta que retires uno (×) o abras una nueva sesión.',
-  ];
-  for (const step of roleSteps) {
-    y = writeParagraph(doc, step, 14, y, 182) + 3;
-  }
-
-  y += 5;
+  y += 6;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('4. Indicador Visual de Sentimiento en el Chat', 14, y);
-  y += 8;
+  doc.setFontSize(13.5);
+  doc.text('4. Visión Multimodal y Análisis de Documentos', 14, y);
+  y += 7;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'Cada entrada del usuario y cada respuesta de Pi muestran un indicador emocional compuesto por ícono, etiqueta textual y un matiz sutil en el borde del mensaje para una lectura rápida y accesible:',
+    'Pi Agent puede leer, inspeccionar e interpretar archivos adjuntos directamente desde el compositor del chat (botón de clip, arrastrar y soltar o pegar capturas):',
     14,
     y,
     182,
   );
-  y += 4;
+  y += 3;
 
-  const sentiments = [
-    'Positivo (Verde esmeralda): Entusiasmo, agradecimiento, avance o logro.',
-    'Analítico (Azul cielo): Estructura lógica, código, métricas o análisis técnico.',
-    'Cercano (Verde azulado): Tono comprensivo, empático o de acompañamiento.',
-    'Urgente (Ámbar): Prioridad alta, advertencias, plazos o alertas.',
-    'Crítico (Carmesí): Desacuerdo, frustración o reporte de fallas.',
-    'Neutral (Pizarra): Tono informativo equilibrado.',
+  const multimodalItems = [
+    'Imágenes (PNG, JPEG, WebP, GIF): Visión multimodal directa con vista previa ampliable al hacer clic.',
+    'Documentos PDF (.pdf): Lectura integral de contenido, tablas y resúmenes técnicos.',
+    'Archivos de texto plano (.txt, .md, logs): Inspección completa de fragmentos, notas o código.',
+    'Hojas de datos (.csv): Detección de columnas, conteo de filas y análisis tabular inmediato.',
+    'Compatibilidad de motores: Soporte multimodal nativo en Gemini y envío adaptativo a modelos Ollama/Webservice compatibles.',
   ];
-  for (const item of sentiments) {
-    doc.text(`• ${item}`, 16, y);
-    y += 6.5;
+  for (const item of multimodalItems) {
+    y = writeBullet(doc, item, 14, y, 182);
   }
 
-  // ==================== PAGE 4: SELF-LEARNING MEMORY & VOICE ====================
+  y += 5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('5. Exportación de Conversación a Markdown (.md)', 14, y);
+  y += 7;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.8);
+  y = writeParagraph(
+    doc,
+    'En la barra lateral izquierda encontrarás el botón «Exportar chat (.md)» (también disponible en el menú móvil). Genera automáticamente un archivo Markdown estructurado de la conversación activa que incluye:',
+    14,
+    y,
+    182,
+  );
+  y += 3;
+
+  const exportItems = [
+    'Encabezado con título de la sesión, fecha de exportación y metadata del rol asignado (nombre, dominio, tono e instrucciones).',
+    'Historial completo de mensajes con marca temporal, autor (Usuario / Pi Agent), modelo utilizado y latencia en milisegundos.',
+    'Referencias de archivos adjuntos y formato limpio listo para Obsidian, Notion, GitHub o documentación técnica.',
+  ];
+  for (const item of exportItems) {
+    y = writeBullet(doc, item, 14, y, 182);
+  }
+
+  // ==================== PAGE 4: AI ENGINES, OLLAMA, PROXY & LATENCY ====================
   doc.addPage();
-  addPageHeader(doc, 'Auto-Aprendizaje y Voz', 4);
+  addPageHeader(doc, 'Motores IA, Ollama y Proxy', 4);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('5. Memoria de Auto-Aprendizaje Local', 14, 26);
+  doc.setFontSize(13.5);
+  doc.text('6. Motores de IA: Gemini, Ollama Local y Webservices', 14, 25);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.8);
+  y = writeParagraph(
+    doc,
+    'Desde el Panel de Control puedes alternar en cualquier momento entre Gemini (nube), Ollama Local (gratis en tu equipo) o Webservices externos compatibles:',
+    14,
+    33,
+    182,
+  );
+  y += 3;
+
+  const engineItems = [
+    'Modo Gratuito vs. API de Pago: En modo gratuito solicita GEMINI_API_KEY o utiliza Ollama Local descargando tu modelo. Con API de pago dispones de mayor cuota conservando toda la persistencia de Pi Agent.',
+    'Pestaña Ollama Local: Introduce la URL del endpoint (por defecto http://localhost:11434), prueba la conexión y detecta automáticamente tus modelos locales consultando /api/tags.',
+    'Selector Dinámico de Modelos e Indicador en Vivo: El punto de estado junto al motor verifica Ollama cada 10 segundos (verde si responde, rojo si falla, naranja mientras verifica) y te permite cambiar de modelo desde el desplegable.',
+    'Autenticación Bearer y Ejemplos: El cliente envía Authorization: Bearer <OLLAMA_API_KEY> cuando defines la variable de entorno, e incluye fragmentos listos en cURL, JavaScript y Python.',
+  ];
+  for (const item of engineItems) {
+    y = writeBullet(doc, item, 14, y, 182);
+  }
+
+  y += 4;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('7. Proxy Corporativo, Webservices y Latencia en Vivo', 14, y);
+  y += 7;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.8);
+  const proxyItems = [
+    'Proxy Corporativo / Entornos Restringidos: Activa un servidor proxy HTTP/HTTPS desde la pestaña Proxy & Webservices para enrutar las peticiones de Ollama y plataformas externas dentro de redes empresariales.',
+    'Plataformas Webservice Externas: Conecta LM Studio, OpenWebUI, endpoints OpenAI-Compatible o APIs REST personalizadas con cabeceras de autenticación propias.',
+    'Gráfico de Latencia en Tiempo Real (ms): El módulo Motor y Latencia dibuja la curva de latencia promedio de las respuestas del modelo durante tu sesión actual para monitorear rendimiento al instante.',
+  ];
+  for (const item of proxyItems) {
+    y = writeBullet(doc, item, 14, y, 182);
+  }
+
+  // ==================== PAGE 5: MEMORY & VOICE ====================
+  doc.addPage();
+  addPageHeader(doc, 'Auto-Aprendizaje y Voz', 5);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('8. Memoria de Auto-Aprendizaje por Categorías', 14, 25);
 
   if (memoryData) {
-    doc.addImage(memoryData, 'JPEG', 14, 32, 84, 63);
+    doc.addImage(memoryData, 'JPEG', 14, 31, 84, 63);
   }
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   writeParagraph(
     doc,
-    'Pi aprende de forma continua a partir de tus interacciones. Tras cada intercambio, identifica automáticamente preferencias de formato, proyectos en curso y adaptaciones solicitadas, guardándolas en IndexedDB local. Si un patrón se repite, Pi refuerza ese recuerdo aumentando su prioridad y frecuencia de uso.',
+    'Pi analiza tus intercambios para extraer preferencias, hechos técnicos, proyectos y adaptaciones, clasificándolos en cinco categorías: Preferencias, Conocimiento, Técnico, Proyectos y Adaptación. Cuando detecta un hábito recurrente, refuerza automáticamente ese recuerdo.',
     104,
-    36,
+    35,
     92,
   );
-
   writeParagraph(
     doc,
-    'Antes de cada respuesta, el motor local selecciona únicamente los recuerdos más relevantes en menos de 2 ms para mantener mínima latencia y cero costos de nube.',
+    'En la vista Memoria puedes crear recuerdos manuales, fijarlos con chincheta, filtrarlos por categoría o usar el buscador instantáneo.',
     104,
-    76,
+    74,
     92,
   );
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('6. Interacción Fluida por Voz y Texto Multilingüe', 14, 112);
+  doc.setFontSize(13.5);
+  doc.text('9. Interacción por Voz y Texto Multilingüe', 14, 110);
 
   if (voiceData) {
-    doc.addImage(voiceData, 'JPEG', 112, 118, 84, 63);
+    doc.addImage(voiceData, 'JPEG', 112, 116, 84, 63);
   }
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'Pulsa el botón "Voz" en el compositor para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción en vivo. Pi detecta automáticamente el idioma y responde en la misma lengua.',
+    'Pulsa "Voz" en el compositor para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción en tiempo real. Pi detecta el idioma y responde en la misma lengua.',
     14,
-    122,
+    120,
     92,
   );
   writeParagraph(
     doc,
-    'En el Panel de Control puedes activar la lectura automática en voz alta, ajustar la velocidad de habla (0.8x a 1.45x) o elegir entre envío inmediato tras hablar y revisión previa en el cuadro de texto.',
+    'Desde el Panel de Control puedes activar la lectura automática en voz alta, ajustar la velocidad de voz (0.8x a 1.45x) y elegir entre envío continuo automático o revisión previa en texto.',
     14,
     y + 4,
     92,
   );
 
-  // ==================== PAGE 5: PRIVACY, CONSISTENCY & COMMANDS ====================
+  // ==================== PAGE 6: PROFILE, DATA PERSISTENCE & COMMANDS ====================
   doc.addPage();
-  addPageHeader(doc, 'Privacidad y Comandos', 5);
+  addPageHeader(doc, 'Persistencia, Privacidad y Comandos', 6);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('7. Consistencia, Privacidad Local y Respaldo', 14, 26);
+  doc.setFontSize(13.5);
+  doc.text('10. Perfil, Persistencia de Datos y Redundancia Cloud', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'Pi garantiza consistencia permanente de tus chats, roles asignados y configuración del panel mediante doble respaldo local (IndexedDB + espejo síncrono de seguridad). No utiliza Firestore ni servidores de almacenamiento externos.',
+    'En la pestaña Perfil puedes trabajar como invitado local, crear perfiles locales cifrados con PBKDF2-SHA-256 o iniciar sesión con Google para activar sincronización automática en Cloud Firestore.',
     14,
-    34,
+    33,
     182,
   );
-  y += 4;
-  y = writeParagraph(
-    doc,
-    'En la pestaña Privacidad puedes cifrar toda tu bóveda local con contraseña AES-256-GCM directamente en tu navegador, exportar respaldos portátiles en JSON o ejecutar un borrado local definitivo en un clic.',
-    14,
-    y,
-    182,
-  );
+  y += 3;
 
-  y += 8;
+  const persistenceItems = [
+    'Sección Persistencia de Datos: Permite elegir exactamente qué categorías de memoria (Preferencias, Conocimiento, Técnico, Proyectos, Adaptación) deben sincronizarse siempre con Cloud Firestore para asegurar redundancia.',
+    'Categorías solo locales: Cualquier categoría desmarcada permanece exclusivamente en tu navegador (IndexedDB + espejo síncrono) sin enviarse a la nube.',
+    'Bóveda Cifrada AES-256-GCM y Respaldo JSON: Bloquea todo el espacio de trabajo con contraseña criptográfica local, exporta instantáneas completas en JSON o realiza un borrado definitivo en un clic.',
+  ];
+  for (const item of persistenceItems) {
+    y = writeBullet(doc, item, 14, y, 182);
+  }
+
+  y += 6;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('8. Referencia Rápida de Comandos y Atajos', 14, y);
+  doc.text('11. Referencia Rápida de Comandos y Atajos', 14, y);
   y += 8;
 
   const commands = [
     ['/rol <nombre>', 'Asigna o crea al vuelo un rol independiente en la sesión (máx. 5).'],
-    ['/memoria <dato>', 'Guarda inmediatamente un dato o preferencia fija en memoria local.'],
-    ['/limpiar', 'Limpia los mensajes de la sesión actual conservando tus configuraciones.'],
+    ['/memoria <dato>', 'Guarda inmediatamente un dato o preferencia fija en memoria.'],
+    ['/limpiar', 'Limpia los mensajes de la sesión actual conservando tus ajustes.'],
     ['Enter / Shift+Enter', 'Envía el mensaje inmediatamente / Inserta salto de línea.'],
+    ['Exportar chat (.md)', 'Descarga la sesión activa en Markdown con metadata del rol.'],
   ];
 
-  doc.setFontSize(9.5);
+  doc.setFontSize(9.3);
   for (const [cmd, desc] of commands) {
     doc.setFillColor(241, 245, 249);
     doc.rect(14, y - 4.5, 182, 10, 'F');

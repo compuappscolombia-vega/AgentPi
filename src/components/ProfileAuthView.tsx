@@ -2,17 +2,51 @@ import { useState } from 'react';
 import {
   Check,
   Cloud,
+  Database,
   KeyRound,
   LogIn,
   LogOut,
   Moon,
+  RefreshCw,
   Sun,
   UserCheck,
   UserPlus,
 } from 'lucide-react';
 import { listSavedProfileSummaries } from '../lib/localAuth';
-import type { PiLocalSnapshot, UserProfile } from '../types/pi';
+import type { MemoryCategory, MemoryItem, PiLocalSnapshot, UserProfile } from '../types/pi';
 import { PrivacyView } from './PrivacyView';
+
+const CLOUD_CATEGORY_META: Array<{
+  id: MemoryCategory;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'preferencias',
+    label: 'Preferencias',
+    description: 'Estilo de respuesta, idioma habitual y preferencias personales.',
+  },
+  {
+    id: 'conocimiento',
+    label: 'Conocimiento',
+    description: 'Hechos clave, definiciones, conceptos y contexto de dominio.',
+  },
+  {
+    id: 'tecnico',
+    label: 'Técnico',
+    description: 'Arquitectura, código, endpoints, comandos y parámetros técnicos.',
+  },
+  {
+    id: 'proyectos',
+    label: 'Proyectos',
+    description: 'Metas activas, entregables, decisiones y seguimiento de tareas.',
+  },
+  {
+    id: 'adaptacion',
+    label: 'Adaptación',
+    description: 'Correcciones de tono, formato y ajustes aprendidos por Pi.',
+  },
+];
 
 interface ProfileAuthViewProps {
   activeUser: UserProfile | null;
@@ -21,6 +55,10 @@ interface ProfileAuthViewProps {
   sessionsCount: number;
   memoriesCount: number;
   rolesCount: number;
+  memories: MemoryItem[];
+  cloudMemoryCategories: MemoryCategory[];
+  onChangeCloudMemoryCategories: (categories: MemoryCategory[]) => void;
+  onForceCloudSync?: () => Promise<void>;
   cloudSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
   cloudSyncError?: string | null;
   onCloudGoogleLogin: () => Promise<void>;
@@ -50,6 +88,10 @@ export function ProfileAuthView({
   sessionsCount,
   memoriesCount,
   rolesCount,
+  memories,
+  cloudMemoryCategories,
+  onChangeCloudMemoryCategories,
+  onForceCloudSync,
   cloudSyncStatus = 'idle',
   cloudSyncError = null,
   onCloudGoogleLogin,
@@ -81,10 +123,30 @@ export function ProfileAuthView({
   const [editName, setEditName] = useState(activeUser?.name ?? '');
   const [editBio, setEditBio] = useState(activeUser?.bio ?? '');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [persistenceNotice, setPersistenceNotice] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const savedProfiles = listSavedProfileSummaries();
+  const selectedCategorySet = new Set<MemoryCategory>(cloudMemoryCategories);
+  const coveredMemoriesCount = memories.filter((m) =>
+    selectedCategorySet.has(m.category),
+  ).length;
+
+  const toggleCloudCategory = (cat: MemoryCategory) => {
+    const next = selectedCategorySet.has(cat)
+      ? cloudMemoryCategories.filter((c) => c !== cat)
+      : [...cloudMemoryCategories, cat];
+    onChangeCloudMemoryCategories(next);
+    setPersistenceNotice('Preferencia de redundancia actualizada.');
+    window.setTimeout(() => setPersistenceNotice(null), 2500);
+  };
+
+  const applyCategoryPreset = (cats: MemoryCategory[]) => {
+    onChangeCloudMemoryCategories(cats);
+    setPersistenceNotice('Selección de categorías actualizada.');
+    window.setTimeout(() => setPersistenceNotice(null), 2500);
+  };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -607,6 +669,159 @@ export function ProfileAuthView({
               </form>
             </div>
           )}
+        </section>
+
+        {/* Data Persistence & Cloud Firestore Memory Redundancy Section */}
+        <section className="pi-neon-card rounded-2xl p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
+                <Database className="h-4 w-4" />
+                <span>Redundancia en Cloud Firestore</span>
+              </div>
+              <h2 className="mt-1 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                Persistencia de Datos
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400 max-w-2xl">
+                Elige qué categorías de memoria deben sincronizarse siempre con Cloud Firestore para asegurar redundancia automática entre sesiones y dispositivos. Las categorías desmarcadas se conservan únicamente en la bóveda local de tu navegador.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  applyCategoryPreset([
+                    'preferencias',
+                    'conocimiento',
+                    'tecnico',
+                    'proyectos',
+                    'adaptacion',
+                  ])
+                }
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Todas
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  applyCategoryPreset(['preferencias', 'conocimiento', 'tecnico'])
+                }
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Esenciales
+              </button>
+              <button
+                type="button"
+                onClick={() => applyCategoryPreset([])}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Solo local
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {CLOUD_CATEGORY_META.map((cat) => {
+              const checked = selectedCategorySet.has(cat.id);
+              const count = memories.filter((m) => m.category === cat.id).length;
+              return (
+                <label
+                  key={cat.id}
+                  className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-colors ${
+                    checked
+                      ? 'border-blue-500/60 bg-blue-50/60 dark:border-cyan-500/50 dark:bg-cyan-950/20'
+                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleCloudCategory(cat.id)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                        {cat.label}
+                      </span>
+                      <span
+                        className={`text-[10px] font-medium tabular-nums ${
+                          checked
+                            ? 'text-blue-700 dark:text-cyan-300'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {checked ? 'Cloud + Local' : 'Solo local'} · {count}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                      {cat.description}
+                    </p>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              <span className="font-medium text-slate-900 dark:text-white">
+                {cloudMemoryCategories.length} de {CLOUD_CATEGORY_META.length}
+              </span>{' '}
+              categorías con redundancia en Cloud Firestore ({coveredMemoriesCount}/{memories.length} recuerdos cubiertos).
+              {persistenceNotice && (
+                <span className="ml-2 font-medium text-emerald-700 dark:text-emerald-400">
+                  {persistenceNotice}
+                </span>
+              )}
+            </div>
+
+            {activeUser?.authSource === 'cloud' && onForceCloudSync ? (
+              <button
+                type="button"
+                disabled={cloudSyncStatus === 'syncing'}
+                onClick={() => void onForceCloudSync()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    cloudSyncStatus === 'syncing' ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>
+                  {cloudSyncStatus === 'syncing'
+                    ? 'Sincronizando...'
+                    : 'Respaldar ahora en Firestore'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setAuthError(null);
+                  setBusy(true);
+                  try {
+                    await onCloudGoogleLogin();
+                  } catch (err) {
+                    setAuthError(
+                      err instanceof Error
+                        ? err.message
+                        : 'No se pudo iniciar sesión con Google.',
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                <Cloud className="h-3.5 w-3.5" />
+                <span>Activar respaldo con Google</span>
+              </button>
+            )}
+          </div>
         </section>
 
         {/* Embedded Local Privacy, AES-GCM Vault & Export Controls */}

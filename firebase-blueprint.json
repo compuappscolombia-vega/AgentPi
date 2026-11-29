@@ -37,7 +37,8 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "config": {
-          "type": "object"
+          "type": "object",
+          "description": "User control panel configuration including AI provider, proxy/webservice settings, voice settings, UI layout, and cloudMemoryCategories for Cloud Firestore redundancy."
         },
         "createdAt": {
           "type": "string",
@@ -163,7 +164,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["preferencias", "conocimiento", "proyectos", "adaptacion"]
+          "enum": ["preferencias", "conocimiento", "proyectos", "adaptacion", "tecnico"]
         },
         "importance": {
           "type": "number"

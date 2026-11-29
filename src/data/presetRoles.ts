@@ -110,6 +110,7 @@ export const DEFAULT_CONFIG: PiControlConfig = {
   autoLearnMemory: true,
   maxInjectedMemories: 6,
   ecoContextPruning: true,
+  cloudMemoryCategories: ['preferencias', 'conocimiento', 'tecnico', 'proyectos', 'adaptacion'],
   voiceLanguage: 'auto',
   autoSpeakReplies: false,
   voiceRate: 1.05,

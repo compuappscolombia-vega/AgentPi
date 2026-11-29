@@ -14,8 +14,9 @@ interface MemoryViewProps {
 const CATEGORIES: Array<{ id: 'all' | MemoryCategory; label: string }> = [
   { id: 'all', label: 'Todos' },
   { id: 'preferencias', label: 'Preferencias' },
-  { id: 'proyectos', label: 'Proyectos' },
   { id: 'conocimiento', label: 'Conocimiento' },
+  { id: 'tecnico', label: 'Técnico' },
+  { id: 'proyectos', label: 'Proyectos' },
   { id: 'adaptacion', label: 'Adaptación' },
 ];
 
@@ -108,8 +109,9 @@ export function MemoryView({
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
             >
               <option value="preferencias">Preferencias</option>
-              <option value="proyectos">Proyectos</option>
               <option value="conocimiento">Conocimiento</option>
+              <option value="tecnico">Técnico</option>
+              <option value="proyectos">Proyectos</option>
               <option value="adaptacion">Adaptación</option>
             </select>
             <select
