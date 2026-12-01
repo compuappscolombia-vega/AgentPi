@@ -463,7 +463,7 @@ export async function streamOllamaChat(params: {
     content: string;
     attachments?: ChatAttachment[];
   }>;
-  signal: AbortSignal;
+  signal?: AbortSignal;
   onDelta: (delta: string) => void;
 }): Promise<{ model: string }> {
   const cleanUrl = normalizeOllamaUrl(params.baseUrl);
@@ -861,7 +861,7 @@ export async function streamWebserviceChat(params: {
     content: string;
     attachments?: ChatAttachment[];
   }>;
-  signal: AbortSignal;
+  signal?: AbortSignal;
   onDelta: (delta: string) => void;
 }): Promise<{ model: string }> {
   const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { spawn } from 'node:child_process';
+import dns from 'node:dns/promises';
 import express from 'express';
 import fs from 'fs';
 import http from 'node:http';
@@ -1112,12 +1113,13 @@ async function startServer() {
   async function outboundRequest(
     targetUrl: string,
     options: {
-      method?: 'GET' | 'POST';
+      method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
       headers?: Record<string, string>;
       body?: string;
       signal?: AbortSignal;
       proxyUrl?: string | null;
       proxyAuthHeader?: string;
+      redirect?: 'follow' | 'manual';
     },
   ): Promise<OutboundResponse> {
     const proxyUrl = options.proxyUrl?.trim();
@@ -1127,6 +1129,7 @@ async function startServer() {
         headers: options.headers,
         body: options.body,
         signal: options.signal,
+        redirect: options.redirect || 'follow',
       });
       const responseHeaders: Record<string, string> = {};
       res.headers.forEach((v, k) => {
@@ -4946,6 +4949,618 @@ async function startServer() {
         error:
           msg === 'AbortError' || (err as Error).name === 'AbortError'
             ? `Tiempo de espera agotado ejecutando tool MCP "${toolName}".`
+            : msg,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // ============================================================================
+  // PiAgent Web Browsing, Research Learning & Doc-Gated Integration Execution
+  // ============================================================================
+  async function assertPublicOutboundUrl(
+    rawUrl: string,
+  ): Promise<{ ok: true; url: string; parsed: URL } | { ok: false; error: string }> {
+    const baseCheck = validateOutboundUrl(rawUrl, rawUrl, false);
+    if (!baseCheck.ok) {
+      return { ok: false, error: baseCheck.error };
+    }
+    const host = baseCheck.parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (net.isIP(host)) {
+      if (isPrivateOrLoopbackIpOrHost(host) || isBlockedMetadataHost(host)) {
+        return { ok: false, error: 'Dirección IP privada o reservada no permitida.' };
+      }
+      return { ok: true, url: baseCheck.url, parsed: baseCheck.parsed };
+    }
+    try {
+      const records = await dns.lookup(host, { all: true });
+      if (!records.length) {
+        return { ok: false, error: `No se pudo resolver el dominio ${host}.` };
+      }
+      for (const rec of records) {
+        if (isPrivateOrLoopbackIpOrHost(rec.address) || isBlockedMetadataHost(rec.address)) {
+          return {
+            ok: false,
+            error: `El dominio ${host} resuelve a una IP interna o reservada no permitida.`,
+          };
+        }
+      }
+      return { ok: true, url: baseCheck.url, parsed: baseCheck.parsed };
+    } catch {
+      return { ok: false, error: `Error al resolver DNS para ${host}.` };
+    }
+  }
+
+  async function safePublicRequest(
+    initialUrl: string,
+    options: {
+      method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+      headers?: Record<string, string>;
+      body?: string;
+      signal?: AbortSignal;
+      proxyUrl?: string | null;
+      proxyAuthHeader?: string;
+    },
+  ): Promise<{ response: OutboundResponse; finalUrl: string }> {
+    let currentUrl = initialUrl;
+    for (let hop = 0; hop < 4; hop++) {
+      const check = await assertPublicOutboundUrl(currentUrl);
+      if (!check.ok) {
+        throw new Error(check.error);
+      }
+      const res = await outboundRequest(check.url, {
+        ...options,
+        redirect: 'manual',
+      });
+      if (
+        res.status >= 300 &&
+        res.status < 400 &&
+        res.headers?.location
+      ) {
+        const nextResolved = new URL(res.headers.location, check.url).toString();
+        currentUrl = nextResolved;
+        continue;
+      }
+      return { response: res, finalUrl: check.url };
+    }
+    throw new Error('Demasiadas redirecciones al navegar la URL de destino.');
+  }
+
+  function decodeHtmlEntities(input: string): string {
+    return input
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&nbsp;/g, ' ');
+  }
+
+  function extractReadableWebContent(
+    rawBody: string,
+    contentType: string,
+    finalUrl: string,
+  ): {
+    title: string;
+    textContent: string;
+    codeSnippets: string[];
+    detectedEndpoints: string[];
+    links: Array<{ text: string; url: string }>;
+  } {
+    const lowerType = contentType.toLowerCase();
+    const isJsonOrYaml =
+      lowerType.includes('json') ||
+      lowerType.includes('yaml') ||
+      lowerType.includes('text/plain') ||
+      lowerType.includes('markdown') ||
+      finalUrl.toLowerCase().endsWith('.json') ||
+      finalUrl.toLowerCase().endsWith('.md');
+
+    const codeSnippets: string[] = [];
+    const links: Array<{ text: string; url: string }> = [];
+    const endpointsSet = new Set<string>();
+
+    if (isJsonOrYaml || !rawBody.includes('<')) {
+      const trimmed = rawBody.trim().slice(0, 18000);
+      const urlMatches = trimmed.match(/https?:\/\/[^\s"'<>`)]+/gi) || [];
+      for (const u of urlMatches.slice(0, 15)) {
+        endpointsSet.add(u);
+      }
+      const pathMatches = trimmed.match(/\/(?:v\d+|api)\/[a-zA-Z0-9_./{}:-]+/g) || [];
+      for (const p of pathMatches.slice(0, 15)) {
+        endpointsSet.add(p);
+      }
+      return {
+        title: finalUrl,
+        textContent: trimmed,
+        codeSnippets: trimmed.length > 0 ? [trimmed.slice(0, 3000)] : [],
+        detectedEndpoints: Array.from(endpointsSet).slice(0, 15),
+        links: [],
+      };
+    }
+
+    const titleMatch = rawBody.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleMatch
+      ? decodeHtmlEntities(titleMatch[1].replace(/\s+/g, ' ').trim()).slice(0, 180)
+      : finalUrl;
+
+    // Extract code blocks before stripping HTML tags
+    const preMatches = rawBody.matchAll(/<pre[^>]*>([\s\S]*?)<\/pre>/gi);
+    for (const m of preMatches) {
+      const cleanCode = decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ''))
+        .trim()
+        .slice(0, 2400);
+      if (cleanCode.length >= 12) {
+        codeSnippets.push(cleanCode);
+      }
+      if (codeSnippets.length >= 8) break;
+    }
+
+    // Extract useful documentation links
+    const linkMatches = rawBody.matchAll(
+      /<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+    );
+    const seenUrls = new Set<string>();
+    for (const lm of linkMatches) {
+      const rawHref = decodeHtmlEntities(lm[1].trim());
+      const label = decodeHtmlEntities(lm[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+      if (!rawHref || rawHref.startsWith('javascript:') || rawHref.startsWith('mailto:')) {
+        continue;
+      }
+      try {
+        const resolved = new URL(rawHref, finalUrl);
+        if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') continue;
+        const urlStr = resolved.toString();
+        if (!seenUrls.has(urlStr)) {
+          seenUrls.add(urlStr);
+          links.push({ text: (label || urlStr).slice(0, 90), url: urlStr });
+        }
+      } catch {
+        // ignore invalid href
+      }
+      if (links.length >= 20) break;
+    }
+
+    const cleanedHtml = rawBody
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+      .replace(/<\/(p|div|li|h[1-6]|tr|section|article|pre|blockquote)>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ');
+
+    const textContent = decodeHtmlEntities(cleanedHtml)
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, 18000);
+
+    const apiMatches = textContent.match(/https?:\/\/[^\s"'<>`)]+/gi) || [];
+    for (const u of apiMatches.slice(0, 15)) {
+      endpointsSet.add(u);
+    }
+    const routeMatches =
+      textContent.match(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/[a-zA-Z0-9_./{}:-]+/g) || [];
+    for (const r of routeMatches.slice(0, 15)) {
+      endpointsSet.add(r);
+    }
+
+    return {
+      title,
+      textContent,
+      codeSnippets,
+      detectedEndpoints: Array.from(endpointsSet).slice(0, 15),
+      links,
+    };
+  }
+
+  app.post('/api/pi/web/search', async (req, res) => {
+    const body = (req.body || {}) as {
+      query?: string;
+      maxResults?: number;
+      proxyEnabled?: boolean;
+      proxyUrl?: string;
+      customHeaders?: DynamicHeaderInput[];
+    };
+    const query = String(body.query || '').trim();
+    if (!query) {
+      res.status(400).json({ ok: false, error: 'Ingresa un término de búsqueda web.' });
+      return;
+    }
+    const maxResults = Math.min(8, Math.max(1, Number(body.maxResults || 5)));
+
+    const proxyResolved = resolveProxyUrl(body.proxyUrl, false, {
+      proxyEnabled: body.proxyEnabled,
+    });
+    if (!proxyResolved.ok) {
+      res.status(400).json({ ok: false, error: proxyResolved.error });
+      return;
+    }
+
+    const { proxyAuthHeader } = resolveDynamicHeaders(
+      undefined,
+      undefined,
+      body.customHeaders,
+    );
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 14000);
+
+    try {
+      const results: Array<{ title: string; url: string; snippet: string }> = [];
+      const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+      try {
+        const { response } = await safePublicRequest(ddgUrl, {
+          method: 'GET',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'es,en;q=0.9',
+          },
+          signal: controller.signal,
+          proxyUrl: proxyResolved.url,
+          proxyAuthHeader,
+        });
+        if (response.ok) {
+          const html = await response.text();
+          const blockRegex =
+            /<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>)?/gi;
+          let match: RegExpExecArray | null;
+          while ((match = blockRegex.exec(html)) !== null && results.length < maxResults) {
+            let rawHref = decodeHtmlEntities(match[1].trim());
+            if (rawHref.startsWith('//')) rawHref = `https:${rawHref}`;
+            try {
+              const parsedHref = new URL(rawHref);
+              if (parsedHref.hostname.includes('duckduckgo.com') && parsedHref.searchParams.get('uddg')) {
+                rawHref = parsedHref.searchParams.get('uddg') || rawHref;
+              }
+            } catch {
+              // keep rawHref
+            }
+            if (!/^https?:\/\//i.test(rawHref)) continue;
+            const title = decodeHtmlEntities(
+              match[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(),
+            );
+            const snippet = decodeHtmlEntities(
+              (match[3] || match[4] || '')
+                .replace(/<[^>]+>/g, '')
+                .replace(/\s+/g, ' ')
+                .trim(),
+            );
+            if (title) {
+              results.push({ title, url: rawHref, snippet });
+            }
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+
+      // Wikipedia API fallback if DuckDuckGo returns empty or blocks headless HTML
+      if (results.length === 0) {
+        const wikiUrl = `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=${maxResults}`;
+        try {
+          const { response: wikiRes } = await safePublicRequest(wikiUrl, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+            proxyUrl: proxyResolved.url,
+            proxyAuthHeader,
+          });
+          if (wikiRes.ok) {
+            const wData = (await wikiRes.json()) as {
+              query?: { search?: Array<{ title?: string; snippet?: string; pageid?: number }> };
+            };
+            for (const item of wData.query?.search || []) {
+              if (!item.title) continue;
+              results.push({
+                title: item.title,
+                url: `https://es.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
+                snippet: decodeHtmlEntities((item.snippet || '').replace(/<[^>]+>/g, '')),
+              });
+            }
+          }
+        } catch {
+          // ignore fallback error
+        }
+      }
+
+      res.json({ ok: true, query, results });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        query,
+        results: [],
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/pi/web/browse', async (req, res) => {
+    const body = (req.body || {}) as {
+      url?: string;
+      proxyEnabled?: boolean;
+      proxyUrl?: string;
+      customHeaders?: DynamicHeaderInput[];
+    };
+    const rawUrl = String(body.url || '').trim();
+    if (!rawUrl) {
+      res.status(400).json({ ok: false, error: 'Se requiere una URL válida para navegar.' });
+      return;
+    }
+
+    const proxyResolved = resolveProxyUrl(body.proxyUrl, false, {
+      targetUrl: rawUrl,
+      proxyEnabled: body.proxyEnabled,
+    });
+    if (!proxyResolved.ok) {
+      res.status(400).json({ ok: false, error: proxyResolved.error });
+      return;
+    }
+
+    const { requestHeaders, proxyAuthHeader } = resolveDynamicHeaders(
+      undefined,
+      undefined,
+      body.customHeaders,
+    );
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 16000);
+    const startedAt = Date.now();
+
+    try {
+      const { response, finalUrl } = await safePublicRequest(rawUrl, {
+        method: 'GET',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (compatible; PiAgentResearcher/1.0; +https://piagent.local)',
+          Accept: 'text/html,application/json,text/plain,text/markdown,*/*;q=0.8',
+          ...requestHeaders,
+        },
+        signal: controller.signal,
+        proxyUrl: proxyResolved.url,
+        proxyAuthHeader,
+      });
+
+      const rawText = (await response.text()).slice(0, 180_000);
+      const contentType = response.contentType || 'text/html';
+      const extracted = extractReadableWebContent(rawText, contentType, finalUrl);
+
+      res.json({
+        ok: response.ok,
+        url: rawUrl,
+        finalUrl,
+        title: extracted.title,
+        contentType,
+        textContent: extracted.textContent,
+        codeSnippets: extracted.codeSnippets,
+        detectedEndpoints: extracted.detectedEndpoints,
+        links: extracted.links,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        ...(response.ok ? {} : { error: `HTTP ${response.status} al leer ${finalUrl}` }),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(400).json({
+        ok: false,
+        url: rawUrl,
+        finalUrl: rawUrl,
+        title: rawUrl,
+        contentType: 'text/plain',
+        textContent: '',
+        codeSnippets: [],
+        detectedEndpoints: [],
+        links: [],
+        error:
+          msg === 'AbortError' || (err as Error).name === 'AbortError'
+            ? 'Tiempo de espera agotado al navegar la página.'
+            : msg,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/pi/web/execute-integration', async (req, res) => {
+    const body = (req.body || {}) as {
+      method?: string;
+      url?: string;
+      headers?: Record<string, string>;
+      queryParams?: Record<string, string | number | boolean>;
+      body?: unknown;
+      secretEnvVar?: string;
+      authHeaderName?: string;
+      authPrefix?: string;
+      docVerified?: boolean;
+      docSource?: string;
+      proxyEnabled?: boolean;
+      proxyUrl?: string;
+      customHeaders?: DynamicHeaderInput[];
+    };
+
+    if (
+      body.docVerified !== true ||
+      typeof body.docSource !== 'string' ||
+      body.docSource.trim().length < 10
+    ) {
+      res.status(400).json({
+        ok: false,
+        status: 400,
+        statusText: 'DOCUMENTATION_REQUIRED',
+        latencyMs: 0,
+        requestSummary: {
+          method: String(body.method || 'GET'),
+          url: String(body.url || ''),
+          headerNames: [],
+          docSource: '',
+        },
+        responseHeaders: {},
+        responseBody: null,
+        rawText: '',
+        error:
+          'Bloqueado: PiAgent solo puede ejecutar integraciones por sí mismo si se proporciona previamente la documentación del sistema a integrar.',
+      });
+      return;
+    }
+
+    const method = String(body.method || 'GET').trim().toUpperCase();
+    const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+    if (!ALLOWED_METHODS.has(method)) {
+      res.status(400).json({ ok: false, error: `Método HTTP no permitido: ${method}` });
+      return;
+    }
+
+    const rawUrl = String(body.url || '').trim();
+    if (!rawUrl) {
+      res.status(400).json({ ok: false, error: 'Falta la URL del endpoint a integrar.' });
+      return;
+    }
+
+    let finalTargetUrl = rawUrl;
+    try {
+      const parsed = new URL(rawUrl);
+      if (body.queryParams && typeof body.queryParams === 'object') {
+        for (const [k, v] of Object.entries(body.queryParams)) {
+          if (k && v !== undefined && v !== null) {
+            parsed.searchParams.set(String(k), String(v));
+          }
+        }
+      }
+      finalTargetUrl = parsed.toString();
+    } catch {
+      res.status(400).json({ ok: false, error: 'URL de integración inválida.' });
+      return;
+    }
+
+    const proxyResolved = resolveProxyUrl(body.proxyUrl, false, {
+      targetUrl: finalTargetUrl,
+      proxyEnabled: body.proxyEnabled,
+    });
+    if (!proxyResolved.ok) {
+      res.status(400).json({ ok: false, error: proxyResolved.error });
+      return;
+    }
+
+    const { requestHeaders: dynamicHeaders, proxyAuthHeader } = resolveDynamicHeaders(
+      undefined,
+      undefined,
+      body.customHeaders,
+    );
+
+    const outgoingHeaders: Record<string, string> = { ...dynamicHeaders };
+    if (body.headers && typeof body.headers === 'object') {
+      for (const [k, v] of Object.entries(body.headers)) {
+        const cleanName = String(k || '').trim();
+        const cleanVal = String(v ?? '').replace(/[\r\n]/g, '').trim();
+        if (!cleanName || !cleanVal || !/^[a-zA-Z0-9-]+$/.test(cleanName)) continue;
+        if (RESERVED_HOP_BY_HOP_HEADERS.has(cleanName.toLowerCase())) continue;
+        outgoingHeaders[cleanName] = cleanVal.slice(0, 1200);
+      }
+    }
+
+    const cleanEnvName = (body.secretEnvVar || '').trim().toUpperCase();
+    if (cleanEnvName) {
+      if (!SAFE_SECRET_ENV_REGEX.test(cleanEnvName)) {
+        res.status(400).json({
+          ok: false,
+          error: `Nombre de secreto no permitido: ${cleanEnvName}`,
+        });
+        return;
+      }
+      const secretVal = (process.env[cleanEnvName] || '').trim();
+      if (secretVal) {
+        const headerName =
+          body.authHeaderName && /^[a-zA-Z0-9-]+$/.test(body.authHeaderName.trim())
+            ? body.authHeaderName.trim()
+            : 'Authorization';
+        const prefix = body.authPrefix ?? (headerName.toLowerCase() === 'authorization' ? 'Bearer ' : '');
+        outgoingHeaders[headerName] = `${prefix}${secretVal}`;
+      }
+    }
+
+    let serializedBody: string | undefined;
+    if (method !== 'GET' && body.body !== undefined && body.body !== null) {
+      if (typeof body.body === 'string') {
+        serializedBody = body.body;
+      } else {
+        serializedBody = JSON.stringify(body.body);
+        if (!outgoingHeaders['Content-Type'] && !outgoingHeaders['content-type']) {
+          outgoingHeaders['Content-Type'] = 'application/json';
+        }
+      }
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
+    const startedAt = Date.now();
+
+    try {
+      const { response, finalUrl } = await safePublicRequest(finalTargetUrl, {
+        method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+        headers: outgoingHeaders,
+        body: serializedBody,
+        signal: controller.signal,
+        proxyUrl: proxyResolved.url,
+        proxyAuthHeader,
+      });
+
+      const rawText = (await response.text()).slice(0, 32_000);
+      let parsedBody: unknown = rawText;
+      try {
+        parsedBody = JSON.parse(rawText);
+      } catch {
+        // Keep text body if non-JSON
+      }
+
+      const safeRespHeaders: Record<string, string> = {};
+      if (response.headers) {
+        for (const [k, v] of Object.entries(response.headers)) {
+          if (k === 'set-cookie') continue;
+          safeRespHeaders[k] = v.slice(0, 300);
+        }
+      }
+
+      res.json({
+        ok: response.ok,
+        status: response.status,
+        statusText: response.ok ? 'OK' : `HTTP ${response.status}`,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        requestSummary: {
+          method,
+          url: finalUrl,
+          headerNames: Object.keys(outgoingHeaders),
+          docSource: body.docSource.slice(0, 240),
+        },
+        responseHeaders: safeRespHeaders,
+        responseBody: parsedBody,
+        rawText,
+        ...(response.ok ? {} : { error: `El endpoint respondió con HTTP ${response.status}` }),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(400).json({
+        ok: false,
+        status: 0,
+        statusText: 'ERROR',
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        requestSummary: {
+          method,
+          url: finalTargetUrl,
+          headerNames: Object.keys(outgoingHeaders),
+          docSource: body.docSource.slice(0, 240),
+        },
+        responseHeaders: {},
+        responseBody: null,
+        rawText: '',
+        error:
+          msg === 'AbortError' || (err as Error).name === 'AbortError'
+            ? 'Tiempo de espera agotado ejecutando la integración.'
             : msg,
       });
     } finally {

@@ -1,16 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Loader2,
   Play,
   Plug,
-  Plus,
   RefreshCw,
   Save,
   ShieldCheck,
   Terminal,
   Trash2,
+  WifiOff,
+  Wrench,
 } from 'lucide-react';
 import {
   MCP_SERVER_CATALOG,
@@ -18,10 +21,12 @@ import {
   createMcpServerProfile,
   validateMcpInputClient,
   type McpConnectResult,
+  type McpToolDefinition,
 } from '../lib/mcpClient';
 import { MEDIA_SECRET_SUGGESTIONS } from '../lib/mediaStudioEngine';
 import type {
   McpServerProfile,
+  McpToolSummary,
   McpTransportType,
   MediaAuthMode,
   PiControlConfig,
@@ -31,10 +36,12 @@ interface McpServerRegistryViewProps {
   config: PiControlConfig;
   savedServers: McpServerProfile[];
   onSaveServer: (profile: McpServerProfile) => void;
+  onUpdateServer: (id: string, patch: Partial<McpServerProfile>) => void;
   onDeleteServer: (id: string) => void;
   onUseServerInExplorer: (
     profile: McpServerProfile,
     preconnectedResult?: McpConnectResult,
+    preselectedTool?: McpToolDefinition,
   ) => void;
 }
 
@@ -45,15 +52,24 @@ const TRANSPORT_LABELS: Record<McpTransportType, string> = {
   auto: 'Auto (HTTP → SSE)',
 };
 
+function toToolsSummary(tools: McpToolDefinition[]): McpToolSummary[] {
+  return tools.slice(0, 40).map((t) => ({
+    name: t.name,
+    description: t.description,
+    paramCount: Object.keys(t.inputSchema?.properties || {}).length,
+  }));
+}
+
 export function McpServerRegistryView({
   config,
   savedServers,
   onSaveServer,
+  onUpdateServer,
   onDeleteServer,
   onUseServerInExplorer,
 }: McpServerRegistryViewProps) {
   const [serverName, setServerName] = useState('');
-  const [serverType, setServerType] = useState<McpTransportType>('sse');
+  const [serverType, setServerType] = useState<McpTransportType>('stdio');
   const [commandOrUrl, setCommandOrUrl] = useState('');
   const [authMode, setAuthMode] = useState<MediaAuthMode>('none');
   const [secretEnvVar, setSecretEnvVar] = useState('NONE');
@@ -65,7 +81,12 @@ export function McpServerRegistryView({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState<string | null>(null);
 
-  const [revalidatingId, setRevalidatingId] = useState<string | null>(null);
+  const [checkingIds, setCheckingIds] = useState<Record<string, boolean>>({});
+  const [batchChecking, setBatchChecking] = useState(false);
+  const [liveConnections, setLiveConnections] = useState<Record<string, McpConnectResult>>({});
+  const [expandedToolsIds, setExpandedToolsIds] = useState<Record<string, boolean>>({});
+  const [toolFilterByServer, setToolFilterByServer] = useState<Record<string, string>>({});
+  const autoCheckedIdsRef = useRef<Set<string>>(new Set());
 
   const currentFingerprint = useMemo(
     () =>
@@ -97,16 +118,102 @@ export function McpServerRegistryView({
     trimmedName.length > 0 && syntaxCheck.valid && isValidatedForCurrentDraft,
   );
 
-  const buildProxyPayload = (inheritProxy: boolean) => ({
-    proxyEnabled: inheritProxy ? Boolean(config.proxyEnabled) : false,
-    proxyUrl:
-      inheritProxy && config.proxyEnabled
-        ? (config.corporateProxyUrl || '').trim() || undefined
-        : undefined,
-    customHeaderName: inheritProxy ? config.webserviceHeaderName : undefined,
-    customHeaderValue: inheritProxy ? config.webserviceHeaderValue : undefined,
-    customHeaders: inheritProxy ? config.proxyAuthHeaders : undefined,
-  });
+  const buildProxyPayload = useCallback(
+    (inheritProxy: boolean) => ({
+      proxyEnabled: inheritProxy ? Boolean(config.proxyEnabled) : false,
+      proxyUrl:
+        inheritProxy && config.proxyEnabled
+          ? (config.corporateProxyUrl || '').trim() || undefined
+          : undefined,
+      customHeaderName: inheritProxy ? config.webserviceHeaderName : undefined,
+      customHeaderValue: inheritProxy ? config.webserviceHeaderValue : undefined,
+      customHeaders: inheritProxy ? config.proxyAuthHeaders : undefined,
+    }),
+    [
+      config.corporateProxyUrl,
+      config.proxyAuthHeaders,
+      config.proxyEnabled,
+      config.webserviceHeaderName,
+      config.webserviceHeaderValue,
+    ],
+  );
+
+  const checkSavedServerStatus = useCallback(
+    async (srv: McpServerProfile): Promise<McpConnectResult | null> => {
+      setCheckingIds((prev) => ({ ...prev, [srv.id]: true }));
+      try {
+        const target = (srv.command || srv.serverUrl).trim();
+        const res = await connectMcpServer({
+          serverUrl: target,
+          ...(srv.transport === 'stdio' ? { command: target } : {}),
+          transport: srv.transport,
+          authMode: srv.transport === 'stdio' ? 'none' : srv.authMode || 'none',
+          secretEnvVar: srv.secretEnvVar || 'NONE',
+          ...(srv.transport === 'stdio'
+            ? { proxyEnabled: false }
+            : buildProxyPayload(srv.useCorporateProxy !== false)),
+        });
+
+        const now = Date.now();
+        if (res.ok) {
+          setLiveConnections((prev) => ({ ...prev, [srv.id]: res }));
+          setExpandedToolsIds((prev) => ({ ...prev, [srv.id]: true }));
+          onUpdateServer(srv.id, {
+            lastStatus: 'active',
+            lastCheckedAt: now,
+            validatedAt: now,
+            lastLatencyMs: res.latencyMs,
+            lastError: '',
+            lastServerInfo: res.serverInfo?.name || srv.lastServerInfo || '',
+            lastToolsCount: res.tools.length,
+            lastTools: toToolsSummary(res.tools),
+          });
+          return res;
+        }
+
+        onUpdateServer(srv.id, {
+          lastStatus: 'inactive',
+          lastCheckedAt: now,
+          lastLatencyMs: res.latencyMs,
+          lastError: res.error || 'El servidor MCP no respondió al handshake.',
+        });
+        return res;
+      } catch (err) {
+        onUpdateServer(srv.id, {
+          lastStatus: 'inactive',
+          lastCheckedAt: Date.now(),
+          lastError:
+            err instanceof Error ? err.message : 'Error de red validando el servidor MCP.',
+        });
+        return null;
+      } finally {
+        setCheckingIds((prev) => ({ ...prev, [srv.id]: false }));
+      }
+    },
+    [buildProxyPayload, onUpdateServer],
+  );
+
+  // Auto-check registered servers once per mount if they haven't been checked yet
+  useEffect(() => {
+    const unchecked = savedServers.filter(
+      (srv) => !autoCheckedIdsRef.current.has(srv.id) && !srv.lastCheckedAt,
+    );
+    if (unchecked.length === 0) return;
+    for (const srv of unchecked) {
+      autoCheckedIdsRef.current.add(srv.id);
+      void checkSavedServerStatus(srv);
+    }
+  }, [checkSavedServerStatus, savedServers]);
+
+  const handleCheckAllServers = async () => {
+    if (savedServers.length === 0 || batchChecking) return;
+    setBatchChecking(true);
+    try {
+      await Promise.allSettled(savedServers.map((srv) => checkSavedServerStatus(srv)));
+    } finally {
+      setBatchChecking(false);
+    }
+  };
 
   const handleTestConnection = async () => {
     if (!canTestConnection) return;
@@ -152,6 +259,7 @@ export function McpServerRegistryView({
     e.preventDefault();
     if (!canSaveServer || !validationResult?.ok) return;
 
+    const now = Date.now();
     const profile = createMcpServerProfile({
       name: trimmedName,
       serverUrl: commandOrUrl.trim(),
@@ -160,19 +268,29 @@ export function McpServerRegistryView({
       authMode: serverType === 'stdio' ? 'none' : authMode,
       secretEnvVar,
       useCorporateProxy: serverType === 'stdio' ? false : useCorporateProxy,
-      validatedAt: Date.now(),
+      validatedAt: now,
+      lastCheckedAt: now,
+      lastStatus: 'active',
+      lastLatencyMs: validationResult.latencyMs,
       lastServerInfo: validationResult.serverInfo?.name || TRANSPORT_LABELS[serverType],
       lastToolsCount: validationResult.tools.length,
+      lastTools: toToolsSummary(validationResult.tools),
     });
 
+    autoCheckedIdsRef.current.add(profile.id);
+    setLiveConnections((prev) => ({ ...prev, [profile.id]: validationResult }));
+    setExpandedToolsIds((prev) => ({ ...prev, [profile.id]: true }));
     onSaveServer(profile);
-    setSaveSuccessNotice(`Servidor "${profile.name}" validado y guardado.`);
+
+    setSaveSuccessNotice(
+      `Servidor "${profile.name}" registrado en estado Activo con ${validationResult.tools.length} herramienta(s).`,
+    );
     setServerName('');
     setCommandOrUrl('');
     setValidationResult(null);
     setValidationFingerprint('');
     setValidationError(null);
-    window.setTimeout(() => setSaveSuccessNotice(null), 3500);
+    window.setTimeout(() => setSaveSuccessNotice(null), 4000);
   };
 
   const handleApplyPreset = (presetId: string) => {
@@ -189,57 +307,47 @@ export function McpServerRegistryView({
     setSaveSuccessNotice(null);
   };
 
-  const handleConnectSaved = async (srv: McpServerProfile) => {
-    setRevalidatingId(srv.id);
-    try {
-      const target = (srv.command || srv.serverUrl).trim();
-      const res = await connectMcpServer({
-        serverUrl: target,
-        ...(srv.transport === 'stdio' ? { command: target } : {}),
-        transport: srv.transport,
-        authMode: srv.authMode || 'none',
-        secretEnvVar: srv.secretEnvVar || 'NONE',
-        ...(srv.transport === 'stdio'
-          ? { proxyEnabled: false }
-          : buildProxyPayload(srv.useCorporateProxy !== false)),
-      });
-      if (res.ok) {
-        onUseServerInExplorer(srv, res);
-      } else {
-        onUseServerInExplorer(srv);
-      }
-    } catch {
-      onUseServerInExplorer(srv);
-    } finally {
-      setRevalidatingId(null);
+  const handleOpenInExecutor = async (
+    srv: McpServerProfile,
+    preselectedToolName?: string,
+  ) => {
+    let conn = liveConnections[srv.id];
+    if (!conn || !conn.ok) {
+      const checked = await checkSavedServerStatus(srv);
+      if (checked?.ok) conn = checked;
     }
+    const matchedTool =
+      preselectedToolName && conn?.tools
+        ? conn.tools.find((t) => t.name === preselectedToolName)
+        : undefined;
+    onUseServerInExplorer(srv, conn, matchedTool);
   };
+
+  const activeCount = savedServers.filter((s) => s.lastStatus === 'active').length;
+  const inactiveCount = savedServers.filter((s) => s.lastStatus === 'inactive').length;
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-      {/* Left: Registration Form with Live Validator Before Saving */}
+      {/* Left: Register Local Command or URL MCP Server */}
       <form
         onSubmit={handleSaveValidatedServer}
-        className="pi-neon-card rounded-xl p-5 lg:col-span-7 space-y-4"
+        className="pi-neon-card rounded-xl p-5 lg:col-span-5 space-y-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
           <div className="space-y-1">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Registrar Nuevo Servidor MCP
+              Registrar Servidor MCP
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Define el nombre, tipo de transporte y comando o URL. La conexión se valida en vivo antes de guardar.
+              Registra servidores locales por comando o URL. Valida su estado y lista sus herramientas antes de guardar.
             </p>
           </div>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-            {savedServers.length} guardado(s)
-          </span>
         </div>
 
         {/* Quick Templates */}
         <div className="space-y-1.5">
           <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
-            Plantillas de inicio rápido
+            Plantillas locales y remotas
           </span>
           <div className="flex flex-wrap gap-1.5">
             {MCP_SERVER_CATALOG.map((preset) => (
@@ -285,8 +393,8 @@ export function McpServerRegistryView({
               className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
             >
               <option value="stdio">Stdio (Comando local)</option>
-              <option value="sse">SSE (Server-Sent Events)</option>
-              <option value="streamable-http">Streamable HTTP</option>
+              <option value="sse">SSE (URL)</option>
+              <option value="streamable-http">Streamable HTTP (URL)</option>
               <option value="auto">Auto (HTTP → SSE)</option>
             </select>
           </label>
@@ -319,7 +427,7 @@ export function McpServerRegistryView({
                 ? 'npx -y @modelcontextprotocol/server-everything'
                 : serverType === 'sse'
                   ? 'http://127.0.0.1:3001/sse'
-                  : 'https://huggingface.co/mcp'
+                  : 'http://127.0.0.1:8080/mcp'
             }
             className={`w-full rounded-lg border bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100 ${
               commandOrUrl.trim() && !syntaxCheck.valid
@@ -389,7 +497,7 @@ export function McpServerRegistryView({
               className="h-3.5 w-3.5 accent-blue-600"
             />
             <span>
-              Heredar proxy corporativo y cabeceras del Panel de Control
+              Heredar proxy corporativo del Panel de Control
               {config.proxyEnabled && config.corporateProxyUrl
                 ? ` (${config.corporateProxyUrl})`
                 : ''}
@@ -401,16 +509,16 @@ export function McpServerRegistryView({
         {validationError && (
           <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{validationError}</span>
+            <span>Inactivo: {validationError}</span>
           </div>
         )}
 
         {isValidatedForCurrentDraft && validationResult && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-900 space-y-1 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-900 space-y-1.5 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
             <div className="flex items-center justify-between gap-2 font-semibold">
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>Conexión validada</span>
+                <span>Estado: Activo</span>
               </span>
               <span className="font-mono text-[11px] tabular-nums">
                 {validationResult.transportUsed} · {validationResult.tools.length} tool(s) ·{' '}
@@ -421,6 +529,20 @@ export function McpServerRegistryView({
               <p className="text-[11px] opacity-90">
                 Servidor: <span className="font-mono">{validationResult.serverInfo.name}</span>
                 {validationResult.serverInfo.version ? ` v${validationResult.serverInfo.version}` : ''}
+              </p>
+            )}
+            {validationResult.tools.length > 0 && (
+              <p className="text-[11px] opacity-90 truncate">
+                Herramientas:{' '}
+                <span className="font-mono">
+                  {validationResult.tools
+                    .slice(0, 5)
+                    .map((t) => t.name)
+                    .join(', ')}
+                  {validationResult.tools.length > 5
+                    ? ` (+${validationResult.tools.length - 5})`
+                    : ''}
+                </span>
               </p>
             )}
           </div>
@@ -475,56 +597,123 @@ export function McpServerRegistryView({
         </div>
       </form>
 
-      {/* Right: Registered MCP Servers Directory */}
-      <div className="pi-neon-card rounded-xl p-5 lg:col-span-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-            Servidores MCP Registrados
-          </h3>
-          <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {savedServers.length}
-          </span>
+      {/* Right: Registered MCP Servers with Live Active/Inactive Status & Exposed Tools */}
+      <div className="pi-neon-card rounded-xl p-5 lg:col-span-7 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+          <div className="space-y-0.5">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Servidores MCP Registrados y Herramientas
+            </h3>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              <span>{savedServers.length} total</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-emerald-700 dark:text-emerald-400">
+                {activeCount} activo(s)
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="text-rose-700 dark:text-rose-400">
+                {inactiveCount} inactivo(s)
+              </span>
+            </div>
+          </div>
+
+          {savedServers.length > 0 && (
+            <button
+              type="button"
+              disabled={batchChecking}
+              onClick={() => void handleCheckAllServers()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${batchChecking ? 'animate-spin' : ''}`} />
+              <span>{batchChecking ? 'Validando...' : 'Validar estado (todos)'}</span>
+            </button>
+          )}
         </div>
 
         {savedServers.length === 0 ? (
-          <div className="flex min-h-[240px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700 space-y-2">
+          <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700 space-y-2">
             <Plug className="h-7 w-7 text-slate-400 dark:text-slate-500" />
             <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
               Aún no has registrado servidores MCP
             </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs">
-              Completa el formulario de la izquierda, prueba la conexión en vivo y guarda tu servidor Stdio, SSE o Streamable HTTP.
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-sm">
+              Registra un comando local (Stdio) o URL (SSE / Streamable HTTP), verifica su estado y explora aquí todas las herramientas que expone cada servidor.
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+          <div className="space-y-3 max-h-[640px] overflow-y-auto pr-1">
             {savedServers.map((srv) => {
               const target = srv.command || srv.serverUrl;
-              const isBusy = revalidatingId === srv.id;
+              const isChecking = Boolean(checkingIds[srv.id]);
+              const liveConn = liveConnections[srv.id];
+              const toolsList: McpToolSummary[] = liveConn?.ok
+                ? toToolsSummary(liveConn.tools)
+                : srv.lastTools || [];
+              const toolsCount =
+                liveConn?.ok
+                  ? liveConn.tools.length
+                  : typeof srv.lastToolsCount === 'number'
+                    ? srv.lastToolsCount
+                    : toolsList.length;
+              const isExpanded = Boolean(expandedToolsIds[srv.id]);
+              const status = isChecking ? 'checking' : srv.lastStatus || 'unknown';
+              const toolQuery = (toolFilterByServer[srv.id] || '').trim().toLowerCase();
+              const visibleTools = toolQuery
+                ? toolsList.filter(
+                    (t) =>
+                      t.name.toLowerCase().includes(toolQuery) ||
+                      (t.description || '').toLowerCase().includes(toolQuery),
+                  )
+                : toolsList;
+
               return (
-                <div
+                <article
                   key={srv.id}
-                  className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 dark:border-slate-800 dark:bg-slate-900"
+                  className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-900"
                 >
+                  {/* Server Header: Name + Live Active/Inactive State */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {srv.name}
-                      </p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {srv.name}
+                        </p>
+                        {status === 'checking' ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <span>Comprobando...</span>
+                          </span>
+                        ) : status === 'active' ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            <span>Activo</span>
+                          </span>
+                        ) : status === 'inactive' ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-700 dark:text-rose-400">
+                            <WifiOff className="h-3 w-3 shrink-0" />
+                            <span>Inactivo</span>
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Sin verificar
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                         <span className="font-mono uppercase">{srv.transport}</span>
-                        {typeof srv.lastToolsCount === 'number' && (
+                        <span aria-hidden="true">·</span>
+                        <span>{toolsCount} herramienta(s)</span>
+                        {typeof srv.lastLatencyMs === 'number' && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{srv.lastToolsCount} tools</span>
+                            <span className="font-mono">{srv.lastLatencyMs} ms</span>
                           </>
                         )}
-                        {srv.validatedAt && (
+                        {srv.lastServerInfo && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-emerald-700 dark:text-emerald-400">
-                              Validado
-                            </span>
+                            <span className="truncate max-w-[160px]">{srv.lastServerInfo}</span>
                           </>
                         )}
                       </div>
@@ -534,14 +723,15 @@ export function McpServerRegistryView({
                       type="button"
                       aria-label={`Eliminar servidor ${srv.name}`}
                       onClick={() => onDeleteServer(srv.id)}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-800"
+                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-800 shrink-0"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
+                  {/* Command / URL Line */}
                   <p
-                    className="flex items-center gap-1.5 rounded bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700 truncate dark:bg-slate-950 dark:text-slate-300"
+                    className="flex items-center gap-1.5 rounded bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-700 truncate dark:bg-slate-950 dark:text-slate-300"
                     title={target}
                   >
                     {srv.transport === 'stdio' ? (
@@ -552,33 +742,124 @@ export function McpServerRegistryView({
                     <span className="truncate">{target}</span>
                   </p>
 
-                  <div className="flex items-center justify-end gap-2 pt-0.5">
+                  {/* Inactive reason if failed */}
+                  {status === 'inactive' && srv.lastError && (
+                    <p className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200">
+                      {srv.lastError}
+                    </p>
+                  )}
+
+                  {/* Action Toolbar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isChecking}
+                        onClick={() => void checkSavedServerStatus(srv)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${isChecking ? 'animate-spin' : ''}`} />
+                        <span>{isChecking ? 'Comprobando...' : 'Comprobar estado'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedToolsIds((prev) => ({
+                            ...prev,
+                            [srv.id]: !prev[srv.id],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <Wrench className="h-3 w-3" />
+                        <span>Herramientas ({toolsCount})</span>
+                        {isExpanded ? (
+                          <ChevronUp className="h-3 w-3" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3" />
+                        )}
+                      </button>
+                    </div>
+
                     <button
                       type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleConnectSaved(srv)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
+                      disabled={isChecking}
+                      onClick={() => void handleOpenInExecutor(srv)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
                     >
-                      {isBusy ? (
-                        <RefreshCw className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Play className="h-3 w-3" />
-                      )}
-                      <span>{isBusy ? 'Conectando...' : 'Abrir y Ejecutar'}</span>
+                      <Play className="h-3 w-3" />
+                      <span>Abrir ejecutor</span>
                     </button>
                   </div>
-                </div>
+
+                  {/* Exposed Tools List Per Connected MCP Server */}
+                  {isExpanded && (
+                    <div className="border-t border-slate-200/80 pt-2.5 space-y-2 dark:border-slate-800">
+                      {toolsList.length === 0 ? (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {status === 'active'
+                            ? 'El servidor está activo pero no expuso herramientas públicas en tools/list.'
+                            : 'Pulsa "Comprobar estado" para conectar y listar las herramientas expuestas por este servidor.'}
+                        </p>
+                      ) : (
+                        <>
+                          {toolsList.length > 5 && (
+                            <input
+                              type="search"
+                              value={toolFilterByServer[srv.id] || ''}
+                              onChange={(e) =>
+                                setToolFilterByServer((prev) => ({
+                                  ...prev,
+                                  [srv.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={`Filtrar ${toolsList.length} herramientas de ${srv.name}...`}
+                              className="w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                            />
+                          )}
+                          <ul className="divide-y divide-slate-100 rounded-md border border-slate-200/80 bg-slate-50/60 dark:divide-slate-800/80 dark:border-slate-800 dark:bg-slate-950/60 max-h-56 overflow-y-auto">
+                            {visibleTools.map((tool) => (
+                              <li
+                                key={tool.name}
+                                className="flex items-start justify-between gap-2 px-2.5 py-2"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex items-center gap-2 text-[11px]">
+                                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                      {tool.name}
+                                    </span>
+                                    {typeof tool.paramCount === 'number' && (
+                                      <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                                        {tool.paramCount} params
+                                      </span>
+                                    )}
+                                  </div>
+                                  {tool.description && (
+                                    <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
+                                      {tool.description}
+                                    </p>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenInExecutor(srv, tool.name)}
+                                  className="rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                                >
+                                  Ejecutar
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </article>
               );
             })}
           </div>
         )}
-
-        <div className="border-t border-slate-200 pt-3 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-          <p>
-            <Plus className="inline h-3 w-3 mr-1" />
-            Los servidores validados quedan disponibles en la pestaña Explorar y Ejecutar y se sincronizan en tu perfil.
-          </p>
-        </div>
       </div>
     </div>
   );

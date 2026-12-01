@@ -1,6 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Check, FileDown, Moon, Search, Sun, Trash2, UserCircle2 } from 'lucide-react';
-import type { AgentRole, ConversationSession, UserProfile, WorkspaceView } from '../types/pi';
+import { Check, FileDown, Search, Trash2, UserCircle2 } from 'lucide-react';
+import { ThemePicker } from './ThemePicker';
+import type {
+  AgentRole,
+  AppThemeId,
+  ConversationSession,
+  UserProfile,
+  WorkspaceView,
+} from '../types/pi';
 
 interface SidebarProps {
   activeUser: UserProfile | null;
@@ -9,11 +16,11 @@ interface SidebarProps {
   activeSessionId: string;
   memoryCount: number;
   storageKB: number;
-  theme: 'light' | 'dark';
+  theme: AppThemeId;
   onSelectSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
   onExportActiveMarkdown: () => void;
-  onToggleTheme: () => void;
+  onSelectTheme: (theme: AppThemeId) => void;
   onNavigateView: (view: WorkspaceView) => void;
 }
 
@@ -28,7 +35,7 @@ export function Sidebar({
   onSelectSession,
   onDeleteSession,
   onExportActiveMarkdown,
-  onToggleTheme,
+  onSelectTheme,
   onNavigateView,
 }: SidebarProps) {
   const [query, setQuery] = useState('');
@@ -195,18 +202,9 @@ export function Sidebar({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          className="pi-neon-subtle flex w-full items-center justify-between rounded-md px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors dark:text-slate-200"
-        >
-          <span>{theme === 'dark' ? 'Tema oscuro' : 'Tema claro'}</span>
-          {theme === 'dark' ? (
-            <Moon className="h-3.5 w-3.5 text-cyan-400" />
-          ) : (
-            <Sun className="h-3.5 w-3.5 text-blue-600" />
-          )}
-        </button>
+        <div className="pt-0.5">
+          <ThemePicker value={theme} onChange={onSelectTheme} variant="compact" />
+        </div>
       </div>
     </aside>
   );

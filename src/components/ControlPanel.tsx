@@ -37,6 +37,8 @@ import {
 import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
 import { CorporateProxyAuthCard } from './CorporateProxyAuthCard';
 import { LatencyChart } from './LatencyChart';
+import { LogoIdentityWidget } from './LogoIdentityWidget';
+import { ThemePicker } from './ThemePicker';
 import { WebserviceModelSelector } from './WebserviceModelSelector';
 import type {
   AgentRole,
@@ -119,6 +121,7 @@ export function ControlPanel({
     () => config.ollamaModel || 'qwen3.5',
   );
   const probeAbortRef = useRef<AbortController | null>(null);
+  const wsProbeSeqRef = useRef(0);
   const currentOllamaUrl = config.ollamaUrl || 'http://localhost:11434';
   const currentOllamaModel = config.ollamaModel || 'qwen3.5';
   const currentConnectionMode: OllamaConnectionMode =
@@ -132,6 +135,8 @@ export function ControlPanel({
   const savedConnectors = config.savedConnectors || [];
   const currentOllamaModelRef = useRef(currentOllamaModel);
   currentOllamaModelRef.current = currentOllamaModel;
+  const currentWsModelRef = useRef(currentWsModel);
+  currentWsModelRef.current = currentWsModel;
 
   useEffect(() => {
     setCustomModelDraft(currentOllamaModel);
@@ -190,6 +195,7 @@ export function ControlPanel({
       secretEnvOverride?: string,
       customPathOverride?: string,
     ) => {
+      const seq = ++wsProbeSeqRef.current;
       setWsChecking(true);
       const result = await probeWebserviceHost({
         baseUrl: targetUrl,
@@ -204,6 +210,7 @@ export function ControlPanel({
         customHeaderValue: config.webserviceHeaderValue,
         customHeaders: config.proxyAuthHeaders,
       });
+      if (seq !== wsProbeSeqRef.current) return;
       setWsProbe(result);
       if (result.ok && result.models.length > 0) {
         const discoveredNames = Array.from(
@@ -212,7 +219,7 @@ export function ControlPanel({
         const patch: Partial<PiControlConfig> = {
           discoveredWebserviceModels: discoveredNames,
         };
-        if (!config.webserviceModel) {
+        if (!currentWsModelRef.current) {
           patch.webserviceModel = discoveredNames[0];
         }
         onUpdateConfig(patch);
@@ -224,7 +231,6 @@ export function ControlPanel({
       config.proxyEnabled,
       config.webserviceHeaderName,
       config.webserviceHeaderValue,
-      config.webserviceModel,
       currentProxyUrl,
       currentWsCustomPath,
       currentWsPlatform,
@@ -233,6 +239,29 @@ export function ControlPanel({
       onUpdateConfig,
     ],
   );
+
+  // Dynamically fetch available models whenever the configured WebService/OneAI API changes
+  useEffect(() => {
+    const cleanUrl = currentWsUrl.trim();
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
+    const timer = window.setTimeout(() => {
+      void runWebserviceProbe(
+        cleanUrl,
+        currentWsPlatform,
+        currentWsSecretEnv,
+        currentWsCustomPath,
+      );
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    currentWsUrl,
+    currentWsPlatform,
+    currentWsSecretEnv,
+    currentWsCustomPath,
+    config.proxyEnabled,
+    currentProxyUrl,
+    runWebserviceProbe,
+  ]);
 
   // Real-time Ollama health & model detection every 10 seconds
   useEffect(() => {
@@ -480,6 +509,7 @@ export function ControlPanel({
               <WebserviceModelSelector
                 config={config}
                 discoveredModels={wsProbe?.models}
+                probeResult={wsProbe}
                 isProbing={wsChecking}
                 compact
                 onUpdateConfig={onUpdateConfig}
@@ -679,6 +709,28 @@ export function ControlPanel({
               >
                 Abrir vista de conexión Ollama →
               </button>
+            </div>
+          )}
+
+          {provider !== 'webservice' && provider !== 'oneai' && (
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <WebserviceModelSelector
+                config={config}
+                discoveredModels={wsProbe?.models}
+                probeResult={wsProbe}
+                isProbing={wsChecking}
+                compact
+                onUpdateConfig={onUpdateConfig}
+                onProbeModels={() =>
+                  void runWebserviceProbe(
+                    currentWsUrl,
+                    currentWsPlatform,
+                    currentWsSecretEnv,
+                    currentWsCustomPath,
+                  )
+                }
+                onOpenFullConfig={() => setPanelView('proxy')}
+              />
             </div>
           )}
 
@@ -1117,6 +1169,7 @@ export function ControlPanel({
                 <WebserviceModelSelector
                   config={config}
                   discoveredModels={wsProbe?.models}
+                  probeResult={wsProbe}
                   isProbing={wsChecking}
                   compact={false}
                   onUpdateConfig={onUpdateConfig}
@@ -1989,6 +2042,41 @@ export function ControlPanel({
           )}
 
           <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            <div className="pi-neon-subtle rounded-xl p-3">
+              <LogoIdentityWidget
+                customLogoUrl={config.customLogoDataUrl}
+                onChangeLogo={(customLogoDataUrl) =>
+                  onUpdateConfig({ customLogoDataUrl })
+                }
+              />
+            </div>
+
+            <div className="pi-neon-subtle rounded-xl p-3 space-y-3">
+              <ThemePicker
+                value={config.theme}
+                onChange={(theme) => onUpdateConfig({ theme })}
+                variant="compact"
+              />
+              <label className="flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 cursor-pointer dark:border-slate-800/80">
+                <div>
+                  <span className="block text-xs font-medium text-slate-800 dark:text-slate-200">
+                    Navegación web e integraciones
+                  </span>
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                    Permite investigar internet, aprender y ejecutar APIs si das docs
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.webAgentEnabled !== false}
+                  onChange={(e) =>
+                    onUpdateConfig({ webAgentEnabled: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+              </label>
+            </div>
+
             {config.widgetOrder.map((id) => {
               const widget = renderWidget(id);
               if (!widget) return null;

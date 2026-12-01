@@ -6,15 +6,20 @@ import {
   KeyRound,
   LogIn,
   LogOut,
-  Moon,
   RefreshCw,
-  Sun,
   UserCheck,
   UserPlus,
 } from 'lucide-react';
 import { listSavedProfileSummaries } from '../lib/localAuth';
-import type { MemoryCategory, MemoryItem, PiLocalSnapshot, UserProfile } from '../types/pi';
+import type {
+  AppThemeId,
+  MemoryCategory,
+  MemoryItem,
+  PiLocalSnapshot,
+  UserProfile,
+} from '../types/pi';
 import { PrivacyView } from './PrivacyView';
+import { ThemePicker } from './ThemePicker';
 
 const CLOUD_CATEGORY_META: Array<{
   id: MemoryCategory;
@@ -50,7 +55,7 @@ const CLOUD_CATEGORY_META: Array<{
 
 interface ProfileAuthViewProps {
   activeUser: UserProfile | null;
-  theme: 'light' | 'dark';
+  theme: AppThemeId;
   storageKB: number;
   sessionsCount: number;
   memoriesCount: number;
@@ -68,7 +73,7 @@ interface ProfileAuthViewProps {
     email: string;
     password: string;
     bio: string;
-    preferredTheme: 'light' | 'dark';
+    preferredTheme: AppThemeId;
     migrateGuestData: boolean;
   }) => Promise<void>;
   onUpdateProfile: (
@@ -116,7 +121,7 @@ export function ProfileAuthView({
   const [regPassword, setRegPassword] = useState('');
   const [regConfirm, setRegConfirm] = useState('');
   const [regBio, setRegBio] = useState('');
-  const [regTheme, setRegTheme] = useState<'light' | 'dark'>(theme);
+  const [regTheme, setRegTheme] = useState<AppThemeId>(theme);
   const [migrateGuestData, setMigrateGuestData] = useState(true);
 
   // Active profile editor state
@@ -472,36 +477,15 @@ export function ProfileAuthView({
                       />
                     </label>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                      <p className="mb-2 text-xs font-medium text-slate-700 dark:text-slate-300">
                         Tema preferido al iniciar
-                      </span>
-                      <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
-                        <button
-                          type="button"
-                          onClick={() => setRegTheme('light')}
-                          className={`inline-flex items-center gap-1 rounded-md px-3 py-1 text-xs font-medium ${
-                            regTheme === 'light'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          <Sun className="h-3.5 w-3.5" />
-                          <span>Claro</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRegTheme('dark')}
-                          className={`inline-flex items-center gap-1 rounded-md px-3 py-1 text-xs font-medium ${
-                            regTheme === 'dark'
-                              ? 'bg-slate-800 text-white shadow-xs'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          <Moon className="h-3.5 w-3.5" />
-                          <span>Oscuro</span>
-                        </button>
-                      </div>
+                      </p>
+                      <ThemePicker
+                        value={regTheme}
+                        onChange={setRegTheme}
+                        variant="detailed"
+                      />
                     </div>
 
                     <label className="flex items-start gap-2.5 cursor-pointer pt-1">
@@ -582,7 +566,7 @@ export function ProfileAuthView({
             </div>
           ) : (
             <div className="pi-neon-card rounded-2xl p-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
+              <div className="space-y-4 border-b border-slate-200 pb-4 dark:border-slate-800">
                 <div>
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     {activeUser.email}
@@ -594,32 +578,13 @@ export function ProfileAuthView({
                   </p>
                 </div>
 
-                <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateProfile({ preferredTheme: 'light' })}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      theme === 'light'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
-                    }`}
-                  >
-                    <Sun className="h-3.5 w-3.5" />
-                    <span>Tema claro</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateProfile({ preferredTheme: 'dark' })}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      theme === 'dark'
-                        ? 'bg-slate-800 text-white shadow-xs'
-                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
-                    }`}
-                  >
-                    <Moon className="h-3.5 w-3.5" />
-                    <span>Tema oscuro</span>
-                  </button>
-                </div>
+                <ThemePicker
+                  value={theme}
+                  onChange={(nextTheme) =>
+                    onUpdateProfile({ preferredTheme: nextTheme })
+                  }
+                  variant="detailed"
+                />
               </div>
 
               <form onSubmit={handleSaveProfileMeta} className="space-y-4">

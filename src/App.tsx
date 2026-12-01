@@ -8,8 +8,10 @@ import { MemoryView } from './components/MemoryView';
 import { ProfileAuthView } from './components/ProfileAuthView';
 import { RolesView } from './components/RolesView';
 import { Sidebar } from './components/Sidebar';
+import { ThemePicker } from './components/ThemePicker';
 import { TopBar } from './components/TopBar';
 import { VaultLockScreen } from './components/VaultLockScreen';
+import { WebAgentModal } from './components/WebAgentModal';
 import { DEFAULT_CONFIG, DEFAULT_ROLES } from './data/presetRoles';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
 import {
@@ -62,10 +64,22 @@ import {
   streamWebserviceChat,
 } from './lib/ollamaClient';
 import { downloadConversationMarkdown } from './lib/markdownExport';
+import { PI_ASSETS } from './lib/pdfManualGenerator';
 import { getRoleVisualTheme } from './lib/roleTheme';
 import { detectMessageSentiment } from './lib/sentimentEngine';
+import { applyThemeToDocument } from './lib/themes';
+import {
+  analyzeWebIntentAndDocs,
+  browseWebUrl,
+  executeDocumentedIntegration,
+  extractWebResearchLearnings,
+  parseIntegrationPlanFromText,
+  runSingleModelCompletion,
+  searchWeb,
+} from './lib/webAgentEngine';
 import type {
   AgentRole,
+  AppThemeId,
   ChatAttachment,
   ChatMessage,
   ConversationSession,
@@ -75,6 +89,8 @@ import type {
   PiControlConfig,
   PiLocalSnapshot,
   UserProfile,
+  WebAgentLogStep,
+  WebBrowseResult,
   WorkspaceView,
 } from './types/pi';
 
@@ -159,6 +175,8 @@ export default function App() {
   const [roleLimitNotice, setRoleLimitNotice] = useState<string | null>(null);
   const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
   const [mediaGallery, setMediaGallery] = useState<GeneratedMediaItem[]>([]);
+  const [webAgentModalOpen, setWebAgentModalOpen] = useState(false);
+  const [webSteps, setWebSteps] = useState<WebAgentLogStep[]>([]);
   const [studioChatAttachment, setStudioChatAttachment] = useState<{
     attachment: ChatAttachment;
     suggestedPrompt?: string;
@@ -195,7 +213,7 @@ export default function App() {
   const hydrateVaultForScope = useCallback(
     async (
       targetScopeId: string | null,
-      fallbackTheme?: 'light' | 'dark',
+      fallbackTheme?: AppThemeId,
     ) => {
       const encrypted = await loadEncryptedEnvelope(targetScopeId);
       if (encrypted) {
@@ -317,7 +335,16 @@ export default function App() {
           if (!active) return;
 
           const loadedRoles = snapshot.roles?.length ? snapshot.roles : DEFAULT_ROLES;
-          const loadedConfig = { ...DEFAULT_CONFIG, ...snapshot.config };
+          const preservedLocalLogo =
+            !snapshot.config?.customLogoDataUrl &&
+            seedSnap.config?.customLogoDataUrl?.startsWith('data:')
+              ? seedSnap.config.customLogoDataUrl
+              : undefined;
+          const loadedConfig = {
+            ...DEFAULT_CONFIG,
+            ...snapshot.config,
+            ...(preservedLocalLogo ? { customLogoDataUrl: preservedLocalLogo } : {}),
+          };
           const loadedSessions = snapshot.sessions?.length
             ? normalizeSessions(snapshot.sessions, loadedRoles[0])
             : [createEmptySession(loadedRoles[0])];
@@ -395,10 +422,27 @@ export default function App() {
     };
   }, [hydrateVaultForScope, seedCloudTrack]);
 
-  // Sync Tailwind dark mode class
+  // Sync active visual theme (data-theme + Tailwind dark class)
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', config.theme === 'dark');
+    applyThemeToDocument(config.theme);
   }, [config.theme]);
+
+  const activeLogoSrc = useMemo(
+    () => config.customLogoDataUrl?.trim() || PI_ASSETS.logo,
+    [config.customLogoDataUrl],
+  );
+
+  // Sync browser favicon dynamically with custom or preset PiAgent logo (zero server restart)
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    let link = document.querySelector("link[rel='icon']") as HTMLLinkElement | null;
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'icon';
+      document.head.appendChild(link);
+    }
+    link.href = activeLogoSrc;
+  }, [activeLogoSrc]);
 
   // Persist locally immediately via sync mirror + scoped IndexedDB, plus flush on unload
   useEffect(() => {
@@ -724,7 +768,7 @@ export default function App() {
       email: string;
       password: string;
       bio: string;
-      preferredTheme: 'light' | 'dark';
+      preferredTheme: AppThemeId;
       migrateGuestData: boolean;
     }) => {
       isSwitchingScopeRef.current = true;
@@ -1207,6 +1251,386 @@ export default function App() {
         : undefined;
 
       try {
+        let outboundPrompt = text || 'Analiza los archivos adjuntos.';
+
+        // Autonomous Web Research & Doc-Gated Integration Pipeline
+        if (config.webAgentEnabled !== false && text) {
+          const webIntent = analyzeWebIntentAndDocs(effectiveText, attachments);
+
+          if (webIntent.wantsIntegrationExec && !webIntent.hasDocumentationProvided) {
+            const guardReply = [
+              'No puedo ejecutar esta integración de forma autónoma todavía porque **no se proporcionó la documentación del sistema a integrar**.',
+              '',
+              'Para que PiAgent planifique y ejecute la integración por sí mismo con seguridad:',
+              '- Incluye la **URL de la documentación** oficial o endpoint OpenAPI/Swagger en tu mensaje,',
+              '- Pega un fragmento de la **documentación o ejemplo cURL/JSON**, o adjunta un archivo `.txt`/`.md`/`.json`/`.pdf`,',
+              '- O abre **Web & Integrar** junto al botón Estudio.',
+            ].join('\n');
+
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === activeSession.id
+                  ? {
+                      ...s,
+                      messages: s.messages.map((m) =>
+                        m.id === assistantMsgId
+                          ? {
+                              ...m,
+                              content: guardReply,
+                              latencyMs: Math.round(performance.now() - startTime),
+                              sentiment: 'analitico',
+                            }
+                          : m,
+                      ),
+                      updatedAt: Date.now(),
+                    }
+                  : s,
+              ),
+            );
+            return;
+          }
+
+          if (
+            webIntent.urls.length > 0 ||
+            webIntent.wantsWebSearch ||
+            webIntent.wantsIntegrationExec
+          ) {
+            const steps: WebAgentLogStep[] = [];
+            const pushOrUpdateStep = (step: WebAgentLogStep) => {
+              const idx = steps.findIndex((s) => s.id === step.id);
+              if (idx >= 0) steps[idx] = step;
+              else steps.push(step);
+              setWebSteps([...steps]);
+            };
+
+            const browsedPages: WebBrowseResult[] = [];
+            const webContextParts: string[] = [];
+            const collectedLearnings: Array<{
+              content: string;
+              category: MemoryCategory;
+              importance: number;
+            }> = [];
+
+            if (webIntent.urls.length > 0) {
+              for (const url of webIntent.urls.slice(0, 2)) {
+                const stepId = `browse_${url}`;
+                pushOrUpdateStep({
+                  id: stepId,
+                  phase: 'browse',
+                  title: 'Navegando URL',
+                  status: 'running',
+                  detail: url,
+                });
+                try {
+                  const page = await browseWebUrl(url, config, controller.signal);
+                  if (page.ok && page.textContent) {
+                    browsedPages.push(page);
+                    collectedLearnings.push(...extractWebResearchLearnings(page));
+                    webContextParts.push(
+                      [
+                        `### Página consultada: ${page.title} (${page.finalUrl})`,
+                        page.detectedEndpoints.length > 0
+                          ? `Endpoints detectados: ${page.detectedEndpoints.join(', ')}`
+                          : '',
+                        page.textContent.slice(0, 7000),
+                      ]
+                        .filter(Boolean)
+                        .join('\n'),
+                    );
+                    pushOrUpdateStep({
+                      id: stepId,
+                      phase: 'browse',
+                      title: 'URL leída',
+                      status: 'done',
+                      detail: page.title || url,
+                    });
+                  } else {
+                    pushOrUpdateStep({
+                      id: stepId,
+                      phase: 'browse',
+                      title: 'No se pudo leer URL',
+                      status: 'error',
+                      detail: page.error || url,
+                    });
+                  }
+                } catch (browseErr) {
+                  if ((browseErr as Error).name === 'AbortError') throw browseErr;
+                  pushOrUpdateStep({
+                    id: stepId,
+                    phase: 'browse',
+                    title: 'Error de navegación',
+                    status: 'error',
+                    detail: url,
+                  });
+                }
+              }
+            } else if (webIntent.wantsWebSearch && webIntent.searchQuery) {
+              pushOrUpdateStep({
+                id: 'web_search',
+                phase: 'search',
+                title: 'Buscando en internet',
+                status: 'running',
+                detail: webIntent.searchQuery,
+              });
+              try {
+                const searchRes = await searchWeb(
+                  webIntent.searchQuery,
+                  config,
+                  controller.signal,
+                  3,
+                );
+                if (searchRes.ok && searchRes.results.length > 0) {
+                  pushOrUpdateStep({
+                    id: 'web_search',
+                    phase: 'search',
+                    title: `${searchRes.results.length} resultados`,
+                    status: 'done',
+                    detail: webIntent.searchQuery,
+                  });
+                  const searchSummary = searchRes.results
+                    .map((r, i) => `${i + 1}. ${r.title} (${r.url}) — ${r.snippet}`)
+                    .join('\n');
+                  webContextParts.push(`### Resultados de búsqueda web:\n${searchSummary}`);
+
+                  for (const topResult of searchRes.results.slice(0, 2)) {
+                    const stepId = `browse_${topResult.url}`;
+                    pushOrUpdateStep({
+                      id: stepId,
+                      phase: 'browse',
+                      title: 'Leyendo fuente',
+                      status: 'running',
+                      detail: topResult.title,
+                    });
+                    try {
+                      const page = await browseWebUrl(
+                        topResult.url,
+                        config,
+                        controller.signal,
+                      );
+                      if (page.ok && page.textContent) {
+                        browsedPages.push(page);
+                        collectedLearnings.push(...extractWebResearchLearnings(page));
+                        webContextParts.push(
+                          `### Contenido de ${page.title} (${page.finalUrl}):\n${page.textContent.slice(0, 4500)}`,
+                        );
+                        pushOrUpdateStep({
+                          id: stepId,
+                          phase: 'learn',
+                          title: 'Fuente aprendida',
+                          status: 'done',
+                          detail: page.title,
+                        });
+                      } else {
+                        pushOrUpdateStep({
+                          id: stepId,
+                          phase: 'browse',
+                          title: 'Fuente omitida',
+                          status: 'error',
+                          detail: topResult.title,
+                        });
+                      }
+                    } catch (innerErr) {
+                      if ((innerErr as Error).name === 'AbortError') throw innerErr;
+                      pushOrUpdateStep({
+                        id: stepId,
+                        phase: 'browse',
+                        title: 'Error al leer',
+                        status: 'error',
+                        detail: topResult.title,
+                      });
+                    }
+                  }
+                } else {
+                  pushOrUpdateStep({
+                    id: 'web_search',
+                    phase: 'search',
+                    title: 'Sin resultados web',
+                    status: 'error',
+                    detail: searchRes.error || webIntent.searchQuery,
+                  });
+                }
+              } catch (searchErr) {
+                if ((searchErr as Error).name === 'AbortError') throw searchErr;
+                pushOrUpdateStep({
+                  id: 'web_search',
+                  phase: 'search',
+                  title: 'Error de búsqueda',
+                  status: 'error',
+                  detail: webIntent.searchQuery,
+                });
+              }
+            }
+
+            if (collectedLearnings.length > 0 && config.autoLearnMemory) {
+              setMemories((prev) => {
+                const merged = mergeLearnedMemories(
+                  prev,
+                  collectedLearnings,
+                  activeRole.title,
+                  'auto',
+                );
+                if (merged.addedCount > 0 || merged.reinforcedCount > 0) {
+                  setLearnedNotice(
+                    `Aprendizaje web: ${merged.addedCount} nuevo(s) · ${merged.reinforcedCount} reforzado(s).`,
+                  );
+                  window.setTimeout(() => setLearnedNotice(null), 4000);
+                }
+                return merged.nextMemories;
+              });
+            }
+
+            // Execute autonomous HTTP integration ONLY when documentation is verified
+            if (webIntent.wantsIntegrationExec) {
+              const attachmentDocs = (attachments || [])
+                .filter((a) => a.textContent && a.textContent.trim().length > 0)
+                .map((a) => `Archivo ${a.name}:\n${a.textContent?.slice(0, 6000)}`)
+                .join('\n\n');
+
+              const docPool = [
+                webContextParts.join('\n\n'),
+                attachmentDocs,
+                webIntent.hasInlineDocs ? effectiveText : '',
+              ]
+                .filter(Boolean)
+                .join('\n\n');
+
+              const docSource =
+                browsedPages[0]?.finalUrl ||
+                webIntent.docSummaryLabel ||
+                'Documentación proporcionada por el usuario';
+
+              if (docPool.trim().length < 25) {
+                webContextParts.push(
+                  '### Aviso de Integración:\nNo se pudo extraer documentación suficiente desde la fuente proporcionada para ejecutar la llamada de forma segura.',
+                );
+              } else {
+                pushOrUpdateStep({
+                  id: 'plan_integration',
+                  phase: 'execute',
+                  title: 'Planificando integración con docs',
+                  status: 'running',
+                  detail: docSource,
+                });
+                try {
+                  const plannerPrompt = [
+                    'Prepara exactamente UNA llamada HTTP real basada ESTRICTAMENTE en la documentación proporcionada.',
+                    `Solicitud del usuario: ${effectiveText}`,
+                    'Documentación disponible:',
+                    docPool.slice(0, 14000),
+                    '',
+                    'Responde SOLO con:',
+                    '[[PI_INTEGRATION_CALL]]',
+                    '{"method":"GET","url":"https://...","queryParams":{},"headers":{},"body":null,"secretEnvVar":"","authHeaderName":"Authorization","authPrefix":"Bearer ","summary":"Descripción"}',
+                    '[[/PI_INTEGRATION_CALL]]',
+                  ].join('\n');
+
+                  const planText = await runSingleModelCompletion({
+                    config,
+                    activeRole,
+                    systemPromptOverride:
+                      'Eres un ingeniero de integraciones REST/HTTP. Construye la llamada exacta únicamente a partir de la documentación dada sin inventar endpoints.',
+                    userPrompt: plannerPrompt,
+                    signal: controller.signal,
+                  });
+
+                  const parsed = parseIntegrationPlanFromText(planText);
+                  for (const note of parsed.learnedNotes) {
+                    addManualMemory(note, 'tecnico', 5);
+                  }
+
+                  if (parsed.plan) {
+                    pushOrUpdateStep({
+                      id: 'plan_integration',
+                      phase: 'execute',
+                      title: 'Plan validado',
+                      status: 'done',
+                      detail: `${parsed.plan.method} ${parsed.plan.url}`,
+                    });
+                    pushOrUpdateStep({
+                      id: 'exec_integration',
+                      phase: 'execute',
+                      title: 'Ejecutando integración',
+                      status: 'running',
+                      detail: parsed.plan.url,
+                    });
+
+                    const execRes = await executeDocumentedIntegration(
+                      parsed.plan,
+                      docSource,
+                      config,
+                      controller.signal,
+                    );
+
+                    pushOrUpdateStep({
+                      id: 'exec_integration',
+                      phase: 'execute',
+                      title: execRes.ok
+                        ? `Ejecutado HTTP ${execRes.status}`
+                        : `HTTP ${execRes.status}`,
+                      status: execRes.ok ? 'done' : 'error',
+                      detail: `${execRes.latencyMs} ms`,
+                    });
+
+                    if (execRes.ok && config.autoLearnMemory) {
+                      addManualMemory(
+                        `[Integración] ${parsed.plan.method} ${parsed.plan.url} -> HTTP ${execRes.status}`,
+                        'tecnico',
+                        4,
+                      );
+                    }
+
+                    const bodyStr =
+                      typeof execRes.responseBody === 'string'
+                        ? execRes.responseBody
+                        : JSON.stringify(execRes.responseBody, null, 2);
+                    webContextParts.push(
+                      [
+                        '### RESULTADO DE INTEGRACIÓN AUTÓNOMA EJECUTADA:',
+                        `Método y URL: ${execRes.requestSummary.method} ${execRes.requestSummary.url}`,
+                        `Estado HTTP: ${execRes.status} (${execRes.latencyMs} ms)`,
+                        `Documentación fuente: ${docSource}`,
+                        execRes.error ? `Error: ${execRes.error}` : '',
+                        `Respuesta recibida:\n${bodyStr.slice(0, 6000)}`,
+                      ]
+                        .filter(Boolean)
+                        .join('\n'),
+                    );
+                  } else {
+                    pushOrUpdateStep({
+                      id: 'plan_integration',
+                      phase: 'blocked',
+                      title: 'Sin endpoint ejecutable',
+                      status: 'error',
+                      detail: parsed.refusalReason || 'Falta endpoint explícito',
+                    });
+                  }
+                } catch (intErr) {
+                  if ((intErr as Error).name === 'AbortError') throw intErr;
+                  pushOrUpdateStep({
+                    id: 'exec_integration',
+                    phase: 'execute',
+                    title: 'Error de integración',
+                    status: 'error',
+                    detail:
+                      intErr instanceof Error ? intErr.message : 'Fallo ejecutando',
+                  });
+                }
+              }
+            }
+
+            if (webContextParts.length > 0) {
+              outboundPrompt = [
+                outboundPrompt,
+                '',
+                '[CONTEXTO OBTENIDO EN TIEMPO REAL POR PIAGENT DESDE INTERNET / INTEGRACIÓN]',
+                ...webContextParts,
+                '',
+                'Usa esta información verificada (citando las URLs reales consultadas y mostrando resultados o bloques de código claros si corresponde).',
+              ].join('\n');
+            }
+          }
+        }
+
         if (useWebservice) {
           const wsPlatform = useOneAi ? 'oneai' : (config.webservicePlatform || 'openai-compat');
           const wsBaseUrl = useOneAi
@@ -1252,7 +1676,7 @@ export default function App() {
               })),
               {
                 role: 'user',
-                content: text || 'Analiza los archivos adjuntos.',
+                content: outboundPrompt,
                 ...(hasAttachments ? { attachments } : {}),
               },
             ],
@@ -1304,7 +1728,7 @@ export default function App() {
               })),
               {
                 role: 'user',
-                content: text || 'Analiza los archivos adjuntos.',
+                content: outboundPrompt,
                 ...(hasAttachments ? { attachments } : {}),
               },
             ],
@@ -1340,7 +1764,7 @@ export default function App() {
                 })),
                 {
                   role: 'user',
-                  content: text || 'Analiza los archivos adjuntos.',
+                  content: outboundPrompt,
                   ...(hasAttachments ? { attachments } : {}),
                 },
               ],
@@ -1559,6 +1983,7 @@ export default function App() {
         }
       } finally {
         setIsStreaming(false);
+        setWebSteps([]);
         abortControllerRef.current = null;
       }
     },
@@ -1567,28 +1992,7 @@ export default function App() {
       activeSession,
       addManualMemory,
       assignQuickRole,
-      config.aiProvider,
-      config.autoLearnMemory,
-      config.autoSpeakReplies,
-      config.corporateProxyUrl,
-      config.ecoContextPruning,
-      config.maxInjectedMemories,
-      config.ollamaConnectionMode,
-      config.ollamaModel,
-      config.ollamaUrl,
-      config.proxyAuthHeaders,
-      config.proxyEnabled,
-      config.reasoningMode,
-      config.responseStyle,
-      config.userNotes,
-      config.voiceLanguage,
-      config.webserviceCustomPath,
-      config.webserviceHeaderName,
-      config.webserviceHeaderValue,
-      config.webserviceModel,
-      config.webservicePlatform,
-      config.webserviceSecretEnvVar,
-      config.webserviceUrl,
+      config,
       isStreaming,
       memories,
       voice,
@@ -1673,6 +2077,7 @@ export default function App() {
       <TopBar
         activeView={activeView}
         accentBarClass={roleTheme.accentBar}
+        logoSrc={activeLogoSrc}
         onSelectView={setActiveView}
         onNewSession={() => handleNewSession()}
       />
@@ -1689,9 +2094,7 @@ export default function App() {
           onSelectSession={handleSelectSession}
           onDeleteSession={handleDeleteSession}
           onExportActiveMarkdown={handleExportActiveMarkdown}
-          onToggleTheme={() =>
-            updateConfig({ theme: config.theme === 'dark' ? 'light' : 'dark' })
-          }
+          onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
           onNavigateView={setActiveView}
         />
 
@@ -1753,15 +2156,13 @@ export default function App() {
                 >
                   {activeUser ? `Perfil: ${activeUser.name}` : 'Invitado · Iniciar sesión'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateConfig({ theme: config.theme === 'dark' ? 'light' : 'dark' })
-                  }
-                  className="pi-neon-subtle w-full rounded-md px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100"
-                >
-                  {config.theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
-                </button>
+                <div className="pt-1">
+                  <ThemePicker
+                    value={config.theme}
+                    onChange={(nextTheme) => updateConfig({ theme: nextTheme })}
+                    variant="compact"
+                  />
+                </div>
               </div>
             </div>
             <button
@@ -1819,6 +2220,9 @@ export default function App() {
                 onOpenMobileSessions={() => setMobileSessionsOpen(true)}
                 injectedAttachment={studioChatAttachment}
                 onOpenMediaStudio={() => setActiveView('media')}
+                logoSrc={activeLogoSrc}
+                webSteps={webSteps}
+                onOpenWebAgentModal={() => setWebAgentModalOpen(true)}
               />
 
               {config.controlPanelOpen && (
@@ -1935,7 +2339,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'manual' && <ManualView />}
+          {activeView === 'manual' && <ManualView logoSrc={activeLogoSrc} />}
 
           {activeView === 'media' && (
             <MediaStudioView
@@ -2020,6 +2424,18 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <WebAgentModal
+        open={webAgentModalOpen}
+        config={config}
+        activeRole={activeRole}
+        onClose={() => setWebAgentModalOpen(false)}
+        onSaveMemory={addManualMemory}
+        onSendSummaryToChat={(promptText) => {
+          setActiveView('chat');
+          void handleSendMessage(promptText, 'text');
+        }}
+      />
     </div>
   );
 }

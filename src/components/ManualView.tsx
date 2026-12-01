@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   BookOpen,
@@ -27,6 +27,10 @@ function ResilientPhoto({
 }) {
   const [failed, setFailed] = useState(false);
 
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   if (failed) {
     return (
       <div
@@ -50,14 +54,15 @@ function ResilientPhoto({
   );
 }
 
-export function ManualView() {
+export function ManualView({ logoSrc }: { logoSrc?: string }) {
   const [downloading, setDownloading] = useState(false);
   const [downloadedOnce, setDownloadedOnce] = useState(false);
+  const activeLogo = logoSrc?.trim() || PI_ASSETS.wordmarkLogo;
 
   const handleDownloadPdf = async () => {
     setDownloading(true);
     try {
-      await generatePiManualPdf();
+      await generatePiManualPdf(activeLogo);
       setDownloadedOnce(true);
     } finally {
       setDownloading(false);
@@ -105,8 +110,8 @@ export function ManualView() {
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
           <div className="pi-neon-card rounded-xl p-5 flex flex-col justify-between">
             <ResilientPhoto
-              src={PI_ASSETS.wordmarkLogo}
-              alt="Logo oficial 3D de Pi Agent con emblema π"
+              src={activeLogo}
+              alt="Logo oficial de Pi Agent con emblema π"
               fallbackTitle="Pi Agent"
               aspectClass="aspect-square"
             />

@@ -27,7 +27,82 @@
 }
 
 /* ============================================================================
-   Luminous Gradient & Neon-Pulse Border System (Light / White & Dark Themes)
+   5 Ergonomic Themes: Claro, Oscuro, Papel Cálido, Bosque Sereno, Ártico Nord
+   ============================================================================ */
+
+/* Theme 3: Papel Cálido (Sepia low-glare reading paper, light-base) */
+html[data-theme="paper"] {
+  --color-slate-50: #f6f1e7;
+  --color-slate-100: #eee6d7;
+  --color-slate-200: #dfd5c2;
+  --color-slate-300: #cbbda5;
+  --color-slate-400: #8a7b66;
+  --color-slate-500: #6f614f;
+  --color-slate-600: #564a3b;
+  --color-slate-700: #41372b;
+  --color-slate-800: #2f271e;
+  --color-slate-900: #231d16;
+  --color-slate-950: #1a1510;
+  --color-blue-600: #b45309;
+  --color-blue-700: #92400e;
+  --color-blue-50: #fef3c7;
+  color-scheme: light;
+}
+
+html[data-theme="paper"] .bg-white {
+  background-color: #fcf9f2;
+}
+
+html[data-theme="paper"] .bg-white\/90 {
+  background-color: rgba(252, 249, 242, 0.92);
+}
+
+html[data-theme="paper"] .bg-white\/80 {
+  background-color: rgba(252, 249, 242, 0.85);
+}
+
+/* Theme 4: Bosque Sereno (Botanical sage night, low-fatigue dark-base) */
+html[data-theme="sage"].dark {
+  --color-slate-950: #0c1512;
+  --color-slate-900: #13201b;
+  --color-slate-800: #21342c;
+  --color-slate-700: #2e473d;
+  --color-slate-600: #4a6b5d;
+  --color-slate-500: #789487;
+  --color-slate-400: #9bb5a8;
+  --color-slate-300: #c3d7cd;
+  --color-slate-200: #dce9e2;
+  --color-slate-100: #edf5f0;
+  --color-slate-50: #f5faf7;
+  --color-blue-600: #0f766e;
+  --color-blue-500: #14b8a6;
+  --color-cyan-400: #34d399;
+  --color-cyan-300: #6ee7b7;
+  color-scheme: dark;
+}
+
+/* Theme 5: Ártico Nord (Nordic twilight slate-blue, ergonomic dark-base) */
+html[data-theme="nord"].dark {
+  --color-slate-950: #191e28;
+  --color-slate-900: #212734;
+  --color-slate-800: #313a4c;
+  --color-slate-700: #404c63;
+  --color-slate-600: #5d6c87;
+  --color-slate-500: #8291ad;
+  --color-slate-400: #a3b1ca;
+  --color-slate-300: #cbd4e6;
+  --color-slate-200: #dde4f0;
+  --color-slate-100: #ebeff7;
+  --color-slate-50: #f4f7fb;
+  --color-blue-600: #4c74a8;
+  --color-blue-500: #5e81ac;
+  --color-cyan-400: #88c0d0;
+  --color-cyan-300: #8fbcbb;
+  color-scheme: dark;
+}
+
+/* ============================================================================
+   Luminous Gradient & Neon-Pulse Border System (All 5 Themes)
    ============================================================================ */
 @keyframes pi-neon-breathe {
   0%, 100% {
@@ -43,11 +118,11 @@
 @keyframes pi-neon-breathe-dark {
   0%, 100% {
     background-position: 0% 50%;
-    box-shadow: 0 0 18px -5px rgba(34, 211, 238, 0.28), 0 0 8px -2px rgba(59, 130, 246, 0.22);
+    box-shadow: 0 0 18px -5px rgba(34, 211, 238, 0.24), 0 0 8px -2px rgba(59, 130, 246, 0.18);
   }
   50% {
     background-position: 100% 50%;
-    box-shadow: 0 0 28px -4px rgba(34, 211, 238, 0.45), 0 0 12px -2px rgba(16, 185, 129, 0.3);
+    box-shadow: 0 0 26px -4px rgba(34, 211, 238, 0.38), 0 0 12px -2px rgba(16, 185, 129, 0.24);
   }
 }
 
@@ -69,6 +144,28 @@
   animation: pi-neon-breathe-dark 4.5s ease-in-out infinite;
 }
 
+html[data-theme="paper"] .pi-neon-card {
+  background-image:
+    linear-gradient(#fcf9f2, #fcf9f2),
+    linear-gradient(125deg, #d97706, #0f766e, #b45309, #d97706);
+  box-shadow: 0 4px 16px -6px rgba(120, 86, 36, 0.14);
+  animation: none;
+}
+
+html[data-theme="sage"].dark .pi-neon-card {
+  background-image:
+    linear-gradient(#13201b, #13201b),
+    linear-gradient(125deg, #10b981, #0d9488, #34d399, #10b981);
+  box-shadow: 0 6px 20px -6px rgba(16, 185, 129, 0.2);
+}
+
+html[data-theme="nord"].dark .pi-neon-card {
+  background-image:
+    linear-gradient(#212734, #212734),
+    linear-gradient(125deg, #88c0d0, #5e81ac, #8fbcbb, #88c0d0);
+  box-shadow: 0 6px 20px -6px rgba(136, 192, 208, 0.18);
+}
+
 .pi-neon-surface {
   border: 1.5px solid transparent;
   background-image:
@@ -87,6 +184,25 @@
   animation: pi-neon-breathe-dark 5.5s ease-in-out infinite;
 }
 
+html[data-theme="paper"] .pi-neon-surface {
+  background-image:
+    linear-gradient(#f6f1e7, #f6f1e7),
+    linear-gradient(130deg, rgba(217, 119, 6, 0.45), rgba(15, 118, 110, 0.4), rgba(180, 83, 9, 0.4));
+  animation: none;
+}
+
+html[data-theme="sage"].dark .pi-neon-surface {
+  background-image:
+    linear-gradient(#0c1512, #0c1512),
+    linear-gradient(130deg, rgba(16, 185, 129, 0.55), rgba(13, 148, 136, 0.55), rgba(52, 211, 153, 0.45));
+}
+
+html[data-theme="nord"].dark .pi-neon-surface {
+  background-image:
+    linear-gradient(#191e28, #191e28),
+    linear-gradient(130deg, rgba(136, 192, 208, 0.55), rgba(94, 129, 172, 0.55), rgba(143, 188, 187, 0.45));
+}
+
 .pi-neon-subtle {
   border: 1px solid transparent;
   background-image:
@@ -100,6 +216,24 @@
   background-image:
     linear-gradient(#0f172a, #0f172a),
     linear-gradient(120deg, rgba(34, 211, 238, 0.55), rgba(59, 130, 246, 0.6), rgba(52, 211, 153, 0.48));
+}
+
+html[data-theme="paper"] .pi-neon-subtle {
+  background-image:
+    linear-gradient(#fcf9f2, #fcf9f2),
+    linear-gradient(120deg, rgba(180, 83, 9, 0.35), rgba(15, 118, 110, 0.35), rgba(217, 119, 6, 0.3));
+}
+
+html[data-theme="sage"].dark .pi-neon-subtle {
+  background-image:
+    linear-gradient(#13201b, #13201b),
+    linear-gradient(120deg, rgba(16, 185, 129, 0.42), rgba(13, 148, 136, 0.46), rgba(52, 211, 153, 0.36));
+}
+
+html[data-theme="nord"].dark .pi-neon-subtle {
+  background-image:
+    linear-gradient(#212734, #212734),
+    linear-gradient(120deg, rgba(136, 192, 208, 0.42), rgba(94, 129, 172, 0.48), rgba(143, 188, 187, 0.38));
 }
 
 /* Playback waveform fallback cadence */
@@ -136,6 +270,128 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.55);
+}
+
+/* ============================================================================
+   Prism.js Syntax Highlighting Tokens (Light & Dark Themes)
+   ============================================================================ */
+.pi-prism-code .token.comment,
+.pi-prism-code .token.prolog,
+.pi-prism-code .token.doctype,
+.pi-prism-code .token.cdata {
+  color: #64748b;
+  font-style: italic;
+}
+
+.pi-prism-code .token.punctuation {
+  color: #475569;
+}
+
+.pi-prism-code .token.property,
+.pi-prism-code .token.tag,
+.pi-prism-code .token.constant,
+.pi-prism-code .token.symbol,
+.pi-prism-code .token.deleted {
+  color: #be123c;
+}
+
+.pi-prism-code .token.boolean,
+.pi-prism-code .token.number {
+  color: #b45309;
+}
+
+.pi-prism-code .token.selector,
+.pi-prism-code .token.attr-name,
+.pi-prism-code .token.string,
+.pi-prism-code .token.char,
+.pi-prism-code .token.builtin,
+.pi-prism-code .token.inserted {
+  color: #047857;
+}
+
+.pi-prism-code .token.operator,
+.pi-prism-code .token.entity,
+.pi-prism-code .token.url {
+  color: #0369a1;
+}
+
+.pi-prism-code .token.atrule,
+.pi-prism-code .token.attr-value,
+.pi-prism-code .token.keyword {
+  color: #4338ca;
+  font-weight: 500;
+}
+
+.pi-prism-code .token.function,
+.pi-prism-code .token.class-name {
+  color: #1d4ed8;
+  font-weight: 500;
+}
+
+.pi-prism-code .token.regex,
+.pi-prism-code .token.important,
+.pi-prism-code .token.variable {
+  color: #c2410c;
+}
+
+/* Dark base themes (Oscuro, Bosque Sereno, Ártico Nord) */
+.dark .pi-prism-code .token.comment,
+.dark .pi-prism-code .token.prolog,
+.dark .pi-prism-code .token.doctype,
+.dark .pi-prism-code .token.cdata {
+  color: #7c8ea8;
+  font-style: italic;
+}
+
+.dark .pi-prism-code .token.punctuation {
+  color: #94a3b8;
+}
+
+.dark .pi-prism-code .token.property,
+.dark .pi-prism-code .token.tag,
+.dark .pi-prism-code .token.constant,
+.dark .pi-prism-code .token.symbol,
+.dark .pi-prism-code .token.deleted {
+  color: #fb7185;
+}
+
+.dark .pi-prism-code .token.boolean,
+.dark .pi-prism-code .token.number {
+  color: #fbbf24;
+}
+
+.dark .pi-prism-code .token.selector,
+.dark .pi-prism-code .token.attr-name,
+.dark .pi-prism-code .token.string,
+.dark .pi-prism-code .token.char,
+.dark .pi-prism-code .token.builtin,
+.dark .pi-prism-code .token.inserted {
+  color: #34d399;
+}
+
+.dark .pi-prism-code .token.operator,
+.dark .pi-prism-code .token.entity,
+.dark .pi-prism-code .token.url {
+  color: #38bdf8;
+}
+
+.dark .pi-prism-code .token.atrule,
+.dark .pi-prism-code .token.attr-value,
+.dark .pi-prism-code .token.keyword {
+  color: #c084fc;
+  font-weight: 500;
+}
+
+.dark .pi-prism-code .token.function,
+.dark .pi-prism-code .token.class-name {
+  color: #60a5fa;
+  font-weight: 500;
+}
+
+.dark .pi-prism-code .token.regex,
+.dark .pi-prism-code .token.important,
+.dark .pi-prism-code .token.variable {
+  color: #fb923c;
 }
 
 @media (prefers-reduced-motion: reduce) {

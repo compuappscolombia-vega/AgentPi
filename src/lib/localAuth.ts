@@ -1,4 +1,4 @@
-import type { UserProfile } from '../types/pi';
+import type { AppThemeId, UserProfile } from '../types/pi';
 
 const ACCOUNTS_LS_KEY = 'pi_31416_local_accounts_v1';
 const ACTIVE_ACCOUNT_LS_KEY = 'pi_31416_active_profile_id_v1';
@@ -112,7 +112,7 @@ export async function registerLocalAccount(input: {
   email: string;
   password: string;
   bio?: string;
-  preferredTheme: 'light' | 'dark';
+  preferredTheme: AppThemeId;
 }): Promise<UserProfile> {
   const cleanName = input.name.trim();
   const cleanEmail = input.email.trim().toLowerCase();

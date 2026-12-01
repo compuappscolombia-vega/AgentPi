@@ -70,6 +70,12 @@ export interface ProxyAuthHeader {
 
 export type McpTransportType = 'auto' | 'streamable-http' | 'sse' | 'stdio';
 
+export interface McpToolSummary {
+  name: string;
+  description?: string;
+  paramCount?: number;
+}
+
 export interface McpServerProfile {
   id: string;
   name: string;
@@ -82,6 +88,11 @@ export interface McpServerProfile {
   validatedAt?: number;
   lastServerInfo?: string;
   lastToolsCount?: number;
+  lastStatus?: 'active' | 'inactive';
+  lastCheckedAt?: number;
+  lastLatencyMs?: number;
+  lastError?: string;
+  lastTools?: McpToolSummary[];
   createdAt: number;
 }
 
@@ -122,12 +133,14 @@ export type PanelWidgetId =
   | 'voice'
   | 'notes';
 
+export type AppThemeId = 'light' | 'dark' | 'paper' | 'sage' | 'nord';
+
 export interface UserProfile {
   id: string;
   name: string;
   email: string;
   bio: string;
-  preferredTheme: 'light' | 'dark';
+  preferredTheme: AppThemeId;
   createdAt: number;
   lastLoginAt: number;
   authSource?: 'local' | 'cloud';
@@ -234,10 +247,58 @@ export interface PiControlConfig {
   voiceRate: number;
   continuousVoiceMode: boolean;
   userNotes: string;
-  theme: 'light' | 'dark';
+  theme: AppThemeId;
+  customLogoDataUrl?: string;
+  webAgentEnabled?: boolean;
   controlPanelOpen: boolean;
   widgetOrder: PanelWidgetId[];
   visibleWidgets: Record<PanelWidgetId, boolean>;
+}
+
+export interface WebSearchResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface WebBrowseResult {
+  ok: boolean;
+  url: string;
+  finalUrl: string;
+  title: string;
+  contentType: string;
+  textContent: string;
+  codeSnippets: string[];
+  detectedEndpoints: string[];
+  links: Array<{ text: string; url: string }>;
+  latencyMs?: number;
+  error?: string;
+}
+
+export interface WebIntegrationExecutionResult {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  latencyMs: number;
+  requestSummary: {
+    method: string;
+    url: string;
+    headerNames: string[];
+    docSource: string;
+  };
+  responseHeaders: Record<string, string>;
+  responseBody: unknown;
+  rawText: string;
+  error?: string;
+}
+
+export interface WebAgentLogStep {
+  id: string;
+  phase: 'search' | 'browse' | 'learn' | 'execute' | 'blocked';
+  title: string;
+  detail: string;
+  url?: string;
+  status?: 'running' | 'done' | 'error';
 }
 
 export interface PiLocalSnapshot {

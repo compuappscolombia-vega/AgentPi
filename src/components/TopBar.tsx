@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import type { WorkspaceView } from '../types/pi';
 
 interface TopBarProps {
   activeView: WorkspaceView;
   accentBarClass: string;
+  logoSrc?: string;
   onSelectView: (view: WorkspaceView) => void;
   onNewSession: () => void;
 }
@@ -21,15 +22,21 @@ const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
 export function TopBar({
   activeView,
   accentBarClass,
+  logoSrc,
   onSelectView,
   onNewSession,
 }: TopBarProps) {
   const [logoError, setLogoError] = useState(false);
+  const resolvedLogo = logoSrc?.trim() || PI_ASSETS.logo;
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [resolvedLogo]);
 
   return (
     <header className="shrink-0 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
       <div className="flex h-14 items-center justify-between gap-8">
-        {/* Zone 1: Single logo mark (provided image without duplicate "Agent" text) */}
+        {/* Zone 1: Single logo mark */}
         <button
           type="button"
           aria-label="Inicio"
@@ -45,7 +52,7 @@ export function TopBar({
             </span>
           ) : (
             <img
-              src={PI_ASSETS.logo}
+              src={resolvedLogo}
               alt="Pi Agent"
               referrerPolicy="no-referrer"
               onError={() => setLogoError(true)}

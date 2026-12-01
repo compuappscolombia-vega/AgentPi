@@ -125,6 +125,8 @@ export const DEFAULT_CONFIG: PiControlConfig = {
   continuousVoiceMode: true,
   userNotes: '',
   theme: 'light',
+  customLogoDataUrl: '',
+  webAgentEnabled: true,
   controlPanelOpen: true,
   widgetOrder: ['role', 'reasoning', 'memory', 'voice', 'notes'],
   visibleWidgets: {

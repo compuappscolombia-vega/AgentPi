@@ -277,6 +277,11 @@ export function createMcpServerProfile(input: {
   validatedAt?: number;
   lastServerInfo?: string;
   lastToolsCount?: number;
+  lastStatus?: 'active' | 'inactive';
+  lastCheckedAt?: number;
+  lastLatencyMs?: number;
+  lastError?: string;
+  lastTools?: Array<{ name: string; description?: string; paramCount?: number }>;
 }): McpServerProfile {
   const cleanTarget =
     input.transport === 'stdio'
@@ -294,6 +299,11 @@ export function createMcpServerProfile(input: {
     validatedAt: input.validatedAt,
     lastServerInfo: input.lastServerInfo,
     lastToolsCount: input.lastToolsCount,
+    lastStatus: input.lastStatus,
+    lastCheckedAt: input.lastCheckedAt,
+    lastLatencyMs: input.lastLatencyMs,
+    lastError: input.lastError,
+    lastTools: input.lastTools,
     createdAt: Date.now(),
   };
 }

@@ -41,6 +41,13 @@ service cloud.firestore {
           'webservicePlatform',
           'webserviceUrl',
           'webserviceModel',
+          'webserviceSecretEnvVar',
+          'webserviceCustomPath',
+          'savedConnectors',
+          'discoveredWebserviceModels',
+          'activeMediaEngine',
+          'savedMcpServers',
+          'proxyAuthHeaders',
           'webserviceHeaderName',
           'webserviceHeaderValue',
           'reasoningMode',
@@ -55,19 +62,28 @@ service cloud.firestore {
           'continuousVoiceMode',
           'userNotes',
           'theme',
+          'customLogoDataUrl',
+          'webAgentEnabled',
           'controlPanelOpen',
           'widgetOrder',
           'visibleWidgets'
         ])
-        && (!('aiProvider' in cfg) || (cfg.aiProvider is string && cfg.aiProvider in ['gemini', 'ollama', 'webservice']))
+        && (!('aiProvider' in cfg) || (cfg.aiProvider is string && cfg.aiProvider in ['gemini', 'ollama', 'oneai', 'webservice']))
         && (!('ollamaConnectionMode' in cfg) || (cfg.ollamaConnectionMode is string && cfg.ollamaConnectionMode in ['auto', 'proxy', 'browser']))
         && (!('ollamaUrl' in cfg) || (cfg.ollamaUrl is string && cfg.ollamaUrl.size() <= 300))
         && (!('ollamaModel' in cfg) || (cfg.ollamaModel is string && cfg.ollamaModel.size() <= 160))
         && (!('proxyEnabled' in cfg) || cfg.proxyEnabled is bool)
         && (!('corporateProxyUrl' in cfg) || (cfg.corporateProxyUrl is string && cfg.corporateProxyUrl.size() <= 300))
-        && (!('webservicePlatform' in cfg) || (cfg.webservicePlatform is string && cfg.webservicePlatform in ['openai-compat', 'lmstudio', 'openwebui', 'custom-rest']))
+        && (!('webservicePlatform' in cfg) || (cfg.webservicePlatform is string && cfg.webservicePlatform in ['oneai', 'anthropic', 'openai-compat', 'lmstudio', 'openwebui', 'custom-rest']))
         && (!('webserviceUrl' in cfg) || (cfg.webserviceUrl is string && cfg.webserviceUrl.size() <= 300))
         && (!('webserviceModel' in cfg) || (cfg.webserviceModel is string && cfg.webserviceModel.size() <= 160))
+        && (!('webserviceSecretEnvVar' in cfg) || (cfg.webserviceSecretEnvVar is string && cfg.webserviceSecretEnvVar.size() <= 80))
+        && (!('webserviceCustomPath' in cfg) || (cfg.webserviceCustomPath is string && cfg.webserviceCustomPath.size() <= 160))
+        && (!('savedConnectors' in cfg) || (cfg.savedConnectors is list && cfg.savedConnectors.size() <= 15))
+        && (!('discoveredWebserviceModels' in cfg) || (cfg.discoveredWebserviceModels is list && cfg.discoveredWebserviceModels.size() <= 60))
+        && (!('activeMediaEngine' in cfg) || (cfg.activeMediaEngine is string && cfg.activeMediaEngine.size() <= 40))
+        && (!('savedMcpServers' in cfg) || (cfg.savedMcpServers is list && cfg.savedMcpServers.size() <= 20))
+        && (!('proxyAuthHeaders' in cfg) || (cfg.proxyAuthHeaders is list && cfg.proxyAuthHeaders.size() <= 12))
         && (!('webserviceHeaderName' in cfg) || (cfg.webserviceHeaderName is string && cfg.webserviceHeaderName.size() <= 80))
         && (!('webserviceHeaderValue' in cfg) || (cfg.webserviceHeaderValue is string && cfg.webserviceHeaderValue.size() <= 300))
         && (!('reasoningMode' in cfg) || (cfg.reasoningMode is string && cfg.reasoningMode in ['fast', 'balanced', 'deep']))
@@ -81,7 +97,9 @@ service cloud.firestore {
         && (!('voiceRate' in cfg) || (cfg.voiceRate is number && cfg.voiceRate >= 0.5 && cfg.voiceRate <= 2.5))
         && (!('continuousVoiceMode' in cfg) || cfg.continuousVoiceMode is bool)
         && (!('userNotes' in cfg) || (cfg.userNotes is string && cfg.userNotes.size() <= 4000))
-        && (!('theme' in cfg) || (cfg.theme is string && cfg.theme in ['light', 'dark']))
+        && (!('theme' in cfg) || (cfg.theme is string && cfg.theme in ['light', 'dark', 'paper', 'sage', 'nord']))
+        && (!('customLogoDataUrl' in cfg) || (cfg.customLogoDataUrl is string && cfg.customLogoDataUrl.size() <= 300))
+        && (!('webAgentEnabled' in cfg) || cfg.webAgentEnabled is bool)
         && (!('controlPanelOpen' in cfg) || cfg.controlPanelOpen is bool)
         && (!('widgetOrder' in cfg) || (cfg.widgetOrder is list && cfg.widgetOrder.size() <= 10 && (cfg.widgetOrder.size() == 0 || cfg.widgetOrder[0] is string)))
         && (!('visibleWidgets' in cfg) || (cfg.visibleWidgets is map && cfg.visibleWidgets.keys().hasOnly(['role', 'reasoning', 'memory', 'voice', 'notes'])));
@@ -117,7 +135,7 @@ service cloud.firestore {
         && data.displayName.size() <= 120
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
         && data.preferredTheme is string
-        && data.preferredTheme in ['light', 'dark']
+        && data.preferredTheme in ['light', 'dark', 'paper', 'sage', 'nord']
         && isValidId(data.activeRoleId)
         && isValidId(data.activeSessionId)
         && isValidUserConfig(data.config)

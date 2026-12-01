@@ -1,8 +1,9 @@
 import { jsPDF } from 'jspdf';
 
 export const PI_ASSETS = {
-  logo: '/assets/aistudio/pi_agent_wordmark_logo_1795737318902_2920f775.jpg',
-  wordmarkLogo: '/assets/aistudio/pi_agent_wordmark_logo_1795737318902_2920f775.jpg',
+  logo: '/assets/aistudio/PI_Logo_16b2bc7c.webp',
+  wordmarkLogo: '/assets/aistudio/PI_Logo_16b2bc7c.webp',
+  classicLogo: '/assets/aistudio/pi_agent_wordmark_logo_1795737318902_2920f775.jpg',
   workspace: '/src/assets/images/pi_workspace_preview_1795728794094.jpg',
   memory: '/src/assets/images/pi_memory_crystal_1795728794112.jpg',
   voice: '/src/assets/images/pi_voice_wave_1795728795383.jpg',
@@ -66,9 +67,10 @@ function writeBullet(
   return y + lines.length * lineHeight + 1.5;
 }
 
-export async function generatePiManualPdf(): Promise<void> {
+export async function generatePiManualPdf(customLogoSrc?: string): Promise<void> {
+  const activeLogo = customLogoSrc?.trim() || PI_ASSETS.wordmarkLogo;
   const [logoData, workspaceData, memoryData, voiceData] = await Promise.all([
-    loadImageAsDataUrl(PI_ASSETS.wordmarkLogo),
+    loadImageAsDataUrl(activeLogo),
     loadImageAsDataUrl(PI_ASSETS.workspace),
     loadImageAsDataUrl(PI_ASSETS.memory),
     loadImageAsDataUrl(PI_ASSETS.voice),
@@ -450,10 +452,10 @@ export async function generatePiManualPdf(): Promise<void> {
   y += 3;
 
   const persistenceItems = [
-    'Estudio Multimedia Universal (pestaña Estudio): Genera imágenes, stickers PNG con recorte manual, GIFs animados reales y videos desde cualquier API (Pollinations libre sin clave, One AI, HuggingFace, fal.ai, Replicate, ComfyUI, Automatic1111 o REST JSON personalizado), Taller Manual local y visor integrado de plataformas web sin API o puente ligero Gradio.',
-    'Sección Persistencia de Datos: Permite elegir exactamente qué categorías de memoria (Preferencias, Conocimiento, Técnico, Proyectos, Adaptación) deben sincronizarse siempre con Cloud Firestore para asegurar redundancia.',
-    'Categorías solo locales: Cualquier categoría desmarcada permanece exclusivamente en tu navegador (IndexedDB + espejo síncrono) sin enviarse a la nube.',
-    'Bóveda Cifrada AES-256-GCM y Respaldo JSON: Bloquea todo el espacio de trabajo con contraseña criptográfica local, exporta instantáneas completas en JSON o realiza un borrado definitivo en un clic.',
+    'Estudio Multimedia Universal (pestaña Estudio) y MCP: Genera imágenes, stickers PNG con recorte manual, GIFs animados reales y videos desde cualquier API o servidores MCP locales/remotos.',
+    'Navegación Web e Integraciones Autónomas (Web & Integrar): PiAgent busca en internet, aprende en su memoria y ejecuta llamadas HTTP/REST reales únicamente cuando proporcionas la documentación del sistema.',
+    'Resaltado de Sintaxis Prism.js, 5 Temas Ergonómicos y Logo en Vivo: Bloques de código coloreados adaptados a los 5 temas (Claro, Oscuro, Papel Cálido, Bosque Sereno, Ártico Nord) y cambio inmediato de logotipo desde el Panel de Control.',
+    'Sección Persistencia de Datos y Bóveda AES-256-GCM: Elige qué categorías sincronizar con Cloud Firestore o bloquea tu espacio localmente con contraseña criptográfica y respaldo JSON.',
   ];
   for (const item of persistenceItems) {
     y = writeBullet(doc, item, 14, y, 182);

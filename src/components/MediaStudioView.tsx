@@ -1002,6 +1002,7 @@ export function MediaStudioView({
   const handleLoadMcpProfile = (
     prof: McpServerProfile,
     preconnectedResult?: McpConnectResult,
+    preselectedTool?: McpToolDefinition,
   ) => {
     const target = prof.command || prof.serverUrl;
     setMcpServerUrl(target);
@@ -1013,7 +1014,9 @@ export function MediaStudioView({
     setMcpError(null);
     if (preconnectedResult?.ok) {
       setMcpConnectResult(preconnectedResult);
-      if (preconnectedResult.tools.length > 0) {
+      if (preselectedTool) {
+        handleSelectMcpTool(preselectedTool);
+      } else if (preconnectedResult.tools.length > 0) {
         const preferred =
           preconnectedResult.tools.find((t) =>
             /image|video|gen|render|sticker|gif|flux|wan|draw/i.test(t.name),
@@ -1103,7 +1106,7 @@ export function MediaStudioView({
               }`}
             >
               <Plug className="h-3.5 w-3.5" />
-              <span>MCP (Protocolo)</span>
+              <span>Gestión MCP</span>
             </button>
           </div>
         </div>
@@ -2530,14 +2533,14 @@ export function MediaStudioView({
             ================================================================ */}
         {studioTab === 'mcp' && (
           <div className="space-y-5">
-            {/* Sub-view Bar: Register New MCP Server (with Validator) vs Explore & Execute */}
+            {/* Sub-view Bar: Gestión MCP (Registro y Estado) vs Ejecutor de Herramientas */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                  Integración MCP en Estudio
+                  Gestión MCP · Servidores Locales y Remotos
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Registra nuevos servidores (Stdio, SSE o Streamable HTTP) validando la conexión, o ejecuta sus herramientas multimedia.
+                  Registra servidores mediante comandos o URLs, valida su estado activo/inactivo y lista o ejecuta las herramientas expuestas por cada servidor.
                 </p>
               </div>
               <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950 shrink-0">
@@ -2551,7 +2554,7 @@ export function MediaStudioView({
                   }`}
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>Registrar Servidor MCP</span>
+                  <span>Gestión de Servidores</span>
                 </button>
                 <button
                   type="button"
@@ -2563,7 +2566,7 @@ export function MediaStudioView({
                   }`}
                 >
                   <Terminal className="h-3.5 w-3.5" />
-                  <span>Explorar y Ejecutar</span>
+                  <span>Ejecutor de Herramientas</span>
                 </button>
               </div>
             </div>
@@ -2577,13 +2580,20 @@ export function MediaStudioView({
                     savedMcpServers: [profile, ...savedMcpServers].slice(0, 20),
                   });
                 }}
+                onUpdateServer={(id, patch) => {
+                  onUpdateConfig({
+                    savedMcpServers: savedMcpServers.map((s) =>
+                      s.id === id ? { ...s, ...patch } : s,
+                    ),
+                  });
+                }}
                 onDeleteServer={(id) => {
                   onUpdateConfig({
                     savedMcpServers: savedMcpServers.filter((s) => s.id !== id),
                   });
                 }}
-                onUseServerInExplorer={(prof, preconnected) => {
-                  handleLoadMcpProfile(prof, preconnected);
+                onUseServerInExplorer={(prof, preconnected, preselectedTool) => {
+                  handleLoadMcpProfile(prof, preconnected, preselectedTool);
                   setMcpSubView('explore');
                 }}
               />

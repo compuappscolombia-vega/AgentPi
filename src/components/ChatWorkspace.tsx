@@ -10,13 +10,13 @@ import {
   Eye,
   FileSpreadsheet,
   FileText,
+  Globe,
   HeartHandshake,
   History,
   Image as ImageIcon,
   Mic,
   MicOff,
   Minus,
-  Moon,
   PanelRight,
   Paperclip,
   Plus,
@@ -24,7 +24,6 @@ import {
   Smile,
   Sparkles,
   Square,
-  Sun,
   Volume2,
   VolumeX,
   X,
@@ -38,6 +37,7 @@ import {
   ONEAI_PRESET,
 } from '../lib/ollamaClient';
 import { CONFIGURED_WEBSERVICE_MODELS } from '../lib/universalApiConnector';
+import { APP_THEMES, getAppThemeMeta } from '../lib/themes';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
@@ -52,10 +52,12 @@ import {
 import type {
   AgentRole,
   AiProvider,
+  AppThemeId,
   ChatAttachment,
   ChatMessage,
   PiControlConfig,
   VoiceLanguage,
+  WebAgentLogStep,
 } from '../types/pi';
 
 interface ChatWorkspaceProps {
@@ -101,6 +103,9 @@ interface ChatWorkspaceProps {
     nonce: number;
   } | null;
   onOpenMediaStudio?: () => void;
+  logoSrc?: string;
+  webSteps?: WebAgentLogStep[];
+  onOpenWebAgentModal?: () => void;
 }
 
 const SENTIMENT_STYLES: Record<
@@ -212,6 +217,9 @@ export function ChatWorkspace({
   onOpenMobileSessions,
   injectedAttachment,
   onOpenMediaStudio,
+  logoSrc,
+  webSteps,
+  onOpenWebAgentModal,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -226,6 +234,10 @@ export function ChatWorkspace({
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setHeroImgFailed(false);
+  }, [logoSrc]);
 
   const roleTheme = useMemo(() => getRoleVisualTheme(activeRole), [activeRole]);
 
@@ -471,29 +483,31 @@ export function ChatWorkspace({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateConfig({
-                  theme: config.theme === 'dark' ? 'light' : 'dark',
-                })
-              }
-              aria-label={
-                config.theme === 'dark'
-                  ? 'Cambiar a tema claro'
-                  : 'Cambiar a tema oscuro'
-              }
-              className="pi-neon-subtle inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors dark:text-slate-200 whitespace-nowrap shrink-0"
-            >
-              {config.theme === 'dark' ? (
-                <Moon className="h-3.5 w-3.5 text-cyan-400" />
-              ) : (
-                <Sun className="h-3.5 w-3.5 text-blue-600" />
-              )}
-              <span className="hidden sm:inline">
-                {config.theme === 'dark' ? 'Oscuro' : 'Claro'}
-              </span>
-            </button>
+            <div className="pi-neon-subtle inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 shrink-0">
+              <span
+                aria-hidden="true"
+                className="h-2.5 w-2.5 rounded-full border border-black/20 dark:border-white/25 shrink-0"
+                style={{ backgroundColor: getAppThemeMeta(config.theme).swatches[2] }}
+              />
+              <select
+                aria-label="Seleccionar tema visual"
+                value={config.theme}
+                onChange={(e) =>
+                  onUpdateConfig({ theme: e.target.value as AppThemeId })
+                }
+                className="bg-transparent text-xs font-medium text-slate-800 focus:outline-none dark:text-slate-100 cursor-pointer"
+              >
+                {APP_THEMES.map((t) => (
+                  <option
+                    key={t.id}
+                    value={t.id}
+                    className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    Tema: {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <button
               type="button"
@@ -581,8 +595,8 @@ export function ChatWorkspace({
                   </div>
                 ) : (
                   <img
-                    src={PI_ASSETS.wordmarkLogo}
-                    alt="Logo de Agent"
+                    src={logoSrc?.trim() || PI_ASSETS.wordmarkLogo}
+                    alt="Logo de PiAgent"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
                     className="h-20 w-20 shrink-0 rounded-2xl border border-slate-200 object-cover dark:border-slate-700"
@@ -869,7 +883,7 @@ export function ChatWorkspace({
                             </code>
                           ),
                           pre: ({ children }) => (
-                            <pre className="my-2 overflow-x-auto rounded-lg bg-slate-900 p-3 font-mono text-xs text-slate-100">
+                            <pre className="my-2 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-3 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
                               {children}
                             </pre>
                           ),
@@ -905,6 +919,7 @@ export function ChatWorkspace({
                                 displayLanguage={seg.displayLanguage}
                                 filename={seg.filename}
                                 isStreamingOpen={seg.isStreamingOpen}
+                                theme={config.theme}
                               />
                             );
                           }
@@ -982,6 +997,45 @@ export function ChatWorkspace({
           </div>
         )}
       </div>
+
+      {/* Autonomous Web Research & Integration Step Strip */}
+      {webSteps && webSteps.length > 0 && (
+        <div className="border-t border-cyan-200/80 bg-cyan-50/75 px-4 py-2 text-xs text-slate-800 dark:border-cyan-900/50 dark:bg-cyan-950/30 dark:text-cyan-100">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
+            <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {webSteps.map((step) => (
+                <span
+                  key={step.id}
+                  className={`inline-flex items-center gap-1.5 text-[11px] ${
+                    step.status === 'error'
+                      ? 'font-medium text-rose-600 dark:text-rose-400'
+                      : step.status === 'done'
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'font-medium text-blue-700 dark:text-cyan-300'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      step.status === 'error'
+                        ? 'bg-rose-500'
+                        : step.status === 'done'
+                          ? 'bg-emerald-500'
+                          : 'bg-cyan-500 animate-pulse'
+                    }`}
+                  />
+                  <span>{step.title}</span>
+                  {step.detail && (
+                    <span className="font-mono text-[10px] opacity-80 truncate max-w-[180px]">
+                      ({step.detail})
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Self-Learning Memory Notice */}
       {learnedNotice && (
@@ -1238,6 +1292,18 @@ export function ChatWorkspace({
                 >
                   <Sparkles className="h-3.5 w-3.5 text-cyan-500" />
                   <span>Estudio</span>
+                </button>
+              )}
+
+              {onOpenWebAgentModal && (
+                <button
+                  type="button"
+                  onClick={onOpenWebAgentModal}
+                  title="Navegar por Internet para aprender y ejecutar integraciones con documentación"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <Globe className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+                  <span>Web & Integrar</span>
                 </button>
               )}
 

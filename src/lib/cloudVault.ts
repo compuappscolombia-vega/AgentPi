@@ -14,8 +14,10 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { DEFAULT_CONFIG, DEFAULT_ROLES } from '../data/presetRoles';
+import { normalizeAppTheme } from './themes';
 import type {
   AgentRole,
+  AppThemeId,
   ChatMessage,
   ConversationSession,
   MemoryCategory,
@@ -111,7 +113,7 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
     cfg.responseStyle === 'concise' || cfg.responseStyle === 'detailed'
       ? cfg.responseStyle
       : 'balanced';
-  const theme = cfg.theme === 'dark' ? 'dark' : 'light';
+  const theme = normalizeAppTheme(cfg.theme);
 
   const widgetOrder = Array.isArray(cfg.widgetOrder)
     ? cfg.widgetOrder.filter((w) => typeof w === 'string').slice(0, 10)
@@ -176,6 +178,22 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
           lastServerInfo: clampString(srv.lastServerInfo || '', 120),
           lastToolsCount:
             typeof srv.lastToolsCount === 'number' ? srv.lastToolsCount : undefined,
+          lastStatus:
+            srv.lastStatus === 'active' || srv.lastStatus === 'inactive'
+              ? srv.lastStatus
+              : undefined,
+          lastCheckedAt:
+            typeof srv.lastCheckedAt === 'number' ? srv.lastCheckedAt : undefined,
+          lastLatencyMs:
+            typeof srv.lastLatencyMs === 'number' ? srv.lastLatencyMs : undefined,
+          lastError: srv.lastError ? clampString(srv.lastError, 240) : undefined,
+          lastTools: Array.isArray(srv.lastTools)
+            ? srv.lastTools.slice(0, 40).map((t) => ({
+                name: clampString(t.name || '', 120),
+                description: t.description ? clampString(t.description, 200) : undefined,
+                paramCount: typeof t.paramCount === 'number' ? t.paramCount : undefined,
+              }))
+            : undefined,
           createdAt: Number(srv.createdAt || Date.now()),
         }))
       : [],
@@ -218,6 +236,13 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
     continuousVoiceMode: Boolean(cfg.continuousVoiceMode),
     userNotes: clampString(cfg.userNotes || '', 4000),
     theme,
+    customLogoDataUrl:
+      typeof cfg.customLogoDataUrl === 'string' &&
+      cfg.customLogoDataUrl.trim() &&
+      !cfg.customLogoDataUrl.startsWith('data:')
+        ? clampString(cfg.customLogoDataUrl.trim(), 300)
+        : '',
+    webAgentEnabled: cfg.webAgentEnabled !== false,
     controlPanelOpen: Boolean(cfg.controlPanelOpen),
     widgetOrder,
     visibleWidgets: {
@@ -395,7 +420,7 @@ export async function loadOrCreateCloudWorkspace(
       seedSnapshot.activeSessionId || sessionsToSeed[0].id,
       'sess',
     );
-    const preferredTheme = seedSnapshot.config?.theme === 'dark' ? 'dark' : 'light';
+    const preferredTheme = normalizeAppTheme(seedSnapshot.config?.theme);
 
     try {
       await setDoc(userRef, {
@@ -645,8 +670,7 @@ export async function loadOrCreateCloudWorkspace(
   }
 
   const finalRoles = roles.length > 0 ? roles : DEFAULT_ROLES;
-  const preferredTheme =
-    userData.preferredTheme === 'dark' ? 'dark' : 'light';
+  const preferredTheme = normalizeAppTheme(userData.preferredTheme);
   const mergedConfig: PiControlConfig = {
     ...DEFAULT_CONFIG,
     ...((userData.config as Partial<PiControlConfig>) || {}),
@@ -699,7 +723,7 @@ export async function updateCloudUserHeader(
   patch: {
     displayName?: string;
     bio?: string;
-    preferredTheme?: 'light' | 'dark';
+    preferredTheme?: AppThemeId;
     activeRoleId?: string;
     activeSessionId?: string;
     config?: PiControlConfig;
@@ -718,7 +742,7 @@ export async function updateCloudUserHeader(
     updateBody.bio = clampString(patch.bio.trim(), 500);
   }
   if (patch.preferredTheme !== undefined) {
-    updateBody.preferredTheme = patch.preferredTheme === 'dark' ? 'dark' : 'light';
+    updateBody.preferredTheme = normalizeAppTheme(patch.preferredTheme);
   }
   if (patch.activeRoleId !== undefined) {
     updateBody.activeRoleId = sanitizeFirestoreId(patch.activeRoleId, 'role');

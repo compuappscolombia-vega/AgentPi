@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Code2, Copy, Download } from 'lucide-react';
+import { highlightCodeToLines } from '../lib/prismHighlighter';
+import { isDarkAppTheme } from '../lib/themes';
+import type { AppThemeId } from '../types/pi';
 
 interface CodeBlockCardProps {
   code: string;
   displayLanguage: string;
   filename: string;
   isStreamingOpen?: boolean;
+  theme?: AppThemeId;
 }
 
 export function CodeBlockCard({
@@ -13,6 +17,7 @@ export function CodeBlockCard({
   displayLanguage,
   filename,
   isStreamingOpen = false,
+  theme = 'light',
 }: CodeBlockCardProps) {
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
@@ -29,8 +34,12 @@ export function CodeBlockCard({
     return () => window.clearTimeout(timer);
   }, [downloaded]);
 
-  const lines = code ? code.split('\n') : [''];
-  const lineCount = code ? lines.length : 0;
+  const highlightedLines = useMemo(
+    () => highlightCodeToLines(code, displayLanguage),
+    [code, displayLanguage],
+  );
+  const lineCount = code ? highlightedLines.length : 0;
+  const darkSurface = isDarkAppTheme(theme);
 
   const handleCopyCode = async () => {
     try {
@@ -66,39 +75,66 @@ export function CodeBlockCard({
     setDownloaded(true);
   };
 
+  const cardSurfaceClass =
+    theme === 'paper'
+      ? 'border-[#d6cab3] bg-[#faf5ea] text-[#2f271e]'
+      : theme === 'sage'
+        ? 'border-[#253b32] bg-[#0b1410] text-emerald-50'
+        : theme === 'nord'
+          ? 'border-[#384357] bg-[#181e29] text-slate-100'
+          : darkSurface
+            ? 'border-slate-700/90 bg-[#070d18] text-slate-100'
+            : 'border-slate-200 bg-white text-slate-900';
+
+  const headerSurfaceClass =
+    theme === 'paper'
+      ? 'border-[#dfd5c2] bg-[#f2eadb]'
+      : theme === 'sage'
+        ? 'border-[#1d3129] bg-[#11201a]'
+        : theme === 'nord'
+          ? 'border-[#2d3648] bg-[#212836]'
+          : darkSurface
+            ? 'border-slate-800 bg-[#111a2e]'
+            : 'border-slate-200 bg-slate-50';
+
   return (
     <section
       aria-label={`Bloque de código ${displayLanguage} (${filename})`}
-      className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-300 bg-[#0b1220] text-slate-100 shadow-sm dark:border-slate-700/90 dark:bg-[#070d18]"
+      className={`w-full min-w-0 max-w-full overflow-hidden rounded-xl border shadow-sm transition-colors ${cardSurfaceClass}`}
     >
       {/* Header Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#111a2e] px-3.5 py-2 text-xs">
-        <div className="flex min-w-0 items-center gap-2 text-slate-300">
-          <Code2 className="h-3.5 w-3.5 shrink-0 text-cyan-400" aria-hidden="true" />
-          <span className="font-semibold text-slate-100 whitespace-nowrap">
+      <header
+        className={`flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-xs ${headerSurfaceClass}`}
+      >
+        <div className="flex min-w-0 items-center gap-2 text-slate-600 dark:text-slate-300">
+          <Code2
+            className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400"
+            aria-hidden="true"
+          />
+          <span className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
             {displayLanguage}
           </span>
-          <span aria-hidden="true" className="text-slate-600">
+          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">
             ·
           </span>
           <span
-            className="truncate font-mono text-[11px] text-cyan-300"
+            className="truncate font-mono text-[11px] text-blue-700 dark:text-cyan-300"
             title={filename}
           >
             {filename}
           </span>
-          <span aria-hidden="true" className="text-slate-600">
+          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">
             ·
           </span>
-          <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
+          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
             {lineCount} {lineCount === 1 ? 'línea' : 'líneas'}
           </span>
           {isStreamingOpen && (
             <>
-              <span aria-hidden="true" className="text-slate-600">
+              <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">
                 ·
               </span>
-              <span className="text-[11px] font-medium text-cyan-400 whitespace-nowrap">
+              <span className="text-[11px] font-medium text-blue-600 dark:text-cyan-400 whitespace-nowrap">
                 Generando...
               </span>
             </>
@@ -111,12 +147,12 @@ export function CodeBlockCard({
             onClick={handleCopyCode}
             disabled={!code}
             title="Copiar código al portapapeles"
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-700/90 disabled:opacity-40 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-slate-500 dark:hover:bg-slate-700/90 whitespace-nowrap shrink-0"
           >
             {copied ? (
-              <Check className="h-3 w-3 text-emerald-400" />
+              <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
             ) : (
-              <Copy className="h-3 w-3 text-slate-300" />
+              <Copy className="h-3 w-3 text-slate-500 dark:text-slate-300" />
             )}
             <span>{copied ? 'Copiado' : 'Copiar código'}</span>
           </button>
@@ -126,32 +162,46 @@ export function CodeBlockCard({
             onClick={handleDownloadCode}
             disabled={!code}
             title={`Descargar como ${filename}`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-medium text-cyan-200 transition-colors hover:border-cyan-400/70 hover:bg-cyan-500/25 disabled:opacity-40 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-md border border-blue-600/30 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-40 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200 dark:hover:border-cyan-400/70 dark:hover:bg-cyan-500/25 whitespace-nowrap shrink-0"
           >
             {downloaded ? (
-              <Check className="h-3 w-3 text-emerald-400" />
+              <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
             ) : (
-              <Download className="h-3 w-3 text-cyan-300" />
+              <Download className="h-3 w-3 text-blue-600 dark:text-cyan-300" />
             )}
             <span>{downloaded ? 'Descargado' : 'Descargar'}</span>
           </button>
         </div>
       </header>
 
-      {/* Scrollable Code Viewport */}
-      <div className="max-h-[480px] w-full overflow-x-auto overflow-y-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6]">
-        <div className="flex min-w-max items-start">
-          <div
-            aria-hidden="true"
-            className="select-none pr-4 text-right text-slate-600 tabular-nums"
-          >
-            {lines.map((_, idx) => (
-              <div key={idx}>{idx + 1}</div>
-            ))}
-          </div>
-          <pre className="m-0 flex-1 whitespace-pre text-slate-100">
-            <code>{code}</code>
-          </pre>
+      {/* Scrollable Code Viewport with Prism.js Highlighting */}
+      <div className="pi-prism-code max-h-[480px] w-full overflow-x-auto overflow-y-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6]">
+        <div className="min-w-max">
+          {highlightedLines.map((spans, idx) => (
+            <div key={idx} className="flex items-start">
+              <span
+                aria-hidden="true"
+                className="w-8 shrink-0 select-none pr-4 text-right text-slate-400 dark:text-slate-600 tabular-nums"
+              >
+                {idx + 1}
+              </span>
+              <code className="flex-1 whitespace-pre">
+                {spans.length === 0 ? (
+                  '\u200B'
+                ) : (
+                  spans.map((span, sIdx) =>
+                    span.className ? (
+                      <span key={sIdx} className={span.className}>
+                        {span.text}
+                      </span>
+                    ) : (
+                      span.text
+                    ),
+                  )
+                )}
+              </code>
+            </div>
+          ))}
         </div>
       </div>
     </section>
