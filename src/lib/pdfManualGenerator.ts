@@ -131,9 +131,9 @@ export async function generatePiManualPdf(): Promise<void> {
     'Página 1 · Arquitectura híbrida e identidad Pi Agent (π)',
     'Página 2 · Anatomía de la interfaz adaptativa por rol y estilos visuales',
     'Página 3 · Multi-rol (máx. 5), análisis multimodal (Imágenes/PDF/TXT/CSV) y exportación .md',
-    'Página 4 · Motores Gemini, Ollama Local (API Key / Tags), Proxy Corporativo y Latencia',
+    'Página 4 · Motores IA, Ollama Local, Proxy Corporativo, Webservices y Latencia en Vivo',
     'Página 5 · Memoria de auto-aprendizaje por categorías y comandos de voz multilingües',
-    'Página 6 · Perfil, Persistencia de Datos en Cloud Firestore, AES-256-GCM y comandos',
+    'Página 6 · Estudio Multimedia Universal, Persistencia Cloud Firestore y comandos',
   ];
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.8);
@@ -450,6 +450,7 @@ export async function generatePiManualPdf(): Promise<void> {
   y += 3;
 
   const persistenceItems = [
+    'Estudio Multimedia Universal (pestaña Estudio): Genera imágenes, stickers PNG con recorte manual, GIFs animados reales y videos desde cualquier API (Pollinations libre sin clave, One AI, HuggingFace, fal.ai, Replicate, ComfyUI, Automatic1111 o REST JSON personalizado), Taller Manual local y visor integrado de plataformas web sin API o puente ligero Gradio.',
     'Sección Persistencia de Datos: Permite elegir exactamente qué categorías de memoria (Preferencias, Conocimiento, Técnico, Proyectos, Adaptación) deben sincronizarse siempre con Cloud Firestore para asegurar redundancia.',
     'Categorías solo locales: Cualquier categoría desmarcada permanece exclusivamente en tu navegador (IndexedDB + espejo síncrono) sin enviarse a la nube.',
     'Bóveda Cifrada AES-256-GCM y Respaldo JSON: Bloquea todo el espacio de trabajo con contraseña criptográfica local, exporta instantáneas completas en JSON o realiza un borrado definitivo en un clic.',

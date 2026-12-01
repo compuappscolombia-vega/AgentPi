@@ -1,16 +1,103 @@
 import type { MessageSentiment } from '../lib/sentimentEngine';
 
-export type WorkspaceView = 'chat' | 'roles' | 'memory' | 'manual' | 'profile';
+export type WorkspaceView = 'chat' | 'media' | 'roles' | 'memory' | 'manual' | 'profile';
 
-export type AiProvider = 'gemini' | 'ollama' | 'webservice';
+export type AiProvider = 'gemini' | 'ollama' | 'oneai' | 'webservice';
 
 export type OllamaConnectionMode = 'auto' | 'proxy' | 'browser';
 
 export type WebservicePlatform =
+  | 'oneai'
+  | 'anthropic'
   | 'openai-compat'
   | 'lmstudio'
   | 'openwebui'
   | 'custom-rest';
+
+export interface ApiConnectorProfile {
+  id: string;
+  name: string;
+  platform: WebservicePlatform;
+  baseUrl: string;
+  model: string;
+  secretEnvVar?: string;
+  customPath?: string;
+  createdAt: number;
+}
+
+export type MediaKind = 'image' | 'sticker' | 'gif' | 'video';
+
+export type MediaEngineType =
+  | 'pollinations'
+  | 'gradio'
+  | 'oneai'
+  | 'huggingface'
+  | 'fal'
+  | 'replicate'
+  | 'openai-media'
+  | 'a1111'
+  | 'comfyui'
+  | 'custom-rest'
+  | 'local-canvas';
+
+export type MediaAuthMode = 'none' | 'bearer' | 'x-api-key' | 'key' | 'token';
+
+export interface MediaConnectorProfile {
+  id: string;
+  name: string;
+  engine: MediaEngineType;
+  kind: MediaKind;
+  endpointUrl: string;
+  pollUrlTemplate?: string;
+  model: string;
+  secretEnvVar?: string;
+  authMode?: MediaAuthMode;
+  bodyTemplate?: string;
+  outputPathHint?: string;
+  gradioFnName?: string;
+  createdAt: number;
+}
+
+export interface ProxyAuthHeader {
+  id: string;
+  name: string;
+  value: string;
+  isSecretRef?: boolean;
+  secretEnvVar?: string;
+  secretPrefix?: string;
+  enabled: boolean;
+}
+
+export type McpTransportType = 'auto' | 'streamable-http' | 'sse' | 'stdio';
+
+export interface McpServerProfile {
+  id: string;
+  name: string;
+  serverUrl: string;
+  command?: string;
+  transport: McpTransportType;
+  authMode?: MediaAuthMode;
+  secretEnvVar?: string;
+  useCorporateProxy?: boolean;
+  validatedAt?: number;
+  lastServerInfo?: string;
+  lastToolsCount?: number;
+  createdAt: number;
+}
+
+export interface GeneratedMediaItem {
+  id: string;
+  kind: MediaKind;
+  title: string;
+  prompt: string;
+  engineLabel: string;
+  mimeType: string;
+  dataUrl: string;
+  sourceUrl?: string;
+  width?: number;
+  height?: number;
+  createdAt: number;
+}
 
 export type ReasoningMode = 'fast' | 'balanced' | 'deep';
 
@@ -126,6 +213,14 @@ export interface PiControlConfig {
   webservicePlatform?: WebservicePlatform;
   webserviceUrl?: string;
   webserviceModel?: string;
+  webserviceSecretEnvVar?: string;
+  webserviceCustomPath?: string;
+  savedConnectors?: ApiConnectorProfile[];
+  discoveredWebserviceModels?: string[];
+  activeMediaEngine?: MediaEngineType;
+  savedMediaConnectors?: MediaConnectorProfile[];
+  savedMcpServers?: McpServerProfile[];
+  proxyAuthHeaders?: ProxyAuthHeader[];
   webserviceHeaderName?: string;
   webserviceHeaderValue?: string;
   reasoningMode: ReasoningMode;

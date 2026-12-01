@@ -11,6 +11,7 @@ interface TopBarProps {
 
 const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
   { id: 'chat', label: 'Conversación' },
+  { id: 'media', label: 'Estudio' },
   { id: 'roles', label: 'Roles' },
   { id: 'memory', label: 'Memoria' },
   { id: 'manual', label: 'Manual' },

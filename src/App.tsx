@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
 import { ManualView } from './components/ManualView';
+import { MediaStudioView } from './components/MediaStudioView';
 import { MemoryView } from './components/MemoryView';
 import { ProfileAuthView } from './components/ProfileAuthView';
 import { RolesView } from './components/RolesView';
@@ -54,6 +55,7 @@ import {
   retrieveRelevantMemories,
 } from './lib/memoryEngine';
 import {
+  ONEAI_PRESET,
   extractOllamaMemories,
   normalizeOllamaUrl,
   streamOllamaChat,
@@ -67,6 +69,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   ConversationSession,
+  GeneratedMediaItem,
   MemoryCategory,
   MemoryItem,
   PiControlConfig,
@@ -155,6 +158,12 @@ export default function App() {
   const [voiceDraft, setVoiceDraft] = useState<{ id: number; text: string } | null>(null);
   const [roleLimitNotice, setRoleLimitNotice] = useState<string | null>(null);
   const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
+  const [mediaGallery, setMediaGallery] = useState<GeneratedMediaItem[]>([]);
+  const [studioChatAttachment, setStudioChatAttachment] = useState<{
+    attachment: ChatAttachment;
+    suggestedPrompt?: string;
+    nonce: number;
+  } | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const isSwitchingScopeRef = useRef(false);
@@ -1189,7 +1198,8 @@ export default function App() {
       let modelUsed = '';
 
       const useOllama = config.aiProvider === 'ollama';
-      const useWebservice = config.aiProvider === 'webservice';
+      const useOneAi = config.aiProvider === 'oneai';
+      const useWebservice = config.aiProvider === 'webservice' || useOneAi;
       const ollamaBaseUrl = normalizeOllamaUrl(config.ollamaUrl);
       const ollamaModel = (config.ollamaModel || 'llama3.2').trim();
       const activeProxyUrl = config.proxyEnabled
@@ -1198,13 +1208,29 @@ export default function App() {
 
       try {
         if (useWebservice) {
+          const wsPlatform = useOneAi ? 'oneai' : (config.webservicePlatform || 'openai-compat');
+          const wsBaseUrl = useOneAi
+            ? (config.webserviceUrl && config.webserviceUrl.includes('oneaiapikey.com')
+                ? config.webserviceUrl
+                : ONEAI_PRESET.baseUrl)
+            : config.webserviceUrl || 'http://localhost:1234/v1';
+          const wsModel = useOneAi
+            ? (config.webservicePlatform === 'oneai' && config.webserviceModel
+                ? config.webserviceModel
+                : ONEAI_PRESET.defaultModel)
+            : config.webserviceModel || 'gpt-4o-mini';
+
           const result = await streamWebserviceChat({
-            baseUrl: config.webserviceUrl || 'http://localhost:1234/v1',
-            platform: config.webservicePlatform || 'openai-compat',
-            model: config.webserviceModel || 'gpt-4o-mini',
+            baseUrl: wsBaseUrl,
+            platform: wsPlatform,
+            model: wsModel,
+            proxyEnabled: Boolean(config.proxyEnabled),
             proxyUrl: activeProxyUrl,
+            secretEnvVar: config.webserviceSecretEnvVar,
+            customPath: config.webserviceCustomPath,
             customHeaderName: config.webserviceHeaderName,
             customHeaderValue: config.webserviceHeaderValue,
+            customHeaders: config.proxyAuthHeaders,
             roleConfig: {
               title: activeRole.title,
               instructions: activeRole.instructions,
@@ -1256,6 +1282,7 @@ export default function App() {
             proxyUrl: activeProxyUrl,
             customHeaderName: config.webserviceHeaderName,
             customHeaderValue: config.webserviceHeaderValue,
+            customHeaders: config.proxyAuthHeaders,
             roleConfig: {
               title: activeRole.title,
               instructions: activeRole.instructions,
@@ -1481,6 +1508,7 @@ export default function App() {
               proxyUrl: activeProxyUrl,
               customHeaderName: config.webserviceHeaderName,
               customHeaderValue: config.webserviceHeaderValue,
+              customHeaders: config.proxyAuthHeaders,
               userMessage: text,
               assistantMessage: accumulated,
               roleTitle: activeRole.title,
@@ -1548,15 +1576,18 @@ export default function App() {
       config.ollamaConnectionMode,
       config.ollamaModel,
       config.ollamaUrl,
+      config.proxyAuthHeaders,
       config.proxyEnabled,
       config.reasoningMode,
       config.responseStyle,
       config.userNotes,
       config.voiceLanguage,
+      config.webserviceCustomPath,
       config.webserviceHeaderName,
       config.webserviceHeaderValue,
       config.webserviceModel,
       config.webservicePlatform,
+      config.webserviceSecretEnvVar,
       config.webserviceUrl,
       isStreaming,
       memories,
@@ -1786,6 +1817,8 @@ export default function App() {
                   }
                 }}
                 onOpenMobileSessions={() => setMobileSessionsOpen(true)}
+                injectedAttachment={studioChatAttachment}
+                onOpenMediaStudio={() => setActiveView('media')}
               />
 
               {config.controlPanelOpen && (
@@ -1903,6 +1936,28 @@ export default function App() {
           )}
 
           {activeView === 'manual' && <ManualView />}
+
+          {activeView === 'media' && (
+            <MediaStudioView
+              config={config}
+              gallery={mediaGallery}
+              onAddToGallery={(item) =>
+                setMediaGallery((prev) => [item, ...prev.filter((g) => g.id !== item.id)])
+              }
+              onRemoveFromGallery={(id) =>
+                setMediaGallery((prev) => prev.filter((item) => item.id !== id))
+              }
+              onUpdateConfig={updateConfig}
+              onSendAttachmentToChat={(attachment, suggestedPrompt) => {
+                setStudioChatAttachment((prev) => ({
+                  attachment,
+                  suggestedPrompt,
+                  nonce: (prev?.nonce ?? 0) + 1,
+                }));
+                setActiveView('chat');
+              }}
+            />
+          )}
 
           {activeView === 'profile' && (
             <ProfileAuthView

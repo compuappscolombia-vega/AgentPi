@@ -22,6 +22,7 @@ import {
   Plus,
   Send,
   Smile,
+  Sparkles,
   Square,
   Sun,
   Volume2,
@@ -34,7 +35,9 @@ import {
 } from '../lib/fileAttachments';
 import {
   LOCAL_FREE_OLLAMA_PRESETS,
+  ONEAI_PRESET,
 } from '../lib/ollamaClient';
+import { CONFIGURED_WEBSERVICE_MODELS } from '../lib/universalApiConnector';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
@@ -92,6 +95,12 @@ interface ChatWorkspaceProps {
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
   onToggleControlPanel: () => void;
   onOpenMobileSessions: () => void;
+  injectedAttachment?: {
+    attachment: ChatAttachment;
+    suggestedPrompt?: string;
+    nonce: number;
+  } | null;
+  onOpenMediaStudio?: () => void;
 }
 
 const SENTIMENT_STYLES: Record<
@@ -201,6 +210,8 @@ export function ChatWorkspace({
   onUpdateConfig,
   onToggleControlPanel,
   onOpenMobileSessions,
+  injectedAttachment,
+  onOpenMediaStudio,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -244,6 +255,29 @@ export function ChatWorkspace({
       textareaRef.current?.focus();
     }
   }, [voiceDraft]);
+
+  useEffect(() => {
+    if (!injectedAttachment) return;
+    setAttachmentError(null);
+    setPendingAttachments((prev) => {
+      if (prev.some((a) => a.id === injectedAttachment.attachment.id)) {
+        return prev;
+      }
+      if (prev.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+        setAttachmentError(
+          `Máximo ${MAX_ATTACHMENTS_PER_MESSAGE} archivos adjuntos por mensaje.`,
+        );
+        return prev;
+      }
+      return [...prev, injectedAttachment.attachment];
+    });
+    if (injectedAttachment.suggestedPrompt) {
+      setDraft((prev) =>
+        prev.trim() ? prev : injectedAttachment.suggestedPrompt || '',
+      );
+    }
+    textareaRef.current?.focus();
+  }, [injectedAttachment]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1195,6 +1229,18 @@ export function ChatWorkspace({
                 <span>{isListening ? 'Detener voz' : 'Voz'}</span>
               </button>
 
+              {onOpenMediaStudio && (
+                <button
+                  type="button"
+                  onClick={onOpenMediaStudio}
+                  title="Abrir Estudio Multimedia (Imágenes, Stickers, GIFs, Videos y Plataformas Web)"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-cyan-500" />
+                  <span>Estudio</span>
+                </button>
+              )}
+
               <select
                 aria-label="Idioma de interacción"
                 value={config.voiceLanguage}
@@ -1216,21 +1262,133 @@ export function ChatWorkspace({
               <select
                 aria-label="Proveedor de IA"
                 value={config.aiProvider || 'gemini'}
-                onChange={(e) =>
-                  onUpdateConfig({ aiProvider: e.target.value as AiProvider })
-                }
+                onChange={(e) => {
+                  const next = e.target.value as AiProvider;
+                  if (next === 'oneai') {
+                    onUpdateConfig({
+                      aiProvider: 'oneai',
+                      webservicePlatform: 'oneai',
+                      webserviceUrl: ONEAI_PRESET.baseUrl,
+                      webserviceModel:
+                        config.webservicePlatform === 'oneai' && config.webserviceModel
+                          ? config.webserviceModel
+                          : ONEAI_PRESET.defaultModel,
+                    });
+                  } else {
+                    onUpdateConfig({ aiProvider: next });
+                  }
+                }}
                 className="rounded-md bg-transparent px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200/60 focus:outline-none dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <option value="gemini">Motor: Gemini (Gratis)</option>
                 <option value="ollama">Motor: Ollama Local</option>
+                <option value="oneai">Motor: One AI (DeepSeek v4.1)</option>
                 <option value="webservice">Motor: Webservice / Proxy</option>
               </select>
 
-              {config.aiProvider === 'webservice' && (
-                <span className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300 truncate max-w-[140px]">
-                  {config.webserviceModel || 'gpt-4o-mini'}
-                </span>
-              )}
+              {(config.aiProvider === 'webservice' || config.aiProvider === 'oneai') && (() => {
+                const activeModel =
+                  config.webserviceModel?.trim() ||
+                  (config.aiProvider === 'oneai' ? ONEAI_PRESET.defaultModel : 'gpt-4o-mini');
+                const activeUrl = (config.webserviceUrl || ONEAI_PRESET.baseUrl)
+                  .trim()
+                  .replace(/\/+$/, '')
+                  .toLowerCase();
+                const activePlatform = config.webservicePlatform || 'oneai';
+                const saved = config.savedConnectors || [];
+                const discovered = config.discoveredWebserviceModels || [];
+
+                const matchedSaved = saved.find(
+                  (c) =>
+                    c.model === activeModel &&
+                    c.platform === activePlatform &&
+                    c.baseUrl.replace(/\/+$/, '').toLowerCase() === activeUrl,
+                );
+                const matchedDiscovered = discovered.find((m) => m === activeModel);
+                const matchedPreset = CONFIGURED_WEBSERVICE_MODELS.find(
+                  (p) =>
+                    p.model === activeModel &&
+                    p.baseUrl.replace(/\/+$/, '').toLowerCase() === activeUrl,
+                );
+
+                const selectVal = matchedSaved
+                  ? `saved:${matchedSaved.id}`
+                  : matchedDiscovered
+                    ? `discovered:${matchedDiscovered}`
+                    : matchedPreset
+                      ? `preset:${matchedPreset.id}`
+                      : '__current__';
+
+                return (
+                  <select
+                    aria-label="Modelo de WebService API en chat"
+                    value={selectVal}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val.startsWith('saved:')) {
+                        const id = val.slice('saved:'.length);
+                        const conn = saved.find((c) => c.id === id);
+                        if (!conn) return;
+                        onUpdateConfig({
+                          aiProvider: conn.platform === 'oneai' ? 'oneai' : 'webservice',
+                          webservicePlatform: conn.platform,
+                          webserviceUrl: conn.baseUrl,
+                          webserviceModel: conn.model,
+                          webserviceSecretEnvVar: conn.secretEnvVar || '',
+                          webserviceCustomPath: conn.customPath || '',
+                        });
+                      } else if (val.startsWith('discovered:')) {
+                        const modelName = val.slice('discovered:'.length);
+                        onUpdateConfig({
+                          webserviceModel: modelName,
+                        });
+                      } else if (val.startsWith('preset:')) {
+                        const id = val.slice('preset:'.length);
+                        const preset = CONFIGURED_WEBSERVICE_MODELS.find((p) => p.id === id);
+                        if (!preset) return;
+                        onUpdateConfig({
+                          aiProvider: preset.platform === 'oneai' ? 'oneai' : 'webservice',
+                          webservicePlatform: preset.platform,
+                          webserviceUrl: preset.baseUrl,
+                          webserviceModel: preset.model,
+                          webserviceSecretEnvVar: preset.secretEnvVar,
+                          webserviceCustomPath: '',
+                        });
+                      }
+                    }}
+                    className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300 max-w-[210px]"
+                  >
+                    {selectVal === '__current__' && (
+                      <option value="__current__">{activeModel}</option>
+                    )}
+                    {saved.length > 0 && (
+                      <optgroup label="Conectores guardados">
+                        {saved.map((conn) => (
+                          <option key={conn.id} value={`saved:${conn.id}`}>
+                            {conn.name} ({conn.model})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {discovered.length > 0 && (
+                      <optgroup label="Detectados en endpoint">
+                        {discovered.map((m) => (
+                          <option key={m} value={`discovered:${m}`}>
+                            {m}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="WebService API configurados">
+                      {CONFIGURED_WEBSERVICE_MODELS.map((preset) => (
+                        <option key={preset.id} value={`preset:${preset.id}`}>
+                          {preset.label} · {preset.providerBadge}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                );
+              })()}
 
               {config.aiProvider === 'ollama' && (
                 <select

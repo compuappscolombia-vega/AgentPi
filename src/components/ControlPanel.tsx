@@ -13,13 +13,13 @@ import {
   Network,
   RefreshCw,
   Server,
-  ShieldCheck,
   SlidersHorizontal,
   WifiOff,
   X,
 } from 'lucide-react';
 import {
   LOCAL_FREE_OLLAMA_PRESETS,
+  ONEAI_PRESET,
   WEBSERVICE_PLATFORM_PRESETS,
   normalizeOllamaUrl,
   probeOllamaHost,
@@ -28,11 +28,20 @@ import {
   type OllamaProbeResult,
   type WebserviceProbeResult,
 } from '../lib/ollamaClient';
+import {
+  SECRET_ENV_VAR_SUGGESTIONS,
+  UNIVERSAL_PLATFORM_CATALOG,
+  buildConnectorCodeSnippet,
+  createConnectorProfile,
+} from '../lib/universalApiConnector';
 import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
+import { CorporateProxyAuthCard } from './CorporateProxyAuthCard';
 import { LatencyChart } from './LatencyChart';
+import { WebserviceModelSelector } from './WebserviceModelSelector';
 import type {
   AgentRole,
   AiProvider,
+  ApiConnectorProfile,
   ChatMessage,
   MemoryItem,
   OllamaConnectionMode,
@@ -102,6 +111,9 @@ export function ControlPanel({
   const [ollamaProbe, setOllamaProbe] = useState<OllamaProbeResult | null>(null);
   const [wsChecking, setWsChecking] = useState(false);
   const [wsProbe, setWsProbe] = useState<WebserviceProbeResult | null>(null);
+  const [connectorNameDraft, setConnectorNameDraft] = useState('');
+  const [wsSnippetTab, setWsSnippetTab] = useState<'curl' | 'js' | 'python'>('curl');
+  const [copiedWsSnippet, setCopiedWsSnippet] = useState(false);
   const [showPaidCloudModels, setShowPaidCloudModels] = useState(false);
   const [customModelDraft, setCustomModelDraft] = useState(
     () => config.ollamaModel || 'qwen3.5',
@@ -112,9 +124,12 @@ export function ControlPanel({
   const currentConnectionMode: OllamaConnectionMode =
     config.ollamaConnectionMode || 'auto';
   const currentProxyUrl = config.proxyEnabled ? (config.corporateProxyUrl || '') : '';
-  const currentWsPlatform: WebservicePlatform = config.webservicePlatform || 'openai-compat';
-  const currentWsUrl = config.webserviceUrl || 'http://localhost:1234/v1';
-  const currentWsModel = config.webserviceModel || 'gpt-4o-mini';
+  const currentWsPlatform: WebservicePlatform = config.webservicePlatform || 'oneai';
+  const currentWsUrl = config.webserviceUrl || ONEAI_PRESET.baseUrl;
+  const currentWsModel = config.webserviceModel || ONEAI_PRESET.defaultModel;
+  const currentWsSecretEnv = config.webserviceSecretEnvVar || '';
+  const currentWsCustomPath = config.webserviceCustomPath || '';
+  const savedConnectors = config.savedConnectors || [];
   const currentOllamaModelRef = useRef(currentOllamaModel);
   currentOllamaModelRef.current = currentOllamaModel;
 
@@ -146,6 +161,7 @@ export function ControlPanel({
         proxyUrl: effectiveProxy || undefined,
         customHeaderName: config.webserviceHeaderName,
         customHeaderValue: config.webserviceHeaderValue,
+        customHeaders: config.proxyAuthHeaders,
       });
       if (controller.signal.aborted) return;
 
@@ -158,6 +174,7 @@ export function ControlPanel({
       setOllamaChecking(false);
     },
     [
+      config.proxyAuthHeaders,
       config.webserviceHeaderName,
       config.webserviceHeaderValue,
       currentConnectionMode,
@@ -170,27 +187,48 @@ export function ControlPanel({
     async (
       targetUrl: string = currentWsUrl,
       platform: WebservicePlatform = currentWsPlatform,
+      secretEnvOverride?: string,
+      customPathOverride?: string,
     ) => {
       setWsChecking(true);
       const result = await probeWebserviceHost({
         baseUrl: targetUrl,
         platform,
+        proxyEnabled: Boolean(config.proxyEnabled),
         proxyUrl: currentProxyUrl || undefined,
+        secretEnvVar:
+          secretEnvOverride !== undefined ? secretEnvOverride : currentWsSecretEnv,
+        customPath:
+          customPathOverride !== undefined ? customPathOverride : currentWsCustomPath,
         customHeaderName: config.webserviceHeaderName,
         customHeaderValue: config.webserviceHeaderValue,
+        customHeaders: config.proxyAuthHeaders,
       });
       setWsProbe(result);
-      if (result.ok && result.models.length > 0 && !config.webserviceModel) {
-        onUpdateConfig({ webserviceModel: result.models[0].name });
+      if (result.ok && result.models.length > 0) {
+        const discoveredNames = Array.from(
+          new Set(result.models.map((m) => m.name.trim()).filter(Boolean)),
+        ).slice(0, 60);
+        const patch: Partial<PiControlConfig> = {
+          discoveredWebserviceModels: discoveredNames,
+        };
+        if (!config.webserviceModel) {
+          patch.webserviceModel = discoveredNames[0];
+        }
+        onUpdateConfig(patch);
       }
       setWsChecking(false);
     },
     [
+      config.proxyAuthHeaders,
+      config.proxyEnabled,
       config.webserviceHeaderName,
       config.webserviceHeaderValue,
       config.webserviceModel,
       currentProxyUrl,
+      currentWsCustomPath,
       currentWsPlatform,
+      currentWsSecretEnv,
       currentWsUrl,
       onUpdateConfig,
     ],
@@ -352,11 +390,15 @@ export function ControlPanel({
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
               {provider === 'ollama'
                 ? ollamaModel
-                : provider === 'webservice'
-                  ? currentWsModel
-                  : config.reasoningMode === 'fast'
-                    ? 'Flash Lite'
-                    : 'Hydrogen'}
+                : provider === 'oneai'
+                  ? config.webservicePlatform === 'oneai' && config.webserviceModel
+                    ? config.webserviceModel
+                    : ONEAI_PRESET.defaultModel
+                  : provider === 'webservice'
+                    ? currentWsModel
+                    : config.reasoningMode === 'fast'
+                      ? 'Flash Lite'
+                      : 'Hydrogen'}
             </span>
           </div>
 
@@ -366,18 +408,33 @@ export function ControlPanel({
             <span className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
               Proveedor de inferencia
             </span>
-            <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
               {(
                 [
                   { id: 'gemini', label: 'Gemini' },
                   { id: 'ollama', label: 'Ollama' },
+                  { id: 'oneai', label: 'One AI' },
                   { id: 'webservice', label: 'Webservice' },
                 ] as Array<{ id: AiProvider; label: string }>
               ).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => onUpdateConfig({ aiProvider: opt.id })}
+                  onClick={() => {
+                    if (opt.id === 'oneai') {
+                      onUpdateConfig({
+                        aiProvider: 'oneai',
+                        webservicePlatform: 'oneai',
+                        webserviceUrl: ONEAI_PRESET.baseUrl,
+                        webserviceModel:
+                          config.webservicePlatform === 'oneai' && config.webserviceModel
+                            ? config.webserviceModel
+                            : ONEAI_PRESET.defaultModel,
+                      });
+                    } else {
+                      onUpdateConfig({ aiProvider: opt.id });
+                    }
+                  }}
                   className={`rounded px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
                     provider === opt.id
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
@@ -418,18 +475,36 @@ export function ControlPanel({
                 <strong className="font-medium text-slate-800 dark:text-slate-200">Modo gratuito:</strong> requiere <code className="font-mono">GEMINI_API_KEY</code> en Settings &gt; Secrets o usar <strong className="font-medium">Ollama Local</strong> (descargando tu modelo). Con <strong className="font-medium">API de pago</strong> se amplía la cuota manteniendo toda la persistencia local de AgentPi.
               </p>
             </div>
-          ) : provider === 'webservice' ? (
+          ) : provider === 'webservice' || provider === 'oneai' ? (
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="flex items-center justify-between text-[11px]">
+              <WebserviceModelSelector
+                config={config}
+                discoveredModels={wsProbe?.models}
+                isProbing={wsChecking}
+                compact
+                onUpdateConfig={onUpdateConfig}
+                onProbeModels={() =>
+                  void runWebserviceProbe(
+                    currentWsUrl,
+                    currentWsPlatform,
+                    currentWsSecretEnv,
+                    currentWsCustomPath,
+                  )
+                }
+                onOpenFullConfig={() => setPanelView('proxy')}
+              />
+              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-200/70 dark:border-slate-800/80">
                 <span className="text-slate-500 dark:text-slate-400">Plataforma</span>
                 <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
-                  {WEBSERVICE_PLATFORM_PRESETS.find((p) => p.id === currentWsPlatform)?.label ||
-                    currentWsPlatform}
+                  {currentWsPlatform === 'oneai'
+                    ? 'One AI (DeepSeek)'
+                    : WEBSERVICE_PLATFORM_PRESETS.find((p) => p.id === currentWsPlatform)?.label ||
+                      currentWsPlatform}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="text-slate-500 dark:text-slate-400 shrink-0">Endpoint</span>
-                <span className="font-mono text-slate-700 dark:text-slate-300 truncate">
+                <span className="font-mono text-slate-700 dark:text-slate-300 truncate" title={currentWsUrl}>
                   {currentWsUrl}
                 </span>
               </div>
@@ -446,7 +521,9 @@ export function ControlPanel({
                 onClick={() => setPanelView('proxy')}
                 className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                Configurar Proxy y Webservices →
+                {provider === 'oneai'
+                  ? 'Probar y configurar One AI →'
+                  : 'Configurar Proxy y Webservices →'}
               </button>
             </div>
           ) : (
@@ -604,6 +681,29 @@ export function ControlPanel({
               </button>
             </div>
           )}
+
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="min-w-0">
+              <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-200 truncate">
+                Proxy y cabeceras:{' '}
+                <span className="font-mono text-slate-500 dark:text-slate-400">
+                  {config.proxyEnabled
+                    ? config.corporateProxyUrl?.trim() || 'Env CORPORATE_PROXY_URL'
+                    : 'Directo'}
+                </span>
+              </span>
+              <span className="block text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {(config.proxyAuthHeaders || []).filter((h) => h.enabled).length} cabecera(s) dinámica(s)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPanelView('proxy')}
+              className="rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap shrink-0"
+            >
+              Configurar
+            </button>
+          </div>
 
           <label className="flex items-center justify-between gap-2 pt-1 cursor-pointer">
             <div>
@@ -882,129 +982,16 @@ export function ControlPanel({
 
       {panelView === 'proxy' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          {/* Corporate Proxy Config for Ollama & External Webservices */}
-          <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
-                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  Proxy corporativo (Ollama / APIs)
-                </h3>
-              </div>
-              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
-                {config.proxyEnabled ? 'Activo' : 'Directo'}
-              </span>
-            </div>
-
-            <label className="flex items-center justify-between gap-2 cursor-pointer">
-              <div>
-                <span className="block text-xs font-medium text-slate-700 dark:text-slate-200">
-                  Enrutar tráfico por servidor proxy
-                </span>
-                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                  Útil en redes corporativas o entornos restringidos
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                checked={Boolean(config.proxyEnabled)}
-                onChange={(e) => {
-                  const enabled = e.target.checked;
-                  onUpdateConfig({ proxyEnabled: enabled });
-                  void runOllamaProbe(
-                    currentOllamaUrl,
-                    currentConnectionMode,
-                    enabled ? (config.corporateProxyUrl || '') : '',
-                  );
-                }}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                URL del servidor proxy HTTP/HTTPS
-              </span>
-              <input
-                type="url"
-                value={config.corporateProxyUrl || ''}
-                onChange={(e) => onUpdateConfig({ corporateProxyUrl: e.target.value })}
-                placeholder="http://proxy.empresa.local:8080"
-                className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <label className="block">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                  Cabecera opcional
-                </span>
-                <input
-                  type="text"
-                  value={config.webserviceHeaderName || ''}
-                  onChange={(e) => onUpdateConfig({ webserviceHeaderName: e.target.value })}
-                  placeholder="X-Tenant-Id"
-                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                  Valor cabecera
-                </span>
-                <input
-                  type="text"
-                  value={config.webserviceHeaderValue || ''}
-                  onChange={(e) => onUpdateConfig({ webserviceHeaderValue: e.target.value })}
-                  placeholder="corp-prod"
-                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                />
-              </label>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={ollamaChecking}
-                onClick={() => {
-                  onUpdateConfig({ proxyEnabled: true });
-                  void runOllamaProbe(
-                    currentOllamaUrl,
-                    'proxy',
-                    config.corporateProxyUrl || '',
-                  );
-                }}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${ollamaChecking ? 'animate-spin' : ''}`} />
-                <span>Probar Ollama con Proxy</span>
-              </button>
-            </div>
-
-            {ollamaProbe && (
-              <p
-                className={`text-[11px] leading-snug ${
-                  ollamaProbe.ok
-                    ? 'text-emerald-700 dark:text-emerald-400'
-                    : 'text-amber-700 dark:text-amber-400'
-                }`}
-              >
-                {ollamaProbe.ok
-                  ? `Ollama vía ${ollamaProbe.proxyActive ? 'Proxy corporativo' : ollamaProbe.via} (${ollamaProbe.latencyMs} ms)`
-                  : ollamaProbe.error}
-              </p>
-            )}
-          </section>
-
-          {/* External Platforms / Webservice Connector */}
+          {/* Universal API, Model & Platform Connector */}
           <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Network className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  Otras plataformas (Webservice)
+                  Conector Universal (APIs y Plataformas)
                 </h3>
               </div>
-              {config.aiProvider === 'webservice' && (
+              {(config.aiProvider === 'webservice' || config.aiProvider === 'oneai') && (
                 <span className="font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
                   Activo
                 </span>
@@ -1012,50 +999,92 @@ export function ControlPanel({
             </div>
 
             <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
-              {WEBSERVICE_PLATFORM_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() =>
-                    onUpdateConfig({
-                      webservicePlatform: preset.id,
-                      webserviceUrl: preset.defaultUrl,
-                      webserviceModel: preset.defaultModel,
-                    })
-                  }
-                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors truncate ${
-                    currentWsPlatform === preset.id
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
+              {UNIVERSAL_PLATFORM_CATALOG.map((item) => {
+                const isSelected =
+                  currentWsPlatform === item.platform &&
+                  currentWsUrl.toLowerCase().includes(
+                    item.defaultUrl.replace(/^https?:\/\//, '').split('/')[0].toLowerCase(),
+                  );
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onUpdateConfig({
+                        webservicePlatform: item.platform,
+                        webserviceUrl: item.defaultUrl,
+                        webserviceModel: item.defaultModel,
+                        webserviceSecretEnvVar: item.recommendedEnvVar,
+                      });
+                    }}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors truncate ${
+                      isSelected
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
             </div>
 
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {WEBSERVICE_PLATFORM_PRESETS.find((p) => p.id === currentWsPlatform)
-                ?.description || 'Consume un webservice externo.'}
+              {UNIVERSAL_PLATFORM_CATALOG.find(
+                (p) =>
+                  p.platform === currentWsPlatform &&
+                  currentWsUrl
+                    .toLowerCase()
+                    .includes(p.defaultUrl.replace(/^https?:\/\//, '').split('/')[0].toLowerCase()),
+              )?.description ||
+                WEBSERVICE_PLATFORM_PRESETS.find((p) => p.id === currentWsPlatform)
+                  ?.description ||
+                'Conecta cualquier modelo, API compatible (OpenAI / Anthropic) o webservice REST.'}
             </p>
 
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void runWebserviceProbe(currentWsUrl, currentWsPlatform);
+                void runWebserviceProbe(
+                  currentWsUrl,
+                  currentWsPlatform,
+                  currentWsSecretEnv,
+                  currentWsCustomPath,
+                );
               }}
               className="space-y-2"
             >
               <label className="block">
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Endpoint del Webservice
+                  Protocolo de API
+                </span>
+                <select
+                  aria-label="Protocolo de API"
+                  value={currentWsPlatform}
+                  onChange={(e) =>
+                    onUpdateConfig({ webservicePlatform: e.target.value as WebservicePlatform })
+                  }
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value="oneai">One AI (OpenAI /v1/chat/completions)</option>
+                  <option value="anthropic">Anthropic (/v1/messages)</option>
+                  <option value="openai-compat">OpenAI-Compatible (/v1/chat/completions)</option>
+                  <option value="lmstudio">LM Studio (/v1/chat/completions)</option>
+                  <option value="openwebui">Open WebUI (/api/chat/completions)</option>
+                  <option value="custom-rest">Web / REST Personalizado</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  URL Base o Endpoint
                 </span>
                 <div className="mt-1 flex items-center gap-1.5">
                   <input
                     type="url"
                     value={currentWsUrl}
                     onChange={(e) => onUpdateConfig({ webserviceUrl: e.target.value })}
-                    placeholder="http://localhost:1234/v1"
+                    placeholder="https://api.oneaiapikey.com/v1"
                     className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                   />
                   <button
@@ -1069,40 +1098,97 @@ export function ControlPanel({
                 </div>
               </label>
 
-              {wsProbe && wsProbe.models.length > 0 && (
+              {currentWsPlatform === 'custom-rest' && (
                 <label className="block">
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Modelos detectados en la plataforma
+                    Ruta adicional opcional (ej. /v1/agent)
                   </span>
-                  <select
-                    aria-label="Modelo detectado del webservice"
-                    value={currentWsModel}
-                    onChange={(e) => onUpdateConfig({ webserviceModel: e.target.value })}
+                  <input
+                    type="text"
+                    value={currentWsCustomPath}
+                    onChange={(e) => onUpdateConfig({ webserviceCustomPath: e.target.value })}
+                    placeholder="/chat"
                     className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                  >
-                    {!wsProbe.models.some((m) => m.name === currentWsModel) && (
-                      <option value={currentWsModel}>{currentWsModel}</option>
-                    )}
-                    {wsProbe.models.map((m) => (
-                      <option key={m.name} value={m.name}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </label>
               )}
 
+              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <WebserviceModelSelector
+                  config={config}
+                  discoveredModels={wsProbe?.models}
+                  isProbing={wsChecking}
+                  compact={false}
+                  onUpdateConfig={onUpdateConfig}
+                  onProbeModels={() =>
+                    void runWebserviceProbe(
+                      currentWsUrl,
+                      currentWsPlatform,
+                      currentWsSecretEnv,
+                      currentWsCustomPath,
+                    )
+                  }
+                />
+              </div>
+
               <label className="block">
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Identificador de modelo
+                  Identificador de modelo (edición manual)
                 </span>
                 <input
                   type="text"
                   value={currentWsModel}
                   onChange={(e) => onUpdateConfig({ webserviceModel: e.target.value })}
-                  placeholder="gpt-4o-mini / local-model"
+                  placeholder={ONEAI_PRESET.defaultModel}
                   className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                 />
+              </label>
+
+              <label className="block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Variable de clave en Settings &gt; Secrets (nombre)
+                </span>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <select
+                    aria-label="Seleccionar variable secreta"
+                    value={
+                      SECRET_ENV_VAR_SUGGESTIONS.includes(
+                        currentWsSecretEnv as (typeof SECRET_ENV_VAR_SUGGESTIONS)[number],
+                      )
+                        ? currentWsSecretEnv
+                        : currentWsSecretEnv
+                          ? '__custom__'
+                          : ''
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') return;
+                      onUpdateConfig({ webserviceSecretEnvVar: val });
+                    }}
+                    className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="">Automático</option>
+                    {SECRET_ENV_VAR_SUGGESTIONS.map((envName) => (
+                      <option key={envName} value={envName}>
+                        {envName}
+                      </option>
+                    ))}
+                    <option value="__custom__">Personalizada...</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={currentWsSecretEnv}
+                    onChange={(e) =>
+                      onUpdateConfig({
+                        webserviceSecretEnvVar: e.target.value
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9_]/g, ''),
+                      })
+                    }
+                    placeholder="ONEAI_API_KEY"
+                    className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
               </label>
             </form>
 
@@ -1118,10 +1204,20 @@ export function ControlPanel({
                   <span>
                     {wsProbe.ok
                       ? `Conectado · ${wsProbe.models.length} modelo(s)${wsProbe.proxyActive ? ' · Proxy' : ''}`
-                      : 'Error al conectar webservice'}
+                      : 'Error al conectar plataforma'}
                   </span>
                   <span className="font-mono tabular-nums">{wsProbe.latencyMs} ms</span>
                 </div>
+                <p className="mt-1 text-[10px] opacity-85 truncate" title={wsProbe.endpoint}>
+                  Ruta: <span className="font-mono">{wsProbe.endpoint}</span>
+                </p>
+                {wsProbe.hasApiKey !== undefined && (
+                  <p className="mt-0.5 text-[10px] opacity-85">
+                    {wsProbe.hasApiKey
+                      ? `Clave activa (${wsProbe.secretSource || 'servidor'}).`
+                      : 'Sin clave detectada en el servidor (define ONEAI_API_KEY o WEBSERVICE_API_KEY en Settings > Secrets).'}
+                  </p>
+                )}
                 {!wsProbe.ok && wsProbe.error && (
                   <p className="mt-1 opacity-90">{wsProbe.error}</p>
                 )}
@@ -1130,25 +1226,184 @@ export function ControlPanel({
 
             <button
               type="button"
-              onClick={() => onUpdateConfig({ aiProvider: 'webservice' })}
+              onClick={() =>
+                onUpdateConfig({
+                  aiProvider: currentWsPlatform === 'oneai' ? 'oneai' : 'webservice',
+                })
+              }
               className={`w-full rounded-md px-3 py-2 text-xs font-medium transition-colors ${
-                config.aiProvider === 'webservice'
+                config.aiProvider === 'webservice' ||
+                (config.aiProvider === 'oneai' && currentWsPlatform === 'oneai')
                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500'
               }`}
             >
-              {config.aiProvider === 'webservice'
-                ? 'Webservice activo en el chat'
-                : 'Usar este Webservice en el chat'}
+              {config.aiProvider === 'webservice' ||
+              (config.aiProvider === 'oneai' && currentWsPlatform === 'oneai')
+                ? 'Plataforma activa en el chat'
+                : 'Usar esta plataforma en el chat'}
             </button>
 
+            {/* Save reusable platform connector */}
+            <div className="border-t border-slate-200/80 pt-2.5 space-y-2 dark:border-slate-800">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={connectorNameDraft}
+                  onChange={(e) => setConnectorNameDraft(e.target.value)}
+                  placeholder="Nombre (ej. VegaArtAgent)"
+                  className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const created: ApiConnectorProfile = createConnectorProfile({
+                      name: connectorNameDraft || `${currentWsPlatform} · ${currentWsModel}`,
+                      platform: currentWsPlatform,
+                      baseUrl: currentWsUrl,
+                      model: currentWsModel,
+                      secretEnvVar: currentWsSecretEnv || undefined,
+                      customPath: currentWsCustomPath || undefined,
+                    });
+                    onUpdateConfig({
+                      savedConnectors: [created, ...savedConnectors].slice(0, 12),
+                    });
+                    setConnectorNameDraft('');
+                  }}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  Guardar
+                </button>
+              </div>
+
+              {savedConnectors.length > 0 && (
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {savedConnectors.map((conn) => (
+                    <div
+                      key={conn.id}
+                      className="flex items-center justify-between gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-950"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateConfig({
+                            aiProvider: conn.platform === 'oneai' ? 'oneai' : 'webservice',
+                            webservicePlatform: conn.platform,
+                            webserviceUrl: conn.baseUrl,
+                            webserviceModel: conn.model,
+                            webserviceSecretEnvVar: conn.secretEnvVar || '',
+                            webserviceCustomPath: conn.customPath || '',
+                          });
+                          void runWebserviceProbe(
+                            conn.baseUrl,
+                            conn.platform,
+                            conn.secretEnvVar || '',
+                            conn.customPath || '',
+                          );
+                        }}
+                        className="min-w-0 flex-1 text-left truncate text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-cyan-400"
+                      >
+                        <span className="font-medium">{conn.name}</span>{' '}
+                        <span className="font-mono text-[10px] text-slate-400">
+                          · {conn.model}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Eliminar ${conn.name}`}
+                        onClick={() =>
+                          onUpdateConfig({
+                            savedConnectors: savedConnectors.filter((c) => c.id !== conn.id),
+                          })
+                        }
+                        className="rounded p-0.5 text-slate-400 hover:text-rose-600"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Para tokens Bearer o URL fija de proxy, define{' '}
-              <code className="font-mono">WEBSERVICE_API_KEY</code> y{' '}
-              <code className="font-mono">CORPORATE_PROXY_URL</code> en{' '}
-              <strong>Settings &gt; Secrets</strong>; el servidor los adjunta de forma segura.
+              Guarda tu API key en <strong>Settings &gt; Secrets</strong> (ej.{' '}
+              <code className="font-mono">ONEAI_API_KEY</code>,{' '}
+              <code className="font-mono">ONEAIAPIKEY_API_KEY</code> o{' '}
+              <code className="font-mono">WEBSERVICE_API_KEY</code>). El servidor la añade de forma segura sin exponerla al navegador.
             </p>
+
+            {/* Live Integration Snippet */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1 rounded bg-slate-100 p-0.5 dark:bg-slate-950">
+                  {(['curl', 'js', 'python'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setWsSnippetTab(t)}
+                      className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                        wsSnippetTab === t
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                          : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {t === 'curl' ? 'cURL' : t === 'js' ? 'JS' : 'Python'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const snippet = buildConnectorCodeSnippet({
+                      tab: wsSnippetTab,
+                      platform: currentWsPlatform,
+                      baseUrl: currentWsUrl,
+                      model: currentWsModel,
+                      secretEnvVar: currentWsSecretEnv,
+                      customPath: currentWsCustomPath,
+                    });
+                    try {
+                      await navigator.clipboard.writeText(snippet);
+                      setCopiedWsSnippet(true);
+                      window.setTimeout(() => setCopiedWsSnippet(false), 1500);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-cyan-400"
+                >
+                  {copiedWsSnippet ? (
+                    <Check className="h-3 w-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  <span>{copiedWsSnippet ? 'Copiado' : 'Copiar código'}</span>
+                </button>
+              </div>
+              <pre className="overflow-x-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[10px] leading-relaxed text-slate-100">
+                {buildConnectorCodeSnippet({
+                  tab: wsSnippetTab,
+                  platform: currentWsPlatform,
+                  baseUrl: currentWsUrl,
+                  model: currentWsModel,
+                  secretEnvVar: currentWsSecretEnv,
+                  customPath: currentWsCustomPath,
+                })}
+              </pre>
+            </div>
           </section>
+
+          {/* Dynamic CORPORATE_PROXY_URL & Auth Headers Config */}
+          <CorporateProxyAuthCard
+            config={config}
+            ollamaChecking={ollamaChecking}
+            ollamaProbe={ollamaProbe}
+            onUpdateConfig={onUpdateConfig}
+            onTestOllamaWithProxy={(proxyOverride) =>
+              void runOllamaProbe(currentOllamaUrl, 'proxy', proxyOverride ?? '')
+            }
+          />
         </div>
       ) : panelView === 'ollama' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">

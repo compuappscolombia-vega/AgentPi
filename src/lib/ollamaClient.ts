@@ -1,6 +1,7 @@
 import type {
   ChatAttachment,
   OllamaConnectionMode,
+  ProxyAuthHeader,
   ResponseStyle,
   WebservicePlatform,
 } from '../types/pi';
@@ -15,6 +16,11 @@ export const LOCAL_FREE_OLLAMA_PRESETS = [
   'mistral',
 ] as const;
 
+export const ONEAI_PRESET = {
+  baseUrl: 'https://api.oneaiapikey.com/v1',
+  defaultModel: 'dealignai-deepseek-v4.1-flash-uncensored-fp8:free',
+} as const;
+
 export const WEBSERVICE_PLATFORM_PRESETS: Array<{
   id: WebservicePlatform;
   label: string;
@@ -23,11 +29,27 @@ export const WEBSERVICE_PLATFORM_PRESETS: Array<{
   description: string;
 }> = [
   {
+    id: 'oneai',
+    label: 'One AI (DeepSeek)',
+    defaultUrl: ONEAI_PRESET.baseUrl,
+    defaultModel: ONEAI_PRESET.defaultModel,
+    description:
+      'API OpenAI-compatible de One AI (https://api.oneaiapikey.com/v1) usando ONEAI_API_KEY.',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic / Claude',
+    defaultUrl: 'https://api.oneaiapikey.com',
+    defaultModel: ONEAI_PRESET.defaultModel,
+    description:
+      'Protocolo Anthropic (/v1/messages) para Claude o One AI (https://api.oneaiapikey.com).',
+  },
+  {
     id: 'openai-compat',
     label: 'OpenAI-Compat / vLLM',
-    defaultUrl: 'http://localhost:8000/v1',
+    defaultUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
-    description: 'vLLM, LiteLLM, LocalAI, OpenRouter o Gateway corporativo /v1.',
+    description: 'OpenAI, OpenRouter, Groq, vLLM, LiteLLM o Gateway /v1.',
   },
   {
     id: 'lmstudio',
@@ -213,6 +235,7 @@ export async function probeOllamaHost(
     proxyUrl?: string;
     customHeaderName?: string;
     customHeaderValue?: string;
+    customHeaders?: ProxyAuthHeader[];
   },
 ): Promise<OllamaProbeResult> {
   const cleanUrl = normalizeOllamaUrl(baseUrl);
@@ -233,9 +256,11 @@ export async function probeOllamaHost(
         signal: controller.signal,
         body: JSON.stringify({
           baseUrl: cleanUrl,
+          proxyEnabled: Boolean(proxyUrl),
           proxyUrl: proxyUrl || undefined,
           customHeaderName: proxyOptions?.customHeaderName,
           customHeaderValue: proxyOptions?.customHeaderValue,
+          customHeaders: proxyOptions?.customHeaders,
         }),
       });
       const data = (await res.json()) as OllamaProbeResult;
@@ -427,6 +452,7 @@ export async function streamOllamaChat(params: {
   proxyUrl?: string;
   customHeaderName?: string;
   customHeaderValue?: string;
+  customHeaders?: ProxyAuthHeader[];
   roleConfig: { title: string; instructions: string; tone?: string };
   memories: Array<{ content: string; category: string; pinned?: boolean }>;
   userNotes?: string;
@@ -457,9 +483,11 @@ export async function streamOllamaChat(params: {
       body: JSON.stringify({
         baseUrl: cleanUrl,
         model,
+        proxyEnabled: Boolean(proxyUrl),
         proxyUrl: proxyUrl || undefined,
         customHeaderName: params.customHeaderName,
         customHeaderValue: params.customHeaderValue,
+        customHeaders: params.customHeaders,
         messages: params.messages,
         roleConfig: params.roleConfig,
         memories: params.memories,
@@ -665,6 +693,7 @@ export async function extractOllamaMemories(params: {
   proxyUrl?: string;
   customHeaderName?: string;
   customHeaderValue?: string;
+  customHeaders?: ProxyAuthHeader[];
   userMessage: string;
   assistantMessage: string;
   roleTitle: string;
@@ -689,6 +718,7 @@ export async function extractOllamaMemories(params: {
           proxyUrl: proxyUrl || undefined,
           customHeaderName: params.customHeaderName,
           customHeaderValue: params.customHeaderValue,
+          customHeaders: params.customHeaders,
           userMessage: params.userMessage,
           assistantMessage: params.assistantMessage,
           roleTitle: params.roleTitle,
@@ -762,28 +792,37 @@ export interface WebserviceProbeResult {
   models: Array<{ name: string }>;
   proxyActive?: boolean;
   hasApiKey?: boolean;
+  secretSource?: string;
   error?: string;
 }
 
 export async function probeWebserviceHost(params: {
   baseUrl: string;
   platform: WebservicePlatform;
+  proxyEnabled?: boolean;
   proxyUrl?: string;
+  secretEnvVar?: string;
+  customPath?: string;
   customHeaderName?: string;
   customHeaderValue?: string;
+  customHeaders?: ProxyAuthHeader[];
 }): Promise<WebserviceProbeResult> {
   const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
   const startedAt = performance.now();
   try {
-    const res = await fetch('/api/webservice/probe', {
+    const res = await fetch('/api/connector/probe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         baseUrl: cleanUrl,
         platform: params.platform,
-        proxyUrl: params.proxyUrl?.trim() || undefined,
+        proxyEnabled: Boolean(params.proxyEnabled),
+        proxyUrl: params.proxyEnabled ? params.proxyUrl?.trim() || undefined : undefined,
+        secretEnvVar: params.secretEnvVar?.trim() || undefined,
+        customPath: params.customPath?.trim() || undefined,
         customHeaderName: params.customHeaderName,
         customHeaderValue: params.customHeaderValue,
+        customHeaders: params.customHeaders,
       }),
     });
     return (await res.json()) as WebserviceProbeResult;
@@ -805,9 +844,13 @@ export async function streamWebserviceChat(params: {
   baseUrl: string;
   platform: WebservicePlatform;
   model: string;
+  proxyEnabled?: boolean;
   proxyUrl?: string;
+  secretEnvVar?: string;
+  customPath?: string;
   customHeaderName?: string;
   customHeaderValue?: string;
+  customHeaders?: ProxyAuthHeader[];
   roleConfig: { title: string; instructions: string; tone?: string };
   memories: Array<{ content: string; category: string; pinned?: boolean }>;
   userNotes?: string;
@@ -824,7 +867,7 @@ export async function streamWebserviceChat(params: {
   const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
   const model = params.model.trim() || 'gpt-4o-mini';
 
-  const response = await fetch('/api/webservice/chat', {
+  const response = await fetch('/api/connector/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: params.signal,
@@ -832,9 +875,13 @@ export async function streamWebserviceChat(params: {
       baseUrl: cleanUrl,
       platform: params.platform,
       model,
-      proxyUrl: params.proxyUrl?.trim() || undefined,
+      proxyEnabled: Boolean(params.proxyEnabled),
+      proxyUrl: params.proxyEnabled ? params.proxyUrl?.trim() || undefined : undefined,
+      secretEnvVar: params.secretEnvVar?.trim() || undefined,
+      customPath: params.customPath?.trim() || undefined,
       customHeaderName: params.customHeaderName,
       customHeaderValue: params.customHeaderValue,
+      customHeaders: params.customHeaders,
       messages: params.messages,
       roleConfig: params.roleConfig,
       memories: params.memories,

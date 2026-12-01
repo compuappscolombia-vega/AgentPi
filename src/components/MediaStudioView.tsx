@@ -1,0 +1,3360 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Film,
+  Globe,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  PauseCircle,
+  Play,
+  Plug,
+  Plus,
+  RefreshCw,
+  Save,
+  Scissors,
+  Send,
+  Sparkles,
+  Sticker,
+  Terminal,
+  Trash2,
+  Upload,
+  Video,
+  Wand2,
+} from 'lucide-react';
+import {
+  MCP_SERVER_CATALOG,
+  buildDefaultArgsFromToolSchema,
+  callMcpTool,
+  connectMcpServer,
+  createMcpServerProfile,
+  validateMcpInputClient,
+  type McpCallResult,
+  type McpConnectResult,
+  type McpToolDefinition,
+} from '../lib/mcpClient';
+import { McpServerRegistryView } from './McpServerRegistryView';
+import {
+  MEDIA_ENGINE_CATALOG,
+  MEDIA_SECRET_SUGGESTIONS,
+  WEB_PLATFORM_CATALOG,
+  createMediaConnectorProfile,
+  createMediaGalleryItem,
+  encodeImagesToGif,
+  encodeVideoToGif,
+  generateMediaViaBackend,
+  importMediaUrlViaBackend,
+  inspectExternalWebPlatform,
+  inspectGradioSpace,
+  pollMediaJobViaBackend,
+  processImageToSticker,
+  renderStoryboardToVideo,
+  runGradioSpace,
+  type GifMotionEffect,
+  type GradioEndpointInfo,
+} from '../lib/mediaStudioEngine';
+import type {
+  ChatAttachment,
+  GeneratedMediaItem,
+  McpServerProfile,
+  McpTransportType,
+  MediaAuthMode,
+  MediaConnectorProfile,
+  MediaEngineType,
+  MediaKind,
+  PiControlConfig,
+} from '../types/pi';
+
+interface MediaStudioViewProps {
+  config: PiControlConfig;
+  gallery: GeneratedMediaItem[];
+  onAddToGallery: (item: GeneratedMediaItem) => void;
+  onRemoveFromGallery: (id: string) => void;
+  onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
+  onSendAttachmentToChat: (attachment: ChatAttachment, suggestedPrompt?: string) => void;
+}
+
+type StudioTab = 'generate' | 'manual' | 'web' | 'mcp';
+type ManualToolTab = 'sticker' | 'gif' | 'video';
+
+function isSafeDisplayMediaUrl(url: string): boolean {
+  return (
+    url.startsWith('data:image/') ||
+    url.startsWith('data:video/') ||
+    url.startsWith('blob:') ||
+    /^https?:\/\//i.test(url)
+  );
+}
+
+function downloadDataUrl(dataUrl: string, filename: string) {
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function MediaStudioView({
+  config,
+  gallery,
+  onAddToGallery,
+  onRemoveFromGallery,
+  onUpdateConfig,
+  onSendAttachmentToChat,
+}: MediaStudioViewProps) {
+  const [studioTab, setStudioTab] = useState<StudioTab>('generate');
+
+  // --- Mode A: Universal Generator ---
+  const [targetKind, setTargetKind] = useState<MediaKind>('image');
+  const [engine, setEngine] = useState<MediaEngineType>(
+    config.activeMediaEngine || 'pollinations',
+  );
+  const [endpointUrl, setEndpointUrl] = useState('https://image.pollinations.ai');
+  const [model, setModel] = useState('flux');
+  const [secretEnvVar, setSecretEnvVar] = useState('NONE');
+  const [authMode, setAuthMode] = useState<MediaAuthMode>('none');
+  const [bodyTemplate, setBodyTemplate] = useState(
+    '{\n  "model": "{{model}}",\n  "prompt": "{{prompt}}",\n  "aspect_ratio": "{{aspectRatio}}"\n}',
+  );
+  const [outputPathHint, setOutputPathHint] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [negativePrompt, setNegativePrompt] = useState('');
+  const [aspectRatio, setAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3' | '3:4'>('1:1');
+  const [durationSec, setDurationSec] = useState(5);
+  const [gifEffectOnGen, setGifEffectOnGen] = useState<GifMotionEffect>('zoom-in');
+  const [autoStickerCutout, setAutoStickerCutout] = useState(true);
+  const [referenceImageUrl, setReferenceImageUrl] = useState('');
+
+  // Gradio inspection state
+  const [gradioEndpoints, setGradioEndpoints] = useState<GradioEndpointInfo[]>([]);
+  const [gradioFnName, setGradioFnName] = useState('/infer');
+  const [gradioRawInputs, setGradioRawInputs] = useState('');
+  const [isInspectingGradio, setIsInspectingGradio] = useState(false);
+
+  // Generation / polling status
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [genStatusText, setGenStatusText] = useState('');
+  const [genError, setGenError] = useState<string | null>(null);
+  const [profileNameInput, setProfileNameInput] = useState('');
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const pollAbortRef = useRef(false);
+
+  // --- Mode B: Local Manual Studio (Sticker / GIF / Video) ---
+  const [manualTool, setManualTool] = useState<ManualToolTab>('sticker');
+  const [manualSourceUrl, setManualSourceUrl] = useState('');
+  const [manualSourceMime, setManualSourceMime] = useState('image/png');
+  const [multiFrameUrls, setMultiFrameUrls] = useState<string[]>([]);
+  const [manualProcessing, setManualProcessing] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
+
+  // Sticker controls
+  const [stickerRemoveBg, setStickerRemoveBg] = useState(true);
+  const [stickerAutoCorner, setStickerAutoCorner] = useState(true);
+  const [stickerBgColor, setStickerBgColor] = useState('#ffffff');
+  const [stickerTolerance, setStickerTolerance] = useState(38);
+  const [stickerBorderSize, setStickerBorderSize] = useState(10);
+  const [stickerBorderColor, setStickerBorderColor] = useState('#ffffff');
+  const [stickerShape, setStickerShape] = useState<'free' | 'circle' | 'rounded' | 'hex'>('free');
+  const [stickerCaption, setStickerCaption] = useState('');
+  const [stickerFormat, setStickerFormat] = useState<'image/png' | 'image/webp'>('image/png');
+
+  // GIF controls
+  const [gifEffect, setGifEffect] = useState<GifMotionEffect>('zoom-in');
+  const [gifFps, setGifFps] = useState(12);
+  const [gifDuration, setGifDuration] = useState(2.5);
+  const [gifStartSec, setGifStartSec] = useState(0);
+  const [gifWidth, setGifWidth] = useState(384);
+  const [gifCaption, setGifCaption] = useState('');
+
+  // Video Storyboard controls
+  const [videoMotion, setVideoMotion] = useState<'ken-burns' | 'pan' | 'static'>('ken-burns');
+  const [videoSlideSec, setVideoSlideSec] = useState(2.5);
+  const [videoCaption, setVideoCaption] = useState('');
+
+  // --- Mode C: Embedded Web Platforms (No API) ---
+  const [webUrl, setWebUrl] = useState(WEB_PLATFORM_CATALOG[0].url);
+  const [activeWebLabel, setActiveWebLabel] = useState(WEB_PLATFORM_CATALOG[0].name);
+  const [webInspecting, setWebInspecting] = useState(false);
+  const [webSuspended, setWebSuspended] = useState(false);
+  const [forceIframe, setForceIframe] = useState(false);
+  const [webStatus, setWebStatus] = useState<{
+    embeddable: boolean;
+    isGradio: boolean;
+    gradioEndpoints: number;
+    reason: string;
+    finalUrl: string;
+  } | null>(null);
+  const [webCaptureUrl, setWebCaptureUrl] = useState('');
+  const [webImporting, setWebImporting] = useState(false);
+  const [webPromptHelper, setWebPromptHelper] = useState('');
+  const [copiedWebPrompt, setCopiedWebPrompt] = useState(false);
+
+  // --- Mode D: MCP (Model Context Protocol) Multimedia Connectors ---
+  const [mcpSubView, setMcpSubView] = useState<'register' | 'explore'>('register');
+  const [mcpServerUrl, setMcpServerUrl] = useState(MCP_SERVER_CATALOG[0].serverUrl);
+  const [mcpTransport, setMcpTransport] = useState<McpTransportType>(
+    MCP_SERVER_CATALOG[0].transport,
+  );
+  const [mcpAuthMode, setMcpAuthMode] = useState<MediaAuthMode>(
+    MCP_SERVER_CATALOG[0].authMode,
+  );
+  const [mcpSecretEnvVar, setMcpSecretEnvVar] = useState(
+    MCP_SERVER_CATALOG[0].secretEnvVar,
+  );
+  const [mcpUseCorporateProxy, setMcpUseCorporateProxy] = useState(true);
+  const [mcpProfileName, setMcpProfileName] = useState('');
+  const [mcpSavedNotice, setMcpSavedNotice] = useState<string | null>(null);
+  const [mcpConnecting, setMcpConnecting] = useState(false);
+  const [mcpConnectResult, setMcpConnectResult] = useState<McpConnectResult | null>(null);
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const [mcpToolSearch, setMcpToolSearch] = useState('');
+  const [mcpSelectedToolName, setMcpSelectedToolName] = useState('');
+  const [mcpToolArgs, setMcpToolArgs] = useState<Record<string, unknown>>({});
+  const [mcpRawJsonMode, setMcpRawJsonMode] = useState(false);
+  const [mcpRawArgsText, setMcpRawArgsText] = useState('{}');
+  const [mcpCalling, setMcpCalling] = useState(false);
+  const [mcpCallResult, setMcpCallResult] = useState<McpCallResult | null>(null);
+  const [mcpAutoAddToGallery, setMcpAutoAddToGallery] = useState(true);
+
+  const selectedPreset = useMemo(
+    () => MEDIA_ENGINE_CATALOG.find((item) => item.engine === engine) || MEDIA_ENGINE_CATALOG[0],
+    [engine],
+  );
+
+  const activePreview = gallery[0] || null;
+  const savedMediaConnectors = config.savedMediaConnectors || [];
+  const savedMcpServers = config.savedMcpServers || [];
+
+  const mcpUrlCheck = useMemo(
+    () => validateMcpInputClient(mcpServerUrl, mcpTransport),
+    [mcpServerUrl, mcpTransport],
+  );
+
+  const selectedMcpTool = useMemo<McpToolDefinition | null>(() => {
+    const list = mcpConnectResult?.tools || [];
+    return list.find((t) => t.name === mcpSelectedToolName) || list[0] || null;
+  }, [mcpConnectResult, mcpSelectedToolName]);
+
+  const filteredMcpTools = useMemo(() => {
+    const list = mcpConnectResult?.tools || [];
+    const q = mcpToolSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q) ||
+        (t.title || '').toLowerCase().includes(q),
+    );
+  }, [mcpConnectResult, mcpToolSearch]);
+
+  useEffect(() => {
+    return () => {
+      pollAbortRef.current = true;
+    };
+  }, []);
+
+  const handleSelectEnginePreset = (nextEngine: MediaEngineType) => {
+    const preset = MEDIA_ENGINE_CATALOG.find((p) => p.engine === nextEngine);
+    setEngine(nextEngine);
+    onUpdateConfig({ activeMediaEngine: nextEngine });
+    setGenError(null);
+    if (preset) {
+      setEndpointUrl(preset.defaultUrl);
+      setModel(preset.defaultModel);
+      setSecretEnvVar(preset.defaultSecretEnvVar);
+      setAuthMode(preset.defaultAuthMode);
+      if (preset.defaultBodyTemplate) {
+        setBodyTemplate(preset.defaultBodyTemplate);
+      }
+      if (nextEngine === 'gradio') {
+        setGradioFnName(preset.defaultModel || '/infer');
+      }
+    }
+  };
+
+  const handleLoadConnectorProfile = (profile: MediaConnectorProfile) => {
+    setEngine(profile.engine);
+    setTargetKind(profile.kind);
+    setEndpointUrl(profile.endpointUrl);
+    setModel(profile.model);
+    setSecretEnvVar(profile.secretEnvVar || 'NONE');
+    setAuthMode(profile.authMode || 'bearer');
+    if (profile.bodyTemplate) setBodyTemplate(profile.bodyTemplate);
+    if (profile.outputPathHint) setOutputPathHint(profile.outputPathHint);
+    if (profile.gradioFnName) setGradioFnName(profile.gradioFnName);
+    onUpdateConfig({ activeMediaEngine: profile.engine });
+  };
+
+  const handleSaveConnectorProfile = () => {
+    const profile = createMediaConnectorProfile({
+      name: profileNameInput || `${selectedPreset.label.split(' ')[0]} · ${model}`,
+      engine,
+      kind: targetKind,
+      endpointUrl,
+      model,
+      secretEnvVar,
+      authMode,
+      bodyTemplate,
+      outputPathHint,
+      gradioFnName: engine === 'gradio' ? gradioFnName : undefined,
+    });
+    onUpdateConfig({
+      savedMediaConnectors: [profile, ...savedMediaConnectors].slice(0, 20),
+    });
+    setProfileNameInput('');
+    setSavedNotice('Plataforma guardada');
+    window.setTimeout(() => setSavedNotice(null), 2000);
+  };
+
+  const handleDeleteConnectorProfile = (id: string) => {
+    onUpdateConfig({
+      savedMediaConnectors: savedMediaConnectors.filter((p) => p.id !== id),
+    });
+  };
+
+  const handleInspectGradio = async () => {
+    if (!endpointUrl.trim()) return;
+    setIsInspectingGradio(true);
+    setGenError(null);
+    try {
+      const res = await inspectGradioSpace(endpointUrl.trim(), secretEnvVar);
+      if (!res.ok) {
+        throw new Error(res.error || 'No se pudo inspeccionar el Space Gradio.');
+      }
+      const list = res.endpoints || [];
+      setGradioEndpoints(list);
+      if (list.length > 0) {
+        const preferred =
+          list.find((e) => /infer|generate|predict|txt2/i.test(e.name)) || list[0];
+        setGradioFnName(preferred.name);
+        setEndpointUrl(res.spaceUrl || endpointUrl);
+      }
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : 'Error al inspeccionar Space Gradio.');
+    } finally {
+      setIsInspectingGradio(false);
+    }
+  };
+
+  const finalizeGeneratedAsset = async (raw: {
+    dataUrl: string;
+    mimeType: string;
+    sourceUrl?: string;
+    width?: number;
+    height?: number;
+    engineLabel: string;
+    usedPrompt: string;
+  }) => {
+    let finalDataUrl = raw.dataUrl;
+    let finalMime = raw.mimeType;
+    let finalKind: MediaKind = raw.mimeType.startsWith('video/')
+      ? 'video'
+      : raw.mimeType === 'image/gif'
+        ? 'gif'
+        : targetKind;
+
+    // Auto post-processing when user chose Sticker or GIF on an image/video engine
+    if (targetKind === 'sticker' && finalMime.startsWith('image/') && autoStickerCutout) {
+      setGenStatusText('Recortando fondo y aplicando borde die-cut...');
+      const processed = await processImageToSticker(finalDataUrl, {
+        removeBackground: true,
+        tolerance: 36,
+        borderSize: 10,
+        borderColorHex: '#ffffff',
+        shape: 'free',
+        format: 'image/png',
+        size: 512,
+      });
+      finalDataUrl = processed.dataUrl;
+      finalMime = processed.mimeType;
+      finalKind = 'sticker';
+    } else if (targetKind === 'gif' && finalMime !== 'image/gif') {
+      setGenStatusText('Codificando GIF animado binario...');
+      if (finalMime.startsWith('video/')) {
+        const gifRes = await encodeVideoToGif(finalDataUrl, {
+          durationSec: 3.5,
+          fps: 10,
+          width: 360,
+        });
+        finalDataUrl = gifRes.dataUrl;
+      } else {
+        const gifRes = await encodeImagesToGif([finalDataUrl], {
+          effect: gifEffectOnGen,
+          fps: 12,
+          durationSec: 2.4,
+          width: 384,
+        });
+        finalDataUrl = gifRes.dataUrl;
+      }
+      finalMime = 'image/gif';
+      finalKind = 'gif';
+    }
+
+    const item = createMediaGalleryItem({
+      kind: finalKind,
+      title: raw.usedPrompt.slice(0, 42) || 'Creación PiAgent',
+      prompt: raw.usedPrompt,
+      engineLabel: raw.engineLabel,
+      mimeType: finalMime,
+      dataUrl: finalDataUrl,
+      sourceUrl: raw.sourceUrl,
+      width: raw.width,
+      height: raw.height,
+    });
+    onAddToGallery(item);
+    setManualSourceUrl(finalDataUrl);
+    setManualSourceMime(finalMime);
+  };
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPrompt = prompt.trim();
+    if (!cleanPrompt || isGenerating) return;
+
+    pollAbortRef.current = false;
+    setIsGenerating(true);
+    setGenError(null);
+    setGenStatusText(`Conectando con ${selectedPreset.label}...`);
+
+    try {
+      if (engine === 'gradio') {
+        let parsedInputs: unknown[] = [cleanPrompt];
+        if (gradioRawInputs.trim()) {
+          const parsed = JSON.parse(gradioRawInputs.trim());
+          parsedInputs = Array.isArray(parsed) ? parsed : [parsed];
+        } else {
+          const activeEp = gradioEndpoints.find((ep) => ep.name === gradioFnName);
+          if (activeEp && activeEp.parameters.length > 0) {
+            parsedInputs = activeEp.parameters.map((p, idx) => {
+              if (idx === 0 || /prompt/i.test(p.name)) return cleanPrompt;
+              if (/negative/i.test(p.name)) return negativePrompt.trim() || '';
+              if (p.hasDefault && p.defaultValue !== undefined) return p.defaultValue;
+              if (p.type === 'number' || p.type === 'integer') return 0;
+              if (p.type === 'boolean') return true;
+              return '';
+            });
+          }
+        }
+
+        const gRes = await runGradioSpace({
+          spaceUrl: endpointUrl.trim(),
+          fnName: gradioFnName.trim(),
+          inputs: parsedInputs,
+          secretEnvVar,
+          kind: targetKind,
+        });
+        if (!gRes.ok || !gRes.dataUrl) {
+          throw new Error(gRes.error || 'El Space de Gradio no devolvió resultado.');
+        }
+        await finalizeGeneratedAsset({
+          dataUrl: gRes.dataUrl,
+          mimeType: gRes.mimeType || 'image/png',
+          sourceUrl: gRes.sourceUrl,
+          engineLabel: gRes.engineLabel || 'Gradio Space',
+          usedPrompt: cleanPrompt,
+        });
+        return;
+      }
+
+      const activeProxyUrl = config.proxyEnabled
+        ? (config.corporateProxyUrl || '').trim() || undefined
+        : undefined;
+
+      const genRes = await generateMediaViaBackend({
+        engine,
+        kind: targetKind,
+        prompt: cleanPrompt,
+        negativePrompt: negativePrompt.trim() || undefined,
+        endpointUrl: endpointUrl.trim() || undefined,
+        model: model.trim() || undefined,
+        aspectRatio,
+        durationSec,
+        secretEnvVar,
+        authMode,
+        bodyTemplate:
+          engine === 'custom-rest' || engine === 'comfyui' ? bodyTemplate : undefined,
+        outputPathHint: outputPathHint.trim() || undefined,
+        imageInputDataUrl: referenceImageUrl || undefined,
+        proxyEnabled: Boolean(config.proxyEnabled),
+        proxyUrl: activeProxyUrl,
+        customHeaderName: config.webserviceHeaderName,
+        customHeaderValue: config.webserviceHeaderValue,
+        customHeaders: config.proxyAuthHeaders,
+      });
+
+      if (!genRes.ok) {
+        throw new Error(genRes.error || 'No se pudo generar el contenido multimedia.');
+      }
+
+      if (genRes.status === 'processing' && genRes.pollUrl) {
+        setGenStatusText('Trabajo en cola en la plataforma externa. Esperando resultado...');
+        let finished = false;
+        for (let attempt = 0; attempt < 45; attempt++) {
+          if (pollAbortRef.current) return;
+          await new Promise((r) => setTimeout(r, 2500));
+          const pRes = await pollMediaJobViaBackend({
+            engine,
+            kind: targetKind,
+            pollUrl: genRes.pollUrl,
+            secretEnvVar,
+            authMode,
+            outputPathHint: outputPathHint.trim() || undefined,
+            proxyEnabled: Boolean(config.proxyEnabled),
+            proxyUrl: activeProxyUrl,
+            customHeaderName: config.webserviceHeaderName,
+            customHeaderValue: config.webserviceHeaderValue,
+            customHeaders: config.proxyAuthHeaders,
+          });
+          if (!pRes.ok) {
+            throw new Error(pRes.error || 'Error consultando el progreso de generación.');
+          }
+          if (pRes.status === 'completed' && pRes.dataUrl) {
+            await finalizeGeneratedAsset({
+              dataUrl: pRes.dataUrl,
+              mimeType: pRes.mimeType || (targetKind === 'video' ? 'video/mp4' : 'image/png'),
+              sourceUrl: pRes.sourceUrl,
+              engineLabel: genRes.engineLabel || engine,
+              usedPrompt: cleanPrompt,
+            });
+            finished = true;
+            break;
+          }
+          setGenStatusText(
+            `Procesando en ${genRes.engineLabel || engine} (${attempt + 1}/45)...`,
+          );
+        }
+        if (!finished) {
+          throw new Error('La plataforma sigue procesando tras el tiempo de espera.');
+        }
+        return;
+      }
+
+      if (!genRes.dataUrl) {
+        throw new Error('La plataforma no devolvió archivo multimedia.');
+      }
+
+      await finalizeGeneratedAsset({
+        dataUrl: genRes.dataUrl,
+        mimeType: genRes.mimeType || 'image/png',
+        sourceUrl: genRes.sourceUrl,
+        width: genRes.width,
+        height: genRes.height,
+        engineLabel: genRes.engineLabel || selectedPreset.label,
+        usedPrompt: cleanPrompt,
+      });
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : 'Error generando multimedia.');
+    } finally {
+      setIsGenerating(false);
+      setGenStatusText('');
+    }
+  };
+
+  // --- Mode B handlers ---
+  const handleManualFileUpload = async (file: File) => {
+    setManualError(null);
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setManualSourceUrl(dataUrl);
+      setManualSourceMime(file.type || (file.name.endsWith('.mp4') ? 'video/mp4' : 'image/png'));
+      if (file.type.startsWith('video/')) {
+        setManualTool('gif');
+      } else {
+        setMultiFrameUrls((prev) => [dataUrl, ...prev].slice(0, 12));
+      }
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : 'Error cargando archivo.');
+    }
+  };
+
+  const handleRunManualSticker = async () => {
+    if (!manualSourceUrl || manualSourceMime.startsWith('video/')) {
+      setManualError('Selecciona o sube una imagen para convertirla en Sticker.');
+      return;
+    }
+    setManualProcessing(true);
+    setManualError(null);
+    try {
+      const out = await processImageToSticker(manualSourceUrl, {
+        removeBackground: stickerRemoveBg,
+        tolerance: stickerTolerance,
+        bgColorHex: stickerAutoCorner ? undefined : stickerBgColor,
+        borderSize: stickerBorderSize,
+        borderColorHex: stickerBorderColor,
+        shape: stickerShape,
+        captionText: stickerCaption,
+        format: stickerFormat,
+        size: 512,
+      });
+      onAddToGallery(
+        createMediaGalleryItem({
+          kind: 'sticker',
+          title: stickerCaption.trim() || 'Sticker Die-Cut',
+          prompt: stickerCaption.trim() || 'Sticker procesado manualmente',
+          engineLabel: 'Taller Manual Canvas',
+          mimeType: out.mimeType,
+          dataUrl: out.dataUrl,
+          width: out.width,
+          height: out.height,
+        }),
+      );
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : 'No se pudo crear el sticker.');
+    } finally {
+      setManualProcessing(false);
+    }
+  };
+
+  const handleRunManualGif = async () => {
+    setManualProcessing(true);
+    setManualError(null);
+    try {
+      let out: { dataUrl: string; width: number; height: number; frameCount: number };
+      if (manualSourceMime.startsWith('video/') && manualSourceUrl) {
+        out = await encodeVideoToGif(manualSourceUrl, {
+          startSec: gifStartSec,
+          durationSec: gifDuration,
+          fps: gifFps,
+          width: gifWidth,
+        });
+      } else {
+        const frames =
+          gifEffect === 'sequence' && multiFrameUrls.length > 0
+            ? multiFrameUrls
+            : manualSourceUrl
+              ? [manualSourceUrl]
+              : multiFrameUrls;
+        out = await encodeImagesToGif(frames, {
+          effect: gifEffect,
+          fps: gifFps,
+          durationSec: gifDuration,
+          width: gifWidth,
+          captionText: gifCaption,
+        });
+      }
+
+      onAddToGallery(
+        createMediaGalleryItem({
+          kind: 'gif',
+          title: gifCaption.trim() || `GIF (${out.frameCount} frames)`,
+          prompt: gifCaption.trim() || `GIF animado ${gifEffect}`,
+          engineLabel: 'Codificador GIF Local',
+          mimeType: 'image/gif',
+          dataUrl: out.dataUrl,
+          width: out.width,
+          height: out.height,
+        }),
+      );
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : 'No se pudo codificar el GIF.');
+    } finally {
+      setManualProcessing(false);
+    }
+  };
+
+  const handleRunManualVideo = async () => {
+    const slidesSource =
+      multiFrameUrls.length > 0
+        ? multiFrameUrls
+        : manualSourceUrl && !manualSourceMime.startsWith('video/')
+          ? [manualSourceUrl]
+          : [];
+    if (slidesSource.length === 0) {
+      setManualError('Añade al menos una imagen (o genera/sube escenas) para crear el video.');
+      return;
+    }
+    setManualProcessing(true);
+    setManualError(null);
+    try {
+      const out = await renderStoryboardToVideo(
+        slidesSource.map((url, i) => ({
+          imageUrl: url,
+          caption: i === 0 ? videoCaption : '',
+          durationSec: videoSlideSec,
+        })),
+        { width: 960, height: 540, fps: 30, motion: videoMotion },
+      );
+      onAddToGallery(
+        createMediaGalleryItem({
+          kind: 'video',
+          title: videoCaption.trim() || `Video Storyboard (${slidesSource.length} esc.)`,
+          prompt: videoCaption.trim() || 'Video renderizado localmente en PiAgent',
+          engineLabel: 'Render WebM Local',
+          mimeType: out.mimeType,
+          dataUrl: out.dataUrl,
+          width: out.width,
+          height: out.height,
+        }),
+      );
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : 'No se pudo renderizar el video.');
+    } finally {
+      setManualProcessing(false);
+    }
+  };
+
+  // --- Mode C handlers ---
+  const handleInspectWeb = async (targetUrl: string, label?: string) => {
+    const clean = targetUrl.trim();
+    if (!clean) return;
+    setWebUrl(clean);
+    if (label) setActiveWebLabel(label);
+    setWebInspecting(true);
+    setWebSuspended(false);
+    setForceIframe(false);
+    try {
+      const res = await inspectExternalWebPlatform(clean);
+      setWebStatus({
+        embeddable: Boolean(res.embeddable),
+        isGradio: Boolean(res.isGradio),
+        gradioEndpoints: res.gradioEndpoints || 0,
+        reason: res.reason || '',
+        finalUrl: res.finalUrl || clean,
+      });
+    } catch {
+      setWebStatus({
+        embeddable: false,
+        isGradio: false,
+        gradioEndpoints: 0,
+        reason: 'No se pudo comprobar la política de incrustación.',
+        finalUrl: clean,
+      });
+    } finally {
+      setWebInspecting(false);
+    }
+  };
+
+  const handleImportWebAssetUrl = async () => {
+    const clean = webCaptureUrl.trim();
+    if (!clean) return;
+    setWebImporting(true);
+    setManualError(null);
+    try {
+      const res = await importMediaUrlViaBackend(clean, 'image');
+      if (!res.ok || !res.dataUrl) {
+        throw new Error(res.error || 'No se pudo importar ese enlace.');
+      }
+      const mime = res.mimeType || 'image/png';
+      const inferredKind: MediaKind = mime.startsWith('video/')
+        ? 'video'
+        : mime === 'image/gif'
+          ? 'gif'
+          : 'image';
+      onAddToGallery(
+        createMediaGalleryItem({
+          kind: inferredKind,
+          title: `Importado de ${activeWebLabel}`,
+          prompt: webPromptHelper || clean,
+          engineLabel: activeWebLabel,
+          mimeType: mime,
+          dataUrl: res.dataUrl,
+          sourceUrl: clean,
+        }),
+      );
+      setManualSourceUrl(res.dataUrl);
+      setManualSourceMime(mime);
+      setWebCaptureUrl('');
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : 'Error importando recurso web.');
+    } finally {
+      setWebImporting(false);
+    }
+  };
+
+  const handleSendGalleryItemToChat = (item: GeneratedMediaItem) => {
+    if (item.kind === 'video' || item.mimeType.startsWith('video/')) {
+      // Download or pass reference prompt if video (ChatAttachment handles image/pdf/text/csv)
+      onSendAttachmentToChat(
+        {
+          id: `att_vid_${Date.now()}`,
+          name: `${item.title.replace(/[^a-zA-Z0-9_-]/g, '_') || 'video'}.txt`,
+          mimeType: 'text/plain',
+          sizeBytes: item.prompt.length,
+          kind: 'text',
+          textContent: `Video generado en Estudio Multimedia (${item.engineLabel}):\nPrompt: ${item.prompt}\nFormato: ${item.mimeType}`,
+          previewMeta: `Video · ${item.engineLabel}`,
+        },
+        `Acabo de generar un video con ${item.engineLabel}: "${item.prompt}". Ayúdame a preparar el guion, título o publicación para este video.`,
+      );
+      return;
+    }
+
+    const commaIdx = item.dataUrl.indexOf(',');
+    const base64Data = commaIdx >= 0 ? item.dataUrl.slice(commaIdx + 1) : item.dataUrl;
+    const ext =
+      item.mimeType === 'image/gif'
+        ? 'gif'
+        : item.mimeType === 'image/webp'
+          ? 'webp'
+          : 'png';
+    onSendAttachmentToChat({
+      id: `att_media_${Date.now()}`,
+      name: `${item.kind}_${item.id.slice(-4)}.${ext}`,
+      mimeType: item.mimeType || 'image/png',
+      sizeBytes: Math.round((base64Data.length * 3) / 4),
+      kind: 'image',
+      base64Data,
+      previewDataUrl: item.dataUrl,
+      previewMeta: `${item.kind.toUpperCase()} · ${item.engineLabel}`,
+    });
+  };
+
+  const openItemInManualTool = (item: GeneratedMediaItem, tool: ManualToolTab) => {
+    setManualSourceUrl(item.dataUrl);
+    setManualSourceMime(item.mimeType);
+    if (!item.mimeType.startsWith('video/')) {
+      setMultiFrameUrls((prev) =>
+        prev.includes(item.dataUrl) ? prev : [item.dataUrl, ...prev].slice(0, 12),
+      );
+    }
+    setManualTool(tool);
+    setStudioTab('manual');
+  };
+
+  // --- Mode D: MCP Handlers ---
+  const buildMcpProxyPayload = () => {
+    const useProxy = mcpUseCorporateProxy;
+    return {
+      proxyEnabled: useProxy ? Boolean(config.proxyEnabled) : false,
+      proxyUrl:
+        useProxy && config.proxyEnabled
+          ? (config.corporateProxyUrl || '').trim() || undefined
+          : undefined,
+      customHeaderName: useProxy ? config.webserviceHeaderName : undefined,
+      customHeaderValue: useProxy ? config.webserviceHeaderValue : undefined,
+      customHeaders: useProxy ? config.proxyAuthHeaders : undefined,
+    };
+  };
+
+  const handleSelectMcpTool = (tool: McpToolDefinition) => {
+    setMcpSelectedToolName(tool.name);
+    const defaults = buildDefaultArgsFromToolSchema(tool);
+    // Smart prefill prompt-like field if user typed a prompt in Estudio
+    const studioPrompt = prompt.trim();
+    if (studioPrompt) {
+      for (const key of Object.keys(defaults)) {
+        if (/^(prompt|text|query|description|input)$/i.test(key) && !defaults[key]) {
+          defaults[key] = studioPrompt;
+          break;
+        }
+      }
+    }
+    setMcpToolArgs(defaults);
+    setMcpRawArgsText(JSON.stringify(defaults, null, 2));
+  };
+
+  const handleConnectMcp = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!mcpUrlCheck.valid || mcpConnecting) return;
+    setMcpConnecting(true);
+    setMcpError(null);
+    setMcpCallResult(null);
+    try {
+      const cleanTarget = mcpServerUrl.trim();
+      const res = await connectMcpServer({
+        serverUrl: cleanTarget,
+        ...(mcpTransport === 'stdio' ? { command: cleanTarget } : {}),
+        transport: mcpTransport,
+        authMode: mcpTransport === 'stdio' ? 'none' : mcpAuthMode,
+        secretEnvVar: mcpSecretEnvVar,
+        ...(mcpTransport === 'stdio' ? { proxyEnabled: false } : buildMcpProxyPayload()),
+      });
+      if (!res.ok) {
+        throw new Error(res.error || 'No se pudo conectar al servidor MCP.');
+      }
+      setMcpConnectResult(res);
+      if (res.tools.length > 0) {
+        const preferred =
+          res.tools.find((t) =>
+            /image|video|gen|render|sticker|gif|flux|wan|draw/i.test(t.name),
+          ) || res.tools[0];
+        handleSelectMcpTool(preferred);
+      } else {
+        setMcpSelectedToolName('');
+      }
+    } catch (err) {
+      setMcpConnectResult(null);
+      setMcpError(err instanceof Error ? err.message : 'Error conectando servidor MCP.');
+    } finally {
+      setMcpConnecting(false);
+    }
+  };
+
+  const handleCallMcpTool = async () => {
+    if (!selectedMcpTool || mcpCalling) return;
+    setMcpCalling(true);
+    setMcpError(null);
+    try {
+      let argsPayload = mcpToolArgs;
+      if (mcpRawJsonMode) {
+        const parsed = JSON.parse(mcpRawArgsText || '{}') as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('El payload JSON Raw debe ser un objeto válido.');
+        }
+        argsPayload = parsed as Record<string, unknown>;
+      } else {
+        // Strip empty optional string values that are not required
+        const requiredSet = new Set(selectedMcpTool.inputSchema?.required || []);
+        const cleaned: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(mcpToolArgs)) {
+          if (v === '' && !requiredSet.has(k)) continue;
+          cleaned[k] = v;
+        }
+        argsPayload = cleaned;
+      }
+
+      const cleanTarget = mcpServerUrl.trim();
+      const activeTransport = mcpConnectResult?.transportUsed || mcpTransport;
+      const res = await callMcpTool({
+        serverUrl: cleanTarget,
+        ...(activeTransport === 'stdio' ? { command: cleanTarget } : {}),
+        transport: activeTransport,
+        sessionId: mcpConnectResult?.sessionId,
+        toolName: selectedMcpTool.name,
+        argumentsObj: argsPayload,
+        authMode: activeTransport === 'stdio' ? 'none' : mcpAuthMode,
+        secretEnvVar: mcpSecretEnvVar,
+        ...(activeTransport === 'stdio' ? { proxyEnabled: false } : buildMcpProxyPayload()),
+      });
+
+      if (!res.ok) {
+        throw new Error(res.error || `Error ejecutando tool ${selectedMcpTool.name}.`);
+      }
+
+      setMcpCallResult(res);
+      if (mcpAutoAddToGallery && res.assets.length > 0) {
+        const serverTitle = mcpConnectResult?.serverInfo?.name || 'MCP';
+        for (const asset of res.assets) {
+          if (asset.kind === 'audio') continue;
+          onAddToGallery(
+            createMediaGalleryItem({
+              kind: asset.kind,
+              title: asset.name || selectedMcpTool.name,
+              prompt:
+                typeof argsPayload.prompt === 'string' && argsPayload.prompt.trim()
+                  ? argsPayload.prompt.trim()
+                  : `${serverTitle} · ${selectedMcpTool.name}`,
+              engineLabel: `MCP (${serverTitle})`,
+              mimeType: asset.mimeType,
+              dataUrl: asset.dataUrl,
+              sourceUrl: asset.sourceUrl,
+            }),
+          );
+          setManualSourceUrl(asset.dataUrl);
+          setManualSourceMime(asset.mimeType);
+        }
+      }
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : 'Error ejecutando tool MCP.');
+    } finally {
+      setMcpCalling(false);
+    }
+  };
+
+  const handleSaveMcpProfile = () => {
+    if (!mcpUrlCheck.valid) return;
+    let fallbackName = 'Servidor MCP';
+    if (mcpTransport === 'stdio') {
+      fallbackName = mcpServerUrl.trim().split(/\s+/)[0] || 'MCP Stdio';
+    } else {
+      try {
+        fallbackName = new URL(mcpServerUrl.trim()).hostname;
+      } catch {
+        fallbackName = 'Servidor MCP';
+      }
+    }
+    const profile = createMcpServerProfile({
+      name:
+        mcpProfileName.trim() ||
+        mcpConnectResult?.serverInfo?.name ||
+        fallbackName,
+      serverUrl: mcpServerUrl.trim(),
+      command: mcpTransport === 'stdio' ? mcpServerUrl.trim() : undefined,
+      transport: mcpTransport,
+      authMode: mcpAuthMode,
+      secretEnvVar: mcpSecretEnvVar,
+      useCorporateProxy: mcpUseCorporateProxy,
+      validatedAt: mcpConnectResult?.ok ? Date.now() : undefined,
+      lastServerInfo: mcpConnectResult?.serverInfo?.name,
+      lastToolsCount: mcpConnectResult?.ok ? mcpConnectResult.tools.length : undefined,
+    });
+    onUpdateConfig({
+      savedMcpServers: [profile, ...savedMcpServers].slice(0, 20),
+    });
+    setMcpProfileName('');
+    setMcpSavedNotice('MCP guardado');
+    window.setTimeout(() => setMcpSavedNotice(null), 2000);
+  };
+
+  const handleLoadMcpProfile = (
+    prof: McpServerProfile,
+    preconnectedResult?: McpConnectResult,
+  ) => {
+    const target = prof.command || prof.serverUrl;
+    setMcpServerUrl(target);
+    setMcpTransport(prof.transport);
+    setMcpAuthMode(prof.authMode || 'none');
+    setMcpSecretEnvVar(prof.secretEnvVar || 'NONE');
+    setMcpUseCorporateProxy(prof.useCorporateProxy !== false);
+    setMcpCallResult(null);
+    setMcpError(null);
+    if (preconnectedResult?.ok) {
+      setMcpConnectResult(preconnectedResult);
+      if (preconnectedResult.tools.length > 0) {
+        const preferred =
+          preconnectedResult.tools.find((t) =>
+            /image|video|gen|render|sticker|gif|flux|wan|draw/i.test(t.name),
+          ) || preconnectedResult.tools[0];
+        handleSelectMcpTool(preferred);
+      } else {
+        setMcpSelectedToolName('');
+      }
+    } else {
+      setMcpConnectResult(null);
+    }
+  };
+
+  return (
+    <div className="flex h-full min-w-0 flex-1 flex-col overflow-y-auto bg-slate-50/40 dark:bg-slate-950">
+      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+        {/* Studio Header & Sub-Navigation */}
+        <div className="flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-end sm:justify-between dark:border-slate-800">
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-blue-700 dark:text-cyan-400">
+              Estudio Multimedia Universal · Con o Sin API
+            </p>
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
+              Videos, Imágenes, GIFs y Stickers
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+              Usa cualquier plataforma o modelo manualmente, procesa stickers y GIFs sin conexión o trabaja sobre plataformas web directamente desde PiAgent.
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Modos de Estudio Multimedia"
+            className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900 shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioTab === 'generate'}
+              onClick={() => setStudioTab('generate')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                studioTab === 'generate'
+                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              <span>Generar (API / Libre)</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioTab === 'manual'}
+              onClick={() => setStudioTab('manual')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                studioTab === 'manual'
+                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <Scissors className="h-3.5 w-3.5" />
+              <span>Taller Manual</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioTab === 'web'}
+              onClick={() => setStudioTab('web')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                studioTab === 'web'
+                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>Plataformas Web</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioTab === 'mcp'}
+              onClick={() => setStudioTab('mcp')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                studioTab === 'mcp'
+                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <Plug className="h-3.5 w-3.5" />
+              <span>MCP (Protocolo)</span>
+            </button>
+          </div>
+        </div>
+
+        {/* ================================================================
+            TAB 1: UNIVERSAL GENERATOR (ANY API / NO API)
+            ================================================================ */}
+        {studioTab === 'generate' && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+            {/* Left Form Column */}
+            <form
+              onSubmit={handleGenerate}
+              className="pi-neon-card rounded-xl p-5 lg:col-span-7 space-y-5"
+            >
+              {/* Format Selector */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  1. Formato a crear
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      { id: 'image', label: 'Imagen', icon: ImageIcon },
+                      { id: 'sticker', label: 'Sticker', icon: Sticker },
+                      { id: 'gif', label: 'GIF Animado', icon: Film },
+                      { id: 'video', label: 'Video', icon: Video },
+                    ] as const
+                  ).map((fmt) => {
+                    const Icon = fmt.icon;
+                    const active = targetKind === fmt.id;
+                    return (
+                      <button
+                        key={fmt.id}
+                        type="button"
+                        onClick={() => setTargetKind(fmt.id)}
+                        className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-200'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span>{fmt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Saved Connectors Quick Load */}
+              {savedMediaConnectors.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Plataformas guardadas ({savedMediaConnectors.length})
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedMediaConnectors.map((profile) => (
+                      <div
+                        key={profile.id}
+                        className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleLoadConnectorProfile(profile)}
+                          className="px-2.5 py-1 font-medium text-slate-800 hover:text-blue-700 dark:text-slate-200 dark:hover:text-cyan-300 truncate max-w-[190px]"
+                        >
+                          {profile.name}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Eliminar ${profile.name}`}
+                          onClick={() => handleDeleteConnectorProfile(profile.id)}
+                          className="px-1.5 py-1 text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Engine / Platform Selector */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="media-engine-select"
+                    className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    2. Plataforma / Motor (Manual)
+                  </label>
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {selectedPreset.badge}
+                  </span>
+                </div>
+                <select
+                  id="media-engine-select"
+                  value={engine}
+                  onChange={(e) => handleSelectEnginePreset(e.target.value as MediaEngineType)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {MEDIA_ENGINE_CATALOG.map((item) => (
+                    <option key={item.engine} value={item.engine}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  {selectedPreset.description}
+                </p>
+              </div>
+
+              {/* Manual Connection Fields */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+                {engine !== 'pollinations' && (
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      {engine === 'gradio'
+                        ? 'URL del Space de Hugging Face o Gradio'
+                        : 'URL del Endpoint / Plataforma'}
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={endpointUrl}
+                        onChange={(e) => setEndpointUrl(e.target.value)}
+                        placeholder={selectedPreset.defaultUrl || 'https://...'}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                      {engine === 'gradio' && (
+                        <button
+                          type="button"
+                          onClick={handleInspectGradio}
+                          disabled={isInspectingGradio}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0"
+                        >
+                          {isInspectingGradio ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                          <span>Detectar funciones</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {engine === 'gradio' ? (
+                  <>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Función Gradio (ej. /infer o /predict)
+                      </label>
+                      {gradioEndpoints.length > 0 ? (
+                        <select
+                          value={gradioFnName}
+                          onChange={(e) => setGradioFnName(e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        >
+                          {gradioEndpoints.map((ep) => (
+                            <option key={ep.name} value={ep.name}>
+                              {ep.name} ({ep.parameters.length} params)
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={gradioFnName}
+                          onChange={(e) => setGradioFnName(e.target.value)}
+                          placeholder="/infer"
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        />
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Secret Env Var (Opcional)
+                      </label>
+                      <select
+                        value={secretEnvVar}
+                        onChange={(e) => setSecretEnvVar(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      >
+                        {MEDIA_SECRET_SUGGESTIONS.map((v) => (
+                          <option key={v} value={v}>
+                            {v === 'NONE' ? 'Sin API Key (Público)' : v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2 space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Parámetros JSON manuales (Opcional — si se deja vacío, mapea el prompt automáticamente)
+                      </label>
+                      <input
+                        type="text"
+                        value={gradioRawInputs}
+                        onChange={(e) => setGradioRawInputs(e.target.value)}
+                        placeholder='Ej: ["mi prompt", 0, true, 1024, 1024, 4]'
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Modelo / ID exacto
+                      </label>
+                      <input
+                        type="text"
+                        value={model}
+                        onChange={(e) => setModel(e.target.value)}
+                        placeholder={selectedPreset.defaultModel}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Variable Secreta (Settings &gt; Secrets)
+                      </label>
+                      <div className="flex gap-1.5">
+                        <select
+                          value={secretEnvVar}
+                          onChange={(e) => setSecretEnvVar(e.target.value)}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        >
+                          {MEDIA_SECRET_SUGGESTIONS.map((v) => (
+                            <option key={v} value={v}>
+                              {v === 'NONE' ? 'Sin API Key' : v}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Modo de autorización"
+                          value={authMode}
+                          onChange={(e) => setAuthMode(e.target.value as MediaAuthMode)}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                        >
+                          <option value="none">Sin Auth</option>
+                          <option value="bearer">Bearer</option>
+                          <option value="x-api-key">x-api-key</option>
+                          <option value="key">Key (fal)</option>
+                          <option value="token">Token</option>
+                        </select>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {(engine === 'custom-rest' || engine === 'comfyui') && (
+                  <>
+                    <div className="sm:col-span-2 space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Plantilla JSON del cuerpo ({'{{prompt}}, {{model}}, {{aspectRatio}}, {{width}}, {{height}}, {{duration}}, {{seed}}'})
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={bodyTemplate}
+                        onChange={(e) => setBodyTemplate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-cyan-300"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Ruta JSON de salida opcional (ej. data[0].url o video.url — vacío = auto-detectar)
+                      </label>
+                      <input
+                        type="text"
+                        value={outputPathHint}
+                        onChange={(e) => setOutputPathHint(e.target.value)}
+                        placeholder="Ej: output[0] o result.video_url"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Prompt & Options */}
+              <div className="space-y-3 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="media-prompt-input"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    3. Prompt creativo (sin restricciones ni filtros añadidos)
+                  </label>
+                  <textarea
+                    id="media-prompt-input"
+                    rows={3}
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder={
+                      targetKind === 'video'
+                        ? 'Describe la escena, movimiento de cámara, iluminación y duración...'
+                        : targetKind === 'sticker'
+                          ? 'Describe el personaje o diseño de sticker (ej. zorro cyber estilizado, contorno grueso)...'
+                          : targetKind === 'gif'
+                            ? 'Describe la escena o animación para tu GIF...'
+                            : 'Describe la imagen con total libertad (estilo, cámara, iluminación, detalles)...'
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Prompt negativo (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={negativePrompt}
+                      onChange={(e) => setNegativePrompt(e.target.value)}
+                      placeholder="Elementos a evitar..."
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Proporción
+                    </label>
+                    <select
+                      value={aspectRatio}
+                      onChange={(e) =>
+                        setAspectRatio(e.target.value as '1:1' | '16:9' | '9:16' | '4:3' | '3:4')
+                      }
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                      <option value="1:1">1:1 (Cuadrado)</option>
+                      <option value="16:9">16:9 (Horizontal)</option>
+                      <option value="9:16">9:16 (Vertical / Reels)</option>
+                      <option value="4:3">4:3 (Clásico)</option>
+                      <option value="3:4">3:4 (Retrato)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {targetKind === 'video' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Duración solicitada (segundos)
+                      </label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={15}
+                        value={durationSec}
+                        onChange={(e) => setDurationSec(Number(e.target.value) || 5)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Imagen inicial URL/Data opcional (Image-to-Video)
+                      </label>
+                      <input
+                        type="text"
+                        value={referenceImageUrl}
+                        onChange={(e) => setReferenceImageUrl(e.target.value)}
+                        placeholder="https://... o vacío"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {targetKind === 'sticker' && (
+                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={autoStickerCutout}
+                      onChange={(e) => setAutoStickerCutout(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-blue-600"
+                    />
+                    <span>Recortar fondo automáticamente y añadir borde blanco die-cut (PNG transparente)</span>
+                  </label>
+                )}
+
+                {targetKind === 'gif' && (
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 dark:text-slate-300">
+                    <label className="flex items-center gap-2">
+                      <span>Efecto de animación si el motor devuelve imagen:</span>
+                      <select
+                        value={gifEffectOnGen}
+                        onChange={(e) => setGifEffectOnGen(e.target.value as GifMotionEffect)}
+                        className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <option value="zoom-in">Zoom cinematográfico</option>
+                        <option value="pan-lr">Paneo horizontal</option>
+                        <option value="float">Flotación suave</option>
+                        <option value="pulse">Pulso rítmico</option>
+                        <option value="spin">Rotación</option>
+                        <option value="glitch">Glitch</option>
+                      </select>
+                    </label>
+                  </div>
+                )}
+
+                {genError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                    {genError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={profileNameInput}
+                      onChange={(e) => setProfileNameInput(e.target.value)}
+                      placeholder="Nombre para guardar..."
+                      className="w-40 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveConnectorProfile}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
+                    >
+                      {savedNotice ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Save className="h-3.5 w-3.5" />}
+                      <span>{savedNotice || 'Guardar motor'}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isGenerating || !prompt.trim()}
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>{genStatusText || 'Generando...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>
+                          Generar{' '}
+                          {targetKind === 'video'
+                            ? 'Video'
+                            : targetKind === 'gif'
+                              ? 'GIF'
+                              : targetKind === 'sticker'
+                                ? 'Sticker'
+                                : 'Imagen'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {/* Right Live Preview Column */}
+            <div className="pi-neon-card rounded-xl p-5 lg:col-span-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  Visor de Resultado
+                </h2>
+                {activePreview && (
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                    {activePreview.kind.toUpperCase()} · {activePreview.engineLabel}
+                  </span>
+                )}
+              </div>
+
+              {activePreview && isSafeDisplayMediaUrl(activePreview.dataUrl) ? (
+                <div className="space-y-3">
+                  <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950/90 flex items-center justify-center min-h-[280px] max-h-[420px] dark:border-slate-800">
+                    {activePreview.mimeType.startsWith('video/') ? (
+                      <video
+                        src={activePreview.dataUrl}
+                        controls
+                        loop
+                        autoPlay
+                        playsInline
+                        className="max-h-[400px] w-full object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={activePreview.dataUrl}
+                        alt={activePreview.title}
+                        referrerPolicy="no-referrer"
+                        className="max-h-[400px] w-full object-contain"
+                      />
+                    )}
+                  </div>
+
+                  <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
+                    {activePreview.prompt}
+                  </p>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ext = activePreview.mimeType.includes('webm')
+                          ? 'webm'
+                          : activePreview.mimeType.includes('mp4')
+                            ? 'mp4'
+                            : activePreview.mimeType.includes('gif')
+                              ? 'gif'
+                              : activePreview.mimeType.includes('webp')
+                                ? 'webp'
+                                : 'png';
+                        downloadDataUrl(
+                          activePreview.dataUrl,
+                          `piagent_${activePreview.kind}_${Date.now()}.${ext}`,
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Descargar</span>
+                    </button>
+
+                    {!activePreview.mimeType.startsWith('video/') && (
+                      <button
+                        type="button"
+                        onClick={() => openItemInManualTool(activePreview, 'sticker')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                      >
+                        <Sticker className="h-3.5 w-3.5" />
+                        <span>Editar Sticker</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openItemInManualTool(activePreview, 'gif')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      <Film className="h-3.5 w-3.5" />
+                      <span>Convertir a GIF</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSendGalleryItemToChat(activePreview)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Enviar al Chat</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700">
+                  <Sparkles className="h-8 w-8 text-slate-400 dark:text-slate-500 mb-2" />
+                  <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    Listo para crear sin restricciones
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-xs">
+                    Elige cualquier motor gratuito, API externa o Space Gradio y pulsa Generar, o abre el Taller Manual para crear Stickers, GIFs y Videos localmente.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================
+            TAB 2: LOCAL MANUAL STUDIO (NO API REQUIRED)
+            ================================================================ */}
+        {studioTab === 'manual' && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+            <div className="pi-neon-card rounded-xl p-5 lg:col-span-7 space-y-5">
+              {/* Sub-tool selector */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setManualTool('sticker')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                      manualTool === 'sticker'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Creador de Stickers
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualTool('gif')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                      manualTool === 'gif'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Creador de GIFs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualTool('video')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                      manualTool === 'video'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Video Storyboard
+                  </button>
+                </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Subir imagen o video</span>
+                  <input
+                    type="file"
+                    accept="image/*,video/mp4,video/webm"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleManualFileUpload(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
+              {/* Pick from existing gallery */}
+              {gallery.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                    Usar creación reciente como base:
+                  </span>
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {gallery.slice(0, 8).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setManualSourceUrl(item.dataUrl);
+                          setManualSourceMime(item.mimeType);
+                          if (!item.mimeType.startsWith('video/')) {
+                            setMultiFrameUrls((prev) =>
+                              prev.includes(item.dataUrl) ? prev : [...prev, item.dataUrl],
+                            );
+                          }
+                        }}
+                        className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 transition-colors ${
+                          manualSourceUrl === item.dataUrl
+                            ? 'border-blue-600 dark:border-cyan-400'
+                            : 'border-slate-200 dark:border-slate-800'
+                        }`}
+                        title={item.title}
+                      >
+                        {item.mimeType.startsWith('video/') ? (
+                          <div className="flex h-full w-full items-center justify-center bg-slate-900 text-white">
+                            <Video className="h-5 w-5" />
+                          </div>
+                        ) : (
+                          <img
+                            src={item.dataUrl}
+                            alt={item.title}
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Sticker Tool */}
+              {manualTool === 'sticker' && (
+                <div className="space-y-4 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={stickerRemoveBg}
+                        onChange={(e) => setStickerRemoveBg(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-blue-600"
+                      />
+                      <span>Eliminar fondo (transparencia alfa)</span>
+                    </label>
+
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={stickerAutoCorner}
+                        onChange={(e) => setStickerAutoCorner(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-blue-600"
+                      />
+                      <span>Detectar color de fondo por esquina</span>
+                    </label>
+
+                    {!stickerAutoCorner && (
+                      <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300">
+                        <span>Color a recortar:</span>
+                        <input
+                          type="color"
+                          value={stickerBgColor}
+                          onChange={(e) => setStickerBgColor(e.target.value)}
+                          className="h-7 w-12 cursor-pointer rounded border border-slate-300 bg-transparent"
+                        />
+                      </label>
+                    )}
+
+                    <label className="space-y-1 text-xs text-slate-700 dark:text-slate-300">
+                      <span className="flex justify-between tabular-nums">
+                        <span>Tolerancia recorte</span>
+                        <span>{stickerTolerance}</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={5}
+                        max={110}
+                        value={stickerTolerance}
+                        onChange={(e) => setStickerTolerance(Number(e.target.value))}
+                        className="w-full accent-blue-600"
+                      />
+                    </label>
+
+                    <label className="space-y-1 text-xs text-slate-700 dark:text-slate-300">
+                      <span className="flex justify-between tabular-nums">
+                        <span>Borde die-cut</span>
+                        <span>{stickerBorderSize} px</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={24}
+                        value={stickerBorderSize}
+                        onChange={(e) => setStickerBorderSize(Number(e.target.value))}
+                        className="w-full accent-blue-600"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300">
+                      <span>Color del borde:</span>
+                      <input
+                        type="color"
+                        value={stickerBorderColor}
+                        onChange={(e) => setStickerBorderColor(e.target.value)}
+                        className="h-7 w-12 cursor-pointer rounded border border-slate-300 bg-transparent"
+                      />
+                    </label>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Forma de recorte
+                      </label>
+                      <select
+                        value={stickerShape}
+                        onChange={(e) =>
+                          setStickerShape(e.target.value as 'free' | 'circle' | 'rounded' | 'hex')
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <option value="free">Silueta libre</option>
+                        <option value="circle">Circular</option>
+                        <option value="rounded">Cuadrado redondeado</option>
+                        <option value="hex">Hexágono</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Formato de salida
+                      </label>
+                      <select
+                        value={stickerFormat}
+                        onChange={(e) =>
+                          setStickerFormat(e.target.value as 'image/png' | 'image/webp')
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <option value="image/png">PNG Transparente (512x512)</option>
+                        <option value="image/webp">WebP Sticker (WhatsApp/Telegram)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Texto sobre el sticker (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={stickerCaption}
+                      onChange={(e) => setStickerCaption(e.target.value)}
+                      placeholder="Ej. LISTO!, GG, PI AGENT..."
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleRunManualSticker}
+                    disabled={manualProcessing || !manualSourceUrl}
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    {manualProcessing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sticker className="h-3.5 w-3.5" />
+                    )}
+                    <span>Procesar Sticker Transparente</span>
+                  </button>
+                </div>
+              )}
+
+              {/* GIF Tool */}
+              {manualTool === 'gif' && (
+                <div className="space-y-4 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    {manualSourceMime.startsWith('video/')
+                      ? 'Modo Video → GIF detectado: extraerá fotogramas reales del video y los comprimirá en formato GIF89a.'
+                      : 'Modo Imagen(es) → GIF: anima una imagen o combina varias en una secuencia GIF binaria real.'}
+                  </p>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {!manualSourceMime.startsWith('video/') && (
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Efecto / Modo
+                        </label>
+                        <select
+                          value={gifEffect}
+                          onChange={(e) => setGifEffect(e.target.value as GifMotionEffect)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <option value="zoom-in">Zoom cinematográfico</option>
+                          <option value="pan-lr">Paneo lateral</option>
+                          <option value="float">Flotación</option>
+                          <option value="pulse">Pulso</option>
+                          <option value="spin">Giro</option>
+                          <option value="glitch">Glitch</option>
+                          <option value="sequence">Secuencia de escenas ({multiFrameUrls.length})</option>
+                        </select>
+                      </div>
+                    )}
+
+                    {manualSourceMime.startsWith('video/') && (
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Inicio (seg)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.5}
+                          value={gifStartSec}
+                          onChange={(e) => setGifStartSec(Number(e.target.value) || 0)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums dark:border-slate-800 dark:bg-slate-900"
+                        />
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Duración (seg)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={8}
+                        step={0.5}
+                        value={gifDuration}
+                        onChange={(e) => setGifDuration(Number(e.target.value) || 2.5)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums dark:border-slate-800 dark:bg-slate-900"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        FPS ({gifFps})
+                      </label>
+                      <input
+                        type="range"
+                        min={6}
+                        max={20}
+                        value={gifFps}
+                        onChange={(e) => setGifFps(Number(e.target.value))}
+                        className="w-full accent-blue-600 mt-2"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Ancho (px)
+                      </label>
+                      <select
+                        value={gifWidth}
+                        onChange={(e) => setGifWidth(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <option value={256}>256 px (Ligero)</option>
+                        <option value={384}>384 px (Equilibrado)</option>
+                        <option value={512}>512 px (HD)</option>
+                      </select>
+                    </div>
+
+                    {!manualSourceMime.startsWith('video/') && (
+                      <div className="sm:col-span-2 space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Texto superpuesto (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={gifCaption}
+                          onChange={(e) => setGifCaption(e.target.value)}
+                          placeholder="Texto del GIF..."
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleRunManualGif}
+                    disabled={manualProcessing || (!manualSourceUrl && multiFrameUrls.length === 0)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    {manualProcessing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Film className="h-3.5 w-3.5" />
+                    )}
+                    <span>Codificar GIF Animado (.gif)</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Video Storyboard Tool */}
+              {manualTool === 'video' && (
+                <div className="space-y-4 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Renderiza un video MP4/WebM real directamente en tu navegador a partir de tus imágenes generadas o subidas, sin necesidad de API externa.
+                  </p>
+
+                  {multiFrameUrls.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                      <span className="tabular-nums">
+                        Escenas seleccionadas: {multiFrameUrls.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMultiFrameUrls([])}
+                        className="text-xs text-rose-600 hover:underline dark:text-rose-400"
+                      >
+                        Limpiar escenas
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Movimiento cámara
+                      </label>
+                      <select
+                        value={videoMotion}
+                        onChange={(e) =>
+                          setVideoMotion(e.target.value as 'ken-burns' | 'pan' | 'static')
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <option value="ken-burns">Ken Burns (Zoom suave)</option>
+                        <option value="pan">Paneo cinematográfico</option>
+                        <option value="static">Fijo</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Segundos por escena
+                      </label>
+                      <input
+                        type="number"
+                        min={1.5}
+                        max={8}
+                        step={0.5}
+                        value={videoSlideSec}
+                        onChange={(e) => setVideoSlideSec(Number(e.target.value) || 2.5)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums dark:border-slate-800 dark:bg-slate-900"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Subtítulo opcional
+                      </label>
+                      <input
+                        type="text"
+                        value={videoCaption}
+                        onChange={(e) => setVideoCaption(e.target.value)}
+                        placeholder="Título del clip..."
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleRunManualVideo}
+                    disabled={manualProcessing || (!manualSourceUrl && multiFrameUrls.length === 0)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    {manualProcessing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5" />
+                    )}
+                    <span>Renderizar Video Local (.webm)</span>
+                  </button>
+                </div>
+              )}
+
+              {manualError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  {manualError}
+                </div>
+              )}
+            </div>
+
+            {/* Source & Output Preview */}
+            <div className="pi-neon-card rounded-xl p-5 lg:col-span-5 space-y-4">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Lienzo de Origen y Resultado
+              </h2>
+              {manualSourceUrl && isSafeDisplayMediaUrl(manualSourceUrl) ? (
+                <div className="space-y-2">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Archivo base cargado
+                  </span>
+                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950/90 flex items-center justify-center min-h-[180px] max-h-[240px] dark:border-slate-800">
+                    {manualSourceMime.startsWith('video/') ? (
+                      <video
+                        src={manualSourceUrl}
+                        controls
+                        className="max-h-[220px] w-full object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={manualSourceUrl}
+                        alt="Origen manual"
+                        className="max-h-[220px] w-full object-contain"
+                      />
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-4 text-center dark:border-slate-700">
+                  <Layers className="h-6 w-6 text-slate-400 mb-1.5" />
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Sube una imagen/video o haz clic en una creación de la galería.
+                  </p>
+                </div>
+              )}
+
+              {activePreview && isSafeDisplayMediaUrl(activePreview.dataUrl) && (
+                <div className="space-y-2 border-t border-slate-200/80 pt-3 dark:border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      Último resultado ({activePreview.kind.toUpperCase()})
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadDataUrl(
+                            activePreview.dataUrl,
+                            `piagent_${activePreview.kind}_${Date.now()}.${
+                              activePreview.mimeType.includes('webm')
+                                ? 'webm'
+                                : activePreview.mimeType.includes('gif')
+                                  ? 'gif'
+                                  : activePreview.mimeType.includes('webp')
+                                    ? 'webp'
+                                    : 'png'
+                            }`,
+                          )
+                        }
+                        className="text-xs font-medium text-blue-700 hover:underline dark:text-cyan-400"
+                      >
+                        Descargar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSendGalleryItemToChat(activePreview)}
+                        className="text-xs font-medium text-slate-700 hover:underline dark:text-slate-200"
+                      >
+                        Enviar al Chat
+                      </button>
+                    </div>
+                  </div>
+                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#cbd5e1_0%_25%,transparent_0%_50%)] [background-size:16px_16px] flex items-center justify-center min-h-[180px] max-h-[240px] dark:border-slate-800 dark:bg-[repeating-conic-gradient(#1e293b_0%_25%,#0f172a_0%_50%)]">
+                    {activePreview.mimeType.startsWith('video/') ? (
+                      <video
+                        src={activePreview.dataUrl}
+                        controls
+                        loop
+                        className="max-h-[220px] w-full object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={activePreview.dataUrl}
+                        alt={activePreview.title}
+                        className="max-h-[220px] w-full object-contain"
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================
+            TAB 3: INTEGRATED WEB PLATFORMS (NO API — USE INSIDE PIAGENT)
+            ================================================================ */}
+        {studioTab === 'web' && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+            {/* Left Platform Directory + Prompt & Capture Bridge */}
+            <div className="pi-neon-card rounded-xl p-5 lg:col-span-4 space-y-4">
+              <div className="space-y-1">
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  Plataformas Web (Sin API)
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Abre plataformas directamente dentro de PiAgent, inicia sesión si lo permiten o usa el Puente Ligero en Spaces pesados para no saturar tu navegador.
+                </p>
+              </div>
+
+              {/* Custom URL Launcher */}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  URL de cualquier plataforma web o local
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="url"
+                    value={webUrl}
+                    onChange={(e) => setWebUrl(e.target.value)}
+                    placeholder="https://... o http://127.0.0.1:7860"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleInspectWeb(webUrl, 'URL Personalizada')}
+                    disabled={webInspecting}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+                  >
+                    {webInspecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Abrir'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Catalog list */}
+              <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">
+                {WEB_PLATFORM_CATALOG.map((plat) => (
+                  <button
+                    key={plat.id}
+                    type="button"
+                    onClick={() => void handleInspectWeb(plat.url, plat.name)}
+                    className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                      webUrl === plat.url
+                        ? 'border-blue-600 bg-blue-50/70 dark:border-cyan-400 dark:bg-cyan-950/30'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {plat.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                        {plat.category.toUpperCase()}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                      {plat.note}
+                    </p>
+                  </button>
+                ))}
+              </div>
+
+              {/* Prompt Copy Helper */}
+              <div className="border-t border-slate-200/80 pt-3 space-y-2 dark:border-slate-800">
+                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Borrador rápido de prompt (para pegar en la plataforma)
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={webPromptHelper}
+                    onChange={(e) => setWebPromptHelper(e.target.value)}
+                    placeholder="Escribe tu prompt aquí..."
+                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!webPromptHelper.trim()) return;
+                      await navigator.clipboard.writeText(webPromptHelper).catch(() => {});
+                      setCopiedWebPrompt(true);
+                      setTimeout(() => setCopiedWebPrompt(false), 1500);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
+                  >
+                    {copiedWebPrompt ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedWebPrompt ? 'Copiado' : 'Copiar'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Capture Output Back into PiAgent */}
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer?.files?.[0];
+                  if (f) {
+                    void handleManualFileUpload(f).then(() => {
+                      setStudioTab('manual');
+                    });
+                  }
+                }}
+                className="border-t border-slate-200/80 pt-3 space-y-2 dark:border-slate-800"
+              >
+                <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Traer resultado a PiAgent (pega URL o arrastra imagen/video):
+                </span>
+                <div className="flex gap-1.5">
+                  <input
+                    type="url"
+                    value={webCaptureUrl}
+                    onChange={(e) => setWebCaptureUrl(e.target.value)}
+                    placeholder="https://... (URL de imagen, GIF o video)"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-800 dark:bg-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleImportWebAssetUrl}
+                    disabled={webImporting || !webCaptureUrl.trim()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    {webImporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                    <span>Importar</span>
+                  </button>
+                </div>
+                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-600 hover:border-blue-500 dark:border-slate-700 dark:text-slate-400">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Subir o soltar archivo generado para editar/enviar al chat</span>
+                  <input
+                    type="file"
+                    accept="image/*,video/mp4,video/webm"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        void fileToDataUrl(f).then((dataUrl) => {
+                          const mime = f.type || 'image/png';
+                          const kind: MediaKind = mime.startsWith('video/')
+                            ? 'video'
+                            : mime === 'image/gif'
+                              ? 'gif'
+                              : 'image';
+                          onAddToGallery(
+                            createMediaGalleryItem({
+                              kind,
+                              title: f.name,
+                              prompt: webPromptHelper || f.name,
+                              engineLabel: activeWebLabel,
+                              mimeType: mime,
+                              dataUrl,
+                            }),
+                          );
+                          setManualSourceUrl(dataUrl);
+                          setManualSourceMime(mime);
+                        });
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Right Embedded Platform Viewport */}
+            <div className="pi-neon-card rounded-xl p-4 lg:col-span-8 flex flex-col gap-3 min-h-[600px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                    {activeWebLabel}
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                    {webStatus?.finalUrl || webUrl}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {webStatus?.isGradio && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEngine('gradio');
+                        setEndpointUrl(webStatus.finalUrl || webUrl);
+                        setStudioTab('generate');
+                        void inspectGradioSpace(webStatus.finalUrl || webUrl).then((r) => {
+                          if (r.ok && r.endpoints?.length) {
+                            setGradioEndpoints(r.endpoints);
+                            setGradioFnName(r.endpoints[0].name);
+                          }
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 whitespace-nowrap"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                      <span>Usar Puente Ligero (Sin cargar web pesada)</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setWebSuspended((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                  >
+                    <PauseCircle className="h-3.5 w-3.5" />
+                    <span>{webSuspended ? 'Reanudar visor' : 'Ahorrar RAM'}</span>
+                  </button>
+
+                  {isSafeDisplayMediaUrl(webStatus?.finalUrl || webUrl) && (
+                    <a
+                      href={webStatus?.finalUrl || webUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Abrir en pestaña</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {webStatus && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-xs ${
+                    webStatus.embeddable
+                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200'
+                      : 'border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200'
+                  }`}
+                >
+                  <span>{webStatus.reason}</span>
+                  {!webStatus.embeddable && !forceIframe && (
+                    <button
+                      type="button"
+                      onClick={() => setForceIframe(true)}
+                      className="ml-2 font-semibold underline"
+                    >
+                      Intentar cargar aquí de todos modos
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {webSuspended ? (
+                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
+                  <PauseCircle className="h-8 w-8 text-slate-400 mb-2" />
+                  <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    Visor suspendido para ahorrar memoria
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setWebSuspended(false)}
+                    className="mt-3 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-medium text-white dark:bg-blue-600"
+                  >
+                    Reanudar plataforma
+                  </button>
+                </div>
+              ) : webStatus && !webStatus.embeddable && !forceIframe ? (
+                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700 space-y-3">
+                  <Globe className="h-9 w-9 text-amber-500" />
+                  <div className="max-w-md space-y-1">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                      {activeWebLabel} bloquea inicio de sesión dentro de marcos integrados
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      El proveedor impide cargar su ventana de acceso en un iframe por política de seguridad. Inicia sesión en su pestaña directa con el botón inferior y arrastra o pega tu creación en el panel izquierdo de PiAgent.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <a
+                      href={webStatus.finalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Iniciar sesión y usar {activeWebLabel}</span>
+                    </a>
+                  </div>
+                </div>
+              ) : isSafeDisplayMediaUrl(webStatus?.finalUrl || webUrl) ? (
+                <iframe
+                  title={`Visor integrado ${activeWebLabel}`}
+                  src={webStatus?.finalUrl || webUrl}
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+                  allow="clipboard-read; clipboard-write"
+                  className="w-full flex-1 min-h-[520px] rounded-xl border border-slate-200 bg-white dark:border-slate-800"
+                />
+              ) : (
+                <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
+                  Introduce una URL http:// o https:// válida y pulsa Abrir.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================
+            TAB 4: MCP (MODEL CONTEXT PROTOCOL) MULTIMEDIA CONNECTORS
+            ================================================================ */}
+        {studioTab === 'mcp' && (
+          <div className="space-y-5">
+            {/* Sub-view Bar: Register New MCP Server (with Validator) vs Explore & Execute */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                  Integración MCP en Estudio
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Registra nuevos servidores (Stdio, SSE o Streamable HTTP) validando la conexión, o ejecuta sus herramientas multimedia.
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMcpSubView('register')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    mcpSubView === 'register'
+                      ? 'bg-slate-900 text-white dark:bg-blue-600'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Registrar Servidor MCP</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMcpSubView('explore')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    mcpSubView === 'explore'
+                      ? 'bg-slate-900 text-white dark:bg-blue-600'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  <Terminal className="h-3.5 w-3.5" />
+                  <span>Explorar y Ejecutar</span>
+                </button>
+              </div>
+            </div>
+
+            {mcpSubView === 'register' ? (
+              <McpServerRegistryView
+                config={config}
+                savedServers={savedMcpServers}
+                onSaveServer={(profile) => {
+                  onUpdateConfig({
+                    savedMcpServers: [profile, ...savedMcpServers].slice(0, 20),
+                  });
+                }}
+                onDeleteServer={(id) => {
+                  onUpdateConfig({
+                    savedMcpServers: savedMcpServers.filter((s) => s.id !== id),
+                  });
+                }}
+                onUseServerInExplorer={(prof, preconnected) => {
+                  handleLoadMcpProfile(prof, preconnected);
+                  setMcpSubView('explore');
+                }}
+              />
+            ) : (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+            {/* Left Connection + Tools Explorer Column */}
+            <div className="pi-neon-card rounded-xl p-5 lg:col-span-6 space-y-5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Conector Universal MCP (Model Context Protocol)
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Conecta PiAgent con cualquier servidor MCP (Stdio, SSE o Streamable HTTP), descubre sus herramientas dinámicamente y envía sus resultados a tu Galería o al Taller Manual.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMcpSubView('register')}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Registrar nuevo</span>
+                </button>
+              </div>
+
+              {/* Saved MCP Servers */}
+              {savedMcpServers.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Servidores MCP guardados ({savedMcpServers.length})
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedMcpServers.map((prof) => (
+                      <div
+                        key={prof.id}
+                        className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleLoadMcpProfile(prof)}
+                          className="px-2.5 py-1 font-medium text-slate-800 hover:text-blue-700 dark:text-slate-200 dark:hover:text-cyan-300 truncate max-w-[180px]"
+                        >
+                          {prof.name}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Eliminar servidor ${prof.name}`}
+                          onClick={() =>
+                            onUpdateConfig({
+                              savedMcpServers: savedMcpServers.filter((s) => s.id !== prof.id),
+                            })
+                          }
+                          className="px-1.5 py-1 text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Presets Quick Selector */}
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Plantillas MCP rápidas
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {MCP_SERVER_CATALOG.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setMcpServerUrl(preset.serverUrl);
+                        setMcpTransport(preset.transport);
+                        setMcpAuthMode(preset.authMode);
+                        setMcpSecretEnvVar(preset.secretEnvVar);
+                        setMcpConnectResult(null);
+                        setMcpError(null);
+                      }}
+                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                        mcpServerUrl === preset.serverUrl
+                          ? 'border-blue-600 bg-blue-50/70 dark:border-cyan-400 dark:bg-cyan-950/30'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {preset.name}
+                      </p>
+                      <p className="mt-0.5 text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                        {preset.transport} · {preset.serverUrl}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Connection Form */}
+              <form onSubmit={handleConnectMcp} className="space-y-3 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="mcp-server-url-input"
+                    className="block text-[11px] font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    {mcpTransport === 'stdio'
+                      ? 'Comando del Servidor MCP (Stdio)'
+                      : 'URL del Servidor MCP (Streamable HTTP o SSE)'}
+                  </label>
+                  <input
+                    id="mcp-server-url-input"
+                    type="text"
+                    value={mcpServerUrl}
+                    onChange={(e) => setMcpServerUrl(e.target.value)}
+                    placeholder={
+                      mcpTransport === 'stdio'
+                        ? 'npx -y @modelcontextprotocol/server-everything'
+                        : 'https://huggingface.co/mcp o http://127.0.0.1:8080/mcp'
+                    }
+                    className={`w-full rounded-lg border bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100 ${
+                      !mcpUrlCheck.valid
+                        ? 'border-rose-500 focus:border-rose-600'
+                        : 'border-slate-200 focus:border-blue-600 dark:border-slate-800'
+                    }`}
+                  />
+                  {!mcpUrlCheck.valid && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                      {mcpUrlCheck.message}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Transporte
+                    </span>
+                    <select
+                      value={mcpTransport}
+                      onChange={(e) => setMcpTransport(e.target.value as McpTransportType)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                      <option value="auto">Auto (HTTP → SSE)</option>
+                      <option value="streamable-http">Streamable HTTP</option>
+                      <option value="sse">SSE clásico (/sse)</option>
+                      <option value="stdio">Stdio (Comando local)</option>
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Autenticación
+                    </span>
+                    <select
+                      value={mcpAuthMode}
+                      onChange={(e) => setMcpAuthMode(e.target.value as MediaAuthMode)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                      <option value="none">Sin Auth</option>
+                      <option value="bearer">Bearer</option>
+                      <option value="x-api-key">x-api-key</option>
+                      <option value="key">Key</option>
+                      <option value="token">Token</option>
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Secret (Env Var)
+                    </span>
+                    <select
+                      value={mcpSecretEnvVar}
+                      onChange={(e) => setMcpSecretEnvVar(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                      {MEDIA_SECRET_SUGGESTIONS.map((v) => (
+                        <option key={v} value={v}>
+                          {v === 'NONE' ? 'Sin API Key' : v}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mcpUseCorporateProxy}
+                    onChange={(e) => setMcpUseCorporateProxy(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-blue-600"
+                  />
+                  <span>
+                    Heredar CORPORATE_PROXY_URL y cabeceras del Panel de Control
+                    {config.proxyEnabled && config.corporateProxyUrl
+                      ? ` (${config.corporateProxyUrl})`
+                      : ''}
+                  </span>
+                </label>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={mcpProfileName}
+                      onChange={(e) => setMcpProfileName(e.target.value)}
+                      placeholder="Guardar como..."
+                      className="w-36 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      disabled={!mcpUrlCheck.valid}
+                      onClick={handleSaveMcpProfile}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
+                    >
+                      {mcpSavedNotice ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Save className="h-3.5 w-3.5" />}
+                      <span>{mcpSavedNotice || 'Guardar'}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={!mcpUrlCheck.valid || mcpConnecting}
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+                  >
+                    {mcpConnecting ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Conectando MCP...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plug className="h-3.5 w-3.5" />
+                        <span>Conectar e Inspeccionar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              {mcpError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  {mcpError}
+                </div>
+              )}
+
+              {/* Connected Server Tools & Resources Explorer */}
+              {mcpConnectResult?.ok && (
+                <div className="space-y-3 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+                    <div className="min-w-0">
+                      <span className="font-semibold">
+                        {mcpConnectResult.serverInfo?.name || 'Servidor MCP Conectado'}
+                      </span>
+                      {mcpConnectResult.serverInfo?.version && (
+                        <span className="ml-1.5 font-mono text-[10px] opacity-80">
+                          v{mcpConnectResult.serverInfo.version}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono text-[10px] tabular-nums shrink-0">
+                      {mcpConnectResult.transportUsed} · {mcpConnectResult.tools.length} tools · {mcpConnectResult.latencyMs} ms
+                    </span>
+                  </div>
+
+                  {mcpConnectResult.tools.length > 0 ? (
+                    <>
+                      <input
+                        type="search"
+                        value={mcpToolSearch}
+                        onChange={(e) => setMcpToolSearch(e.target.value)}
+                        placeholder={`Filtrar ${mcpConnectResult.tools.length} herramientas MCP...`}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                      <div className="max-h-[240px] space-y-1.5 overflow-y-auto pr-1">
+                        {filteredMcpTools.map((tool) => {
+                          const active = selectedMcpTool?.name === tool.name;
+                          return (
+                            <button
+                              key={tool.name}
+                              type="button"
+                              onClick={() => handleSelectMcpTool(tool)}
+                              className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                                active
+                                  ? 'border-blue-600 bg-blue-50/70 dark:border-cyan-400 dark:bg-cyan-950/30'
+                                  : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {tool.name}
+                                </span>
+                                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                                  {Object.keys(tool.inputSchema?.properties || {}).length} params
+                                </span>
+                              </div>
+                              {tool.description && (
+                                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
+                                  {tool.description}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      El servidor MCP conectó correctamente pero no expuso herramientas públicas en tools/list.
+                    </p>
+                  )}
+
+                  {mcpConnectResult.resources.length > 0 && (
+                    <div className="space-y-1 border-t border-slate-200/70 pt-2 dark:border-slate-800">
+                      <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Recursos expuestos ({mcpConnectResult.resources.length})
+                      </span>
+                      <div className="max-h-24 overflow-y-auto space-y-1">
+                        {mcpConnectResult.resources.slice(0, 8).map((r) => (
+                          <div
+                            key={r.uri}
+                            className="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-700 truncate dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+                            title={r.uri}
+                          >
+                            {r.name || r.uri}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Right Column: Dynamic Tool Executor + Result Viewer */}
+            <div className="pi-neon-card rounded-xl p-5 lg:col-span-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Terminal className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white truncate">
+                    {selectedMcpTool ? `Tool: ${selectedMcpTool.name}` : 'Ejecutor de Herramientas MCP'}
+                  </h2>
+                </div>
+                {selectedMcpTool && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!mcpRawJsonMode) {
+                        setMcpRawArgsText(JSON.stringify(mcpToolArgs, null, 2));
+                      } else {
+                        try {
+                          const parsed = JSON.parse(mcpRawArgsText || '{}') as Record<string, unknown>;
+                          setMcpToolArgs(parsed);
+                        } catch {
+                          // keep previous form state
+                        }
+                      }
+                      setMcpRawJsonMode((v) => !v);
+                    }}
+                    className="rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                  >
+                    {mcpRawJsonMode ? 'Modo Formulario' : 'Modo JSON Raw'}
+                  </button>
+                )}
+              </div>
+
+              {selectedMcpTool ? (
+                <div className="space-y-4">
+                  {selectedMcpTool.description && (
+                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                      {selectedMcpTool.description}
+                    </p>
+                  )}
+
+                  {mcpRawJsonMode ? (
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Argumentos JSON para tools/call
+                      </label>
+                      <textarea
+                        rows={6}
+                        value={mcpRawArgsText}
+                        onChange={(e) => setMcpRawArgsText(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-cyan-300"
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {Object.entries(selectedMcpTool.inputSchema?.properties || {}).length === 0 ? (
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Esta herramienta no requiere argumentos de entrada.
+                        </p>
+                      ) : (
+                        Object.entries(selectedMcpTool.inputSchema?.properties || {}).map(
+                          ([key, prop]) => {
+                            const required = Boolean(
+                              selectedMcpTool.inputSchema?.required?.includes(key),
+                            );
+                            const primaryType = Array.isArray(prop.type)
+                              ? prop.type[0]
+                              : prop.type || 'string';
+                            const val = mcpToolArgs[key];
+
+                            return (
+                              <div key={key} className="space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <label className="text-[11px] font-mono font-medium text-slate-800 dark:text-slate-200">
+                                    {key}
+                                    {required && (
+                                      <span className="ml-1 text-rose-600 dark:text-rose-400">*</span>
+                                    )}
+                                  </label>
+                                  <span className="text-[10px] font-mono text-slate-400">
+                                    {primaryType}
+                                  </span>
+                                </div>
+
+                                {Array.isArray(prop.enum) && prop.enum.length > 0 ? (
+                                  <select
+                                    value={String(val ?? prop.enum[0])}
+                                    onChange={(e) =>
+                                      setMcpToolArgs((prev) => ({
+                                        ...prev,
+                                        [key]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                                  >
+                                    {prop.enum.map((opt) => (
+                                      <option key={String(opt)} value={String(opt)}>
+                                        {String(opt)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : primaryType === 'boolean' ? (
+                                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(val)}
+                                      onChange={(e) =>
+                                        setMcpToolArgs((prev) => ({
+                                          ...prev,
+                                          [key]: e.target.checked,
+                                        }))
+                                      }
+                                      className="h-3.5 w-3.5 accent-blue-600"
+                                    />
+                                    <span>{prop.description || 'Activar parámetro'}</span>
+                                  </label>
+                                ) : primaryType === 'number' || primaryType === 'integer' ? (
+                                  <input
+                                    type="number"
+                                    value={val === undefined || val === '' ? '' : Number(val)}
+                                    onChange={(e) =>
+                                      setMcpToolArgs((prev) => ({
+                                        ...prev,
+                                        [key]:
+                                          e.target.value === ''
+                                            ? ''
+                                            : Number(e.target.value),
+                                      }))
+                                    }
+                                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                                  />
+                                ) : primaryType === 'object' || primaryType === 'array' ? (
+                                  <textarea
+                                    rows={3}
+                                    value={
+                                      typeof val === 'string'
+                                        ? val
+                                        : JSON.stringify(val ?? (primaryType === 'array' ? [] : {}), null, 2)
+                                    }
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      try {
+                                        const parsed = JSON.parse(raw);
+                                        setMcpToolArgs((prev) => ({ ...prev, [key]: parsed }));
+                                      } catch {
+                                        setMcpToolArgs((prev) => ({ ...prev, [key]: raw }));
+                                      }
+                                    }}
+                                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                                  />
+                                ) : /prompt|text|description|query|input/i.test(key) ? (
+                                  <textarea
+                                    rows={2}
+                                    value={String(val ?? '')}
+                                    onChange={(e) =>
+                                      setMcpToolArgs((prev) => ({
+                                        ...prev,
+                                        [key]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder={prop.description || `Escribe ${key}...`}
+                                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={String(val ?? '')}
+                                    onChange={(e) =>
+                                      setMcpToolArgs((prev) => ({
+                                        ...prev,
+                                        [key]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder={prop.description || ''}
+                                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                                  />
+                                )}
+
+                                {prop.description && primaryType !== 'boolean' && (
+                                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                    {prop.description}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          },
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={mcpAutoAddToGallery}
+                      onChange={(e) => setMcpAutoAddToGallery(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-blue-600"
+                    />
+                    <span>Guardar automáticamente imágenes/videos devueltos en la Galería de Sesión</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={mcpCalling}
+                    onClick={() => void handleCallMcpTool()}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    {mcpCalling ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Ejecutando {selectedMcpTool.name}...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5" />
+                        <span>Ejecutar Tool MCP ({selectedMcpTool.name})</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700">
+                  <Plug className="h-8 w-8 text-slate-400 dark:text-slate-500 mb-2" />
+                  <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    Conecta un servidor MCP para ver sus herramientas
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm">
+                    Elige Hugging Face MCP, un servidor local (ComfyUI/FFmpeg/Docker MCP) o cualquier URL MCP remota en el panel izquierdo y pulsa Conectar e Inspeccionar.
+                  </p>
+                </div>
+              )}
+
+              {/* MCP Execution Result Panel */}
+              {mcpCallResult && (
+                <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      Resultado MCP · {mcpCallResult.toolName}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {mcpCallResult.assets.length} multimedia · {mcpCallResult.latencyMs} ms
+                    </span>
+                  </div>
+
+                  {mcpCallResult.assets.map((asset, idx) =>
+                    isSafeDisplayMediaUrl(asset.dataUrl) ? (
+                      <div
+                        key={`mcp-asset-${idx}`}
+                        className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950"
+                      >
+                        <div className="overflow-hidden rounded-lg bg-slate-950 flex items-center justify-center max-h-[300px]">
+                          {asset.mimeType.startsWith('video/') ? (
+                            <video
+                              src={asset.dataUrl}
+                              controls
+                              loop
+                              playsInline
+                              className="max-h-[280px] w-full object-contain"
+                            />
+                          ) : (
+                            <img
+                              src={asset.dataUrl}
+                              alt={asset.name || mcpCallResult.toolName}
+                              className="max-h-[280px] w-full object-contain"
+                            />
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadDataUrl(
+                                asset.dataUrl,
+                                `piagent_mcp_${Date.now()}.${
+                                  asset.mimeType.includes('mp4')
+                                    ? 'mp4'
+                                    : asset.mimeType.includes('webm')
+                                      ? 'webm'
+                                      : asset.mimeType.includes('gif')
+                                        ? 'gif'
+                                        : 'png'
+                                }`,
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white dark:bg-blue-600"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>Descargar</span>
+                          </button>
+                          {!asset.mimeType.startsWith('video/') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setManualSourceUrl(asset.dataUrl);
+                                setManualSourceMime(asset.mimeType);
+                                setManualTool('sticker');
+                                setStudioTab('manual');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                            >
+                              <Sticker className="h-3 w-3" />
+                              <span>Editar Sticker</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const item = createMediaGalleryItem({
+                                kind: asset.kind === 'audio' ? 'image' : asset.kind,
+                                title: asset.name || mcpCallResult.toolName,
+                                prompt: `MCP · ${mcpCallResult.toolName}`,
+                                engineLabel: 'MCP Studio',
+                                mimeType: asset.mimeType,
+                                dataUrl: asset.dataUrl,
+                                sourceUrl: asset.sourceUrl,
+                              });
+                              handleSendGalleryItemToChat(item);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            <Send className="h-3 w-3" />
+                            <span>Enviar al Chat</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : null,
+                  )}
+
+                  {mcpCallResult.textOutputs.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Respuesta textual / JSON del servidor MCP
+                      </span>
+                      <pre className="max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-slate-100 whitespace-pre-wrap">
+                        {mcpCallResult.textOutputs.join('\n\n')}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+            )}
+          </div>
+        )}
+
+        {/* ================================================================
+            GALLERY STRIP (ALL GENERATED / IMPORTED ASSETS IN SESSION)
+            ================================================================ */}
+        {gallery.length > 0 && (
+          <section className="border-t border-slate-200 pt-5 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white tabular-nums">
+                Galería de Sesión ({gallery.length})
+              </h2>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {gallery.map((item) => (
+                <article
+                  key={item.id}
+                  className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="relative aspect-square overflow-hidden rounded-lg bg-slate-950 flex items-center justify-center">
+                    {item.mimeType.startsWith('video/') ? (
+                      <video
+                        src={item.dataUrl}
+                        controls
+                        loop
+                        playsInline
+                        className="h-full w-full object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={item.dataUrl}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-contain"
+                      />
+                    )}
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {item.title}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {item.kind.toUpperCase()} · {item.engineLabel}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadDataUrl(
+                          item.dataUrl,
+                          `piagent_${item.kind}_${item.id.slice(-4)}.${
+                            item.mimeType.includes('webm')
+                              ? 'webm'
+                              : item.mimeType.includes('mp4')
+                                ? 'mp4'
+                                : item.mimeType.includes('gif')
+                                  ? 'gif'
+                                  : item.mimeType.includes('webp')
+                                    ? 'webp'
+                                    : 'png'
+                          }`,
+                        )
+                      }
+                      title="Descargar archivo"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>Bajar</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSendGalleryItemToChat(item)}
+                      title="Enviar al chat activo"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>Al chat</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-label={`Eliminar ${item.title}`}
+                      onClick={() => onRemoveFromGallery(item.id)}
+                      className="rounded p-1 text-slate-400 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}

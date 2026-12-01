@@ -86,14 +86,18 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
   const aiProvider =
     cfg.aiProvider === 'ollama'
       ? 'ollama'
-      : cfg.aiProvider === 'webservice'
-        ? 'webservice'
-        : 'gemini';
+      : cfg.aiProvider === 'oneai'
+        ? 'oneai'
+        : cfg.aiProvider === 'webservice'
+          ? 'webservice'
+          : 'gemini';
   const ollamaConnectionMode =
     cfg.ollamaConnectionMode === 'proxy' || cfg.ollamaConnectionMode === 'browser'
       ? cfg.ollamaConnectionMode
       : 'auto';
   const webservicePlatform =
+    cfg.webservicePlatform === 'oneai' ||
+    cfg.webservicePlatform === 'anthropic' ||
     cfg.webservicePlatform === 'lmstudio' ||
     cfg.webservicePlatform === 'openwebui' ||
     cfg.webservicePlatform === 'custom-rest'
@@ -125,6 +129,73 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
     webservicePlatform,
     webserviceUrl: clampString(cfg.webserviceUrl || DEFAULT_CONFIG.webserviceUrl, 300),
     webserviceModel: clampString(cfg.webserviceModel || DEFAULT_CONFIG.webserviceModel, 160),
+    webserviceSecretEnvVar: clampString(cfg.webserviceSecretEnvVar || '', 80),
+    webserviceCustomPath: clampString(cfg.webserviceCustomPath || '', 160),
+    savedConnectors: Array.isArray(cfg.savedConnectors)
+      ? cfg.savedConnectors.slice(0, 15).map((conn) => ({
+          id: clampString(conn.id || '', 80),
+          name: clampString(conn.name || '', 120),
+          platform:
+            conn.platform === 'oneai' ||
+            conn.platform === 'anthropic' ||
+            conn.platform === 'lmstudio' ||
+            conn.platform === 'openwebui' ||
+            conn.platform === 'custom-rest'
+              ? conn.platform
+              : 'openai-compat',
+          baseUrl: clampString(conn.baseUrl || '', 300),
+          model: clampString(conn.model || '', 160),
+          secretEnvVar: clampString(conn.secretEnvVar || '', 80),
+          customPath: clampString(conn.customPath || '', 160),
+          createdAt: Number(conn.createdAt || Date.now()),
+        }))
+      : [],
+    discoveredWebserviceModels: Array.isArray(cfg.discoveredWebserviceModels)
+      ? cfg.discoveredWebserviceModels
+          .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+          .slice(0, 60)
+          .map((m) => clampString(m, 160))
+      : [],
+    activeMediaEngine: clampString(cfg.activeMediaEngine || 'pollinations', 40),
+    savedMcpServers: Array.isArray(cfg.savedMcpServers)
+      ? cfg.savedMcpServers.slice(0, 20).map((srv) => ({
+          id: clampString(srv.id || '', 80),
+          name: clampString(srv.name || '', 120),
+          serverUrl: clampString(srv.serverUrl || '', 300),
+          command: clampString(srv.command || '', 300),
+          transport:
+            srv.transport === 'streamable-http' ||
+            srv.transport === 'sse' ||
+            srv.transport === 'stdio'
+              ? srv.transport
+              : 'auto',
+          authMode: clampString(srv.authMode || 'none', 20),
+          secretEnvVar: clampString(srv.secretEnvVar || '', 80),
+          useCorporateProxy: Boolean(srv.useCorporateProxy),
+          validatedAt: typeof srv.validatedAt === 'number' ? srv.validatedAt : undefined,
+          lastServerInfo: clampString(srv.lastServerInfo || '', 120),
+          lastToolsCount:
+            typeof srv.lastToolsCount === 'number' ? srv.lastToolsCount : undefined,
+          createdAt: Number(srv.createdAt || Date.now()),
+        }))
+      : [],
+    proxyAuthHeaders: Array.isArray(cfg.proxyAuthHeaders)
+      ? cfg.proxyAuthHeaders.slice(0, 12).map((hdr) => {
+          const cleanName = clampString(hdr.name || '', 80);
+          const isSensitive = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token)$/i.test(
+            cleanName.trim(),
+          );
+          return {
+            id: clampString(hdr.id || '', 80),
+            name: cleanName,
+            value: hdr.isSecretRef || isSensitive ? '' : clampString(hdr.value || '', 300),
+            isSecretRef: Boolean(hdr.isSecretRef),
+            secretEnvVar: clampString(hdr.secretEnvVar || '', 80),
+            secretPrefix: clampString(hdr.secretPrefix || '', 32),
+            enabled: Boolean(hdr.enabled),
+          };
+        })
+      : [],
     webserviceHeaderName: clampString(cfg.webserviceHeaderName || '', 80),
     webserviceHeaderValue: clampString(cfg.webserviceHeaderValue || '', 300),
     reasoningMode,
