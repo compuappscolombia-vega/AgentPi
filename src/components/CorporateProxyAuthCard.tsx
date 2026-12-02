@@ -146,8 +146,8 @@ export function CorporateProxyAuthCard({
       </div>
 
       <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-        Configura dinámicamente un servidor proxy HTTP/HTTPS y las cabeceras de autenticación para todas las llamadas a modelos, Estudio y MCP.{' '}
-        <strong>No</strong> ingreses aquí URLs de APIs de destino.
+        Configura dinámicamente un servidor proxy HTTP/HTTPS (<code className="font-mono">CORPORATE_PROXY_URL</code>) y cabeceras de enrutamiento para conectores que hereden el proxy global.{' '}
+        Las claves de cada API (<code className="font-mono">Authorization</code>, <code className="font-mono">x-api-key</code>) no se mezclan entre conectores independientes.
       </p>
 
       {/* Enable Proxy Switch */}
@@ -157,7 +157,7 @@ export function CorporateProxyAuthCard({
             Enrutar tráfico por CORPORATE_PROXY_URL
           </span>
           <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-            Se aplica a Ollama, Webservices, Multimedia y MCP
+            Aplica a conectores en modo &quot;Heredar global&quot;, Estudio y MCP
           </span>
         </div>
         <input
@@ -494,7 +494,7 @@ export function CorporateProxyAuthCard({
           type="button"
           disabled={ollamaChecking || liveUrlValidation.status === 'invalid'}
           onClick={() => {
-            onUpdateConfig({ proxyEnabled: true });
+            onUpdateConfig({ proxyEnabled: true, ollamaProxyMode: 'inherit' });
             onTestOllamaWithProxy(proxyUrl);
           }}
           className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"

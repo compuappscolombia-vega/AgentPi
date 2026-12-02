@@ -18,6 +18,16 @@ import {
   X,
 } from 'lucide-react';
 import {
+  getActiveWebserviceKey,
+  getConnectorConfig,
+  getEffectiveChatConnector,
+  getEffectiveOllamaConfig,
+  patchIsolatedConnector,
+  resolveConnectorNetworkConfig,
+  savedProfileToIsolated,
+  type ConnectorKey,
+} from '../lib/connectorIsolation';
+import {
   LOCAL_FREE_OLLAMA_PRESETS,
   ONEAI_PRESET,
   WEBSERVICE_PLATFORM_PRESETS,
@@ -35,6 +45,7 @@ import {
   createConnectorProfile,
 } from '../lib/universalApiConnector';
 import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
+import { ConnectorNetworkEditor } from './ConnectorNetworkEditor';
 import { CorporateProxyAuthCard } from './CorporateProxyAuthCard';
 import { LatencyChart } from './LatencyChart';
 import { LogoIdentityWidget } from './LogoIdentityWidget';
@@ -45,6 +56,7 @@ import type {
   AiProvider,
   ApiConnectorProfile,
   ChatMessage,
+  IsolatedConnectorConfig,
   MemoryItem,
   OllamaConnectionMode,
   PanelWidgetId,
@@ -111,32 +123,91 @@ export function ControlPanel({
   const [ollamaModels, setOllamaModels] = useState<OllamaModelInfo[]>([]);
   const [ollamaChecking, setOllamaChecking] = useState(true);
   const [ollamaProbe, setOllamaProbe] = useState<OllamaProbeResult | null>(null);
-  const [wsChecking, setWsChecking] = useState(false);
-  const [wsProbe, setWsProbe] = useState<WebserviceProbeResult | null>(null);
+  const [wsCheckingByKey, setWsCheckingByKey] = useState<Record<string, boolean>>({});
+  const [wsProbesByKey, setWsProbesByKey] = useState<
+    Record<string, WebserviceProbeResult>
+  >({});
+  const [editingScope, setEditingScope] = useState<'oneai' | 'webservice'>(() =>
+    config.aiProvider === 'oneai' ? 'oneai' : 'webservice',
+  );
   const [connectorNameDraft, setConnectorNameDraft] = useState('');
   const [wsSnippetTab, setWsSnippetTab] = useState<'curl' | 'js' | 'python'>('curl');
   const [copiedWsSnippet, setCopiedWsSnippet] = useState(false);
   const [showPaidCloudModels, setShowPaidCloudModels] = useState(false);
+
+  const effectiveOllama = getEffectiveOllamaConfig(config);
+
   const [customModelDraft, setCustomModelDraft] = useState(
-    () => config.ollamaModel || 'qwen3.5',
+    () => effectiveOllama.model || 'qwen3.5',
   );
   const probeAbortRef = useRef<AbortController | null>(null);
-  const wsProbeSeqRef = useRef(0);
-  const currentOllamaUrl = config.ollamaUrl || 'http://localhost:11434';
-  const currentOllamaModel = config.ollamaModel || 'qwen3.5';
-  const currentConnectionMode: OllamaConnectionMode =
-    config.ollamaConnectionMode || 'auto';
-  const currentProxyUrl = config.proxyEnabled ? (config.corporateProxyUrl || '') : '';
-  const currentWsPlatform: WebservicePlatform = config.webservicePlatform || 'oneai';
-  const currentWsUrl = config.webserviceUrl || ONEAI_PRESET.baseUrl;
-  const currentWsModel = config.webserviceModel || ONEAI_PRESET.defaultModel;
-  const currentWsSecretEnv = config.webserviceSecretEnvVar || '';
-  const currentWsCustomPath = config.webserviceCustomPath || '';
+  const wsProbeSeqRef = useRef<Record<string, number>>({});
+  const latestConfigRef = useRef(config);
+  latestConfigRef.current = config;
+
+  useEffect(() => {
+    if (config.aiProvider === 'oneai') setEditingScope('oneai');
+    else if (config.aiProvider === 'webservice') setEditingScope('webservice');
+  }, [config.aiProvider]);
+
+  const currentOllamaUrl = effectiveOllama.baseUrl;
+  const currentOllamaModel = effectiveOllama.model;
+  const currentConnectionMode: OllamaConnectionMode = effectiveOllama.connectionMode;
   const savedConnectors = config.savedConnectors || [];
+
+  const activeChatConnector = getEffectiveChatConnector(config);
+  const activeChatCacheKey = activeChatConnector.savedConnector
+    ? `saved:${activeChatConnector.savedConnector.id}`
+    : `slot:${activeChatConnector.key}`;
+
+  const editingConnector = (() => {
+    if (config.activeSavedConnectorId) {
+      const saved = savedConnectors.find((c) => c.id === config.activeSavedConnectorId);
+      if (saved && (saved.platform === 'oneai') === (editingScope === 'oneai')) {
+        return {
+          scope: editingScope,
+          key: saved.platform as ConnectorKey,
+          savedConnector: saved,
+          profile: savedProfileToIsolated(saved),
+          cacheKey: `saved:${saved.id}`,
+        };
+      }
+    }
+    if (editingScope === 'oneai') {
+      return {
+        scope: 'oneai' as const,
+        key: 'oneai' as ConnectorKey,
+        savedConnector: undefined,
+        profile: getConnectorConfig(config, 'oneai'),
+        cacheKey: 'slot:oneai',
+      };
+    }
+    const wsKey = getActiveWebserviceKey(config);
+    return {
+      scope: 'webservice' as const,
+      key: wsKey as ConnectorKey,
+      savedConnector: undefined,
+      profile: getConnectorConfig(config, wsKey),
+      cacheKey: `slot:${wsKey}`,
+    };
+  })();
+
+  const activeChatNetwork = resolveConnectorNetworkConfig(
+    config,
+    activeChatConnector.profile,
+  );
+  const currentWsPlatform = editingConnector.profile.platform;
+  const currentWsUrl = editingConnector.profile.baseUrl;
+  const currentWsModel = editingConnector.profile.model;
+  const currentWsSecretEnv = editingConnector.profile.secretEnvVar;
+  const currentWsCustomPath = editingConnector.profile.customPath;
+  const editingWsProbe = wsProbesByKey[editingConnector.cacheKey] || null;
+  const editingWsChecking = Boolean(wsCheckingByKey[editingConnector.cacheKey]);
+  const activeChatWsProbe = wsProbesByKey[activeChatCacheKey] || null;
+  const activeChatWsChecking = Boolean(wsCheckingByKey[activeChatCacheKey]);
+
   const currentOllamaModelRef = useRef(currentOllamaModel);
   currentOllamaModelRef.current = currentOllamaModel;
-  const currentWsModelRef = useRef(currentWsModel);
-  currentWsModelRef.current = currentWsModel;
 
   useEffect(() => {
     setCustomModelDraft(currentOllamaModel);
@@ -147,6 +218,20 @@ export function ControlPanel({
   const displayedOllamaModels = showPaidCloudModels
     ? ollamaModels
     : freeOllamaModels;
+
+  const patchEditingConnector = useCallback(
+    (patch: Partial<IsolatedConnectorConfig>) => {
+      const cfg = latestConfigRef.current;
+      onUpdateConfig(
+        patchIsolatedConnector(cfg, editingConnector.key, patch, {
+          savedConnectorId: editingConnector.savedConnector?.id,
+          syncLegacyMirrors:
+            !editingConnector.savedConnector && editingConnector.key !== 'oneai',
+        }),
+      );
+    },
+    [editingConnector.key, editingConnector.savedConnector?.id, onUpdateConfig],
+  );
 
   const runOllamaProbe = useCallback(
     async (
@@ -159,111 +244,175 @@ export function ControlPanel({
       probeAbortRef.current = controller;
       setOllamaChecking(true);
 
-      const effectiveProxy =
-        proxyOverride !== undefined ? proxyOverride : currentProxyUrl;
+      const cfg = latestConfigRef.current;
+      const olCfg = getEffectiveOllamaConfig(cfg);
+      const net =
+        proxyOverride !== undefined
+          ? {
+              proxyEnabled: Boolean(proxyOverride.trim()),
+              proxyUrl: proxyOverride.trim() || undefined,
+              customHeaderName: undefined,
+              customHeaderValue: undefined,
+              customHeaders: olCfg.headers,
+            }
+          : resolveConnectorNetworkConfig(cfg, olCfg);
 
       const result = await probeOllamaHost(targetUrl, controller.signal, mode, {
-        proxyUrl: effectiveProxy || undefined,
-        customHeaderName: config.webserviceHeaderName,
-        customHeaderValue: config.webserviceHeaderValue,
-        customHeaders: config.proxyAuthHeaders,
+        secretEnvVar: olCfg.secretEnvVar,
+        proxyEnabled: net.proxyEnabled,
+        proxyUrl: net.proxyUrl,
+        customHeaderName: net.customHeaderName,
+        customHeaderValue: net.customHeaderValue,
+        customHeaders: net.customHeaders,
       });
       if (controller.signal.aborted) return;
 
       setOllamaProbe(result);
       setOllamaModels(result.models);
-      const freeOnly = result.models.filter((m) => !m.isCloudPaid);
-      if (result.ok && freeOnly.length > 0 && !currentOllamaModelRef.current) {
-        onUpdateConfig({ ollamaModel: freeOnly[0].name });
+      if (result.ok) {
+        const discoveredNames = Array.from(
+          new Set(result.models.map((m) => m.name.trim()).filter(Boolean)),
+        ).slice(0, 60);
+        const freeOnly = result.models.filter((m) => !m.isCloudPaid);
+        const nextPatch: Partial<PiControlConfig> = {};
+        if (
+          discoveredNames.join('|') !==
+          (latestConfigRef.current.ollamaDiscoveredModels || []).join('|')
+        ) {
+          nextPatch.ollamaDiscoveredModels = discoveredNames;
+        }
+        if (freeOnly.length > 0 && !currentOllamaModelRef.current) {
+          nextPatch.ollamaModel = freeOnly[0].name;
+        }
+        if (Object.keys(nextPatch).length > 0) {
+          onUpdateConfig(nextPatch);
+        }
       }
       setOllamaChecking(false);
     },
-    [
-      config.proxyAuthHeaders,
-      config.webserviceHeaderName,
-      config.webserviceHeaderValue,
-      currentConnectionMode,
-      currentProxyUrl,
-      onUpdateConfig,
-    ],
+    [currentConnectionMode, onUpdateConfig],
   );
 
-  const runWebserviceProbe = useCallback(
-    async (
-      targetUrl: string = currentWsUrl,
-      platform: WebservicePlatform = currentWsPlatform,
-      secretEnvOverride?: string,
-      customPathOverride?: string,
-    ) => {
-      const seq = ++wsProbeSeqRef.current;
-      setWsChecking(true);
+  const runWebserviceProbeForTarget = useCallback(
+    async (target: {
+      key: ConnectorKey;
+      savedConnectorId?: string;
+      cacheKey: string;
+      profile: IsolatedConnectorConfig;
+    }) => {
+      const cacheKey = target.cacheKey;
+      const seq = (wsProbeSeqRef.current[cacheKey] || 0) + 1;
+      wsProbeSeqRef.current[cacheKey] = seq;
+      setWsCheckingByKey((prev) => ({ ...prev, [cacheKey]: true }));
+
+      const cfg = latestConfigRef.current;
+      const net = resolveConnectorNetworkConfig(cfg, target.profile);
+
       const result = await probeWebserviceHost({
-        baseUrl: targetUrl,
-        platform,
-        proxyEnabled: Boolean(config.proxyEnabled),
-        proxyUrl: currentProxyUrl || undefined,
-        secretEnvVar:
-          secretEnvOverride !== undefined ? secretEnvOverride : currentWsSecretEnv,
-        customPath:
-          customPathOverride !== undefined ? customPathOverride : currentWsCustomPath,
-        customHeaderName: config.webserviceHeaderName,
-        customHeaderValue: config.webserviceHeaderValue,
-        customHeaders: config.proxyAuthHeaders,
+        baseUrl: target.profile.baseUrl,
+        platform: target.profile.platform,
+        proxyEnabled: net.proxyEnabled,
+        proxyUrl: net.proxyUrl,
+        secretEnvVar: target.profile.secretEnvVar,
+        customPath: target.profile.customPath,
+        customHeaderName: net.customHeaderName,
+        customHeaderValue: net.customHeaderValue,
+        customHeaders: net.customHeaders,
       });
-      if (seq !== wsProbeSeqRef.current) return;
-      setWsProbe(result);
+      if (wsProbeSeqRef.current[cacheKey] !== seq) return;
+
+      setWsProbesByKey((prev) => ({ ...prev, [cacheKey]: result }));
+
       if (result.ok && result.models.length > 0) {
         const discoveredNames = Array.from(
           new Set(result.models.map((m) => m.name.trim()).filter(Boolean)),
         ).slice(0, 60);
-        const patch: Partial<PiControlConfig> = {
-          discoveredWebserviceModels: discoveredNames,
-        };
-        if (!currentWsModelRef.current) {
-          patch.webserviceModel = discoveredNames[0];
+
+        const latestCfg = latestConfigRef.current;
+        const latestProfile = target.savedConnectorId
+          ? (() => {
+              const s = (latestCfg.savedConnectors || []).find(
+                (c) => c.id === target.savedConnectorId,
+              );
+              return s ? savedProfileToIsolated(s) : target.profile;
+            })()
+          : getConnectorConfig(latestCfg, target.key);
+
+        const shouldAutoSelectFirst =
+          !latestProfile.model.trim() ||
+          (target.key === 'oneai' &&
+            latestProfile.model === ONEAI_PRESET.defaultModel &&
+            !discoveredNames.includes(ONEAI_PRESET.defaultModel));
+
+        const nextModel = shouldAutoSelectFirst
+          ? discoveredNames[0]
+          : latestProfile.model;
+        const listChanged =
+          discoveredNames.join('|') !==
+          (latestProfile.discoveredModels || []).join('|');
+        const modelChanged = nextModel !== latestProfile.model;
+
+        if (listChanged || modelChanged) {
+          onUpdateConfig(
+            patchIsolatedConnector(
+              latestCfg,
+              target.key,
+              {
+                discoveredModels: discoveredNames,
+                ...(modelChanged ? { model: nextModel } : {}),
+              },
+              {
+                savedConnectorId: target.savedConnectorId,
+                syncLegacyMirrors:
+                  !target.savedConnectorId && target.key !== 'oneai',
+              },
+            ),
+          );
         }
-        onUpdateConfig(patch);
       }
-      setWsChecking(false);
+
+      setWsCheckingByKey((prev) => ({ ...prev, [cacheKey]: false }));
     },
-    [
-      config.proxyAuthHeaders,
-      config.proxyEnabled,
-      config.webserviceHeaderName,
-      config.webserviceHeaderValue,
-      currentProxyUrl,
-      currentWsCustomPath,
-      currentWsPlatform,
-      currentWsSecretEnv,
-      currentWsUrl,
-      onUpdateConfig,
-    ],
+    [onUpdateConfig],
   );
 
-  // Dynamically fetch available models whenever the configured WebService/OneAI API changes
+  // Dynamically fetch available models for the currently viewed/active isolated connector
+  const probeTarget =
+    panelView === 'proxy' ? editingConnector : activeChatConnector;
+  const probeTargetCacheKey = probeTarget.savedConnector
+    ? `saved:${probeTarget.savedConnector.id}`
+    : `slot:${probeTarget.key}`;
+  const probeTargetHeadersKey = JSON.stringify(probeTarget.profile.headers || []);
+
   useEffect(() => {
-    const cleanUrl = currentWsUrl.trim();
+    const cleanUrl = probeTarget.profile.baseUrl.trim();
     if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
     const timer = window.setTimeout(() => {
-      void runWebserviceProbe(
-        cleanUrl,
-        currentWsPlatform,
-        currentWsSecretEnv,
-        currentWsCustomPath,
-      );
+      void runWebserviceProbeForTarget({
+        key: probeTarget.key,
+        savedConnectorId: probeTarget.savedConnector?.id,
+        cacheKey: probeTargetCacheKey,
+        profile: probeTarget.profile,
+      });
     }, 350);
     return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    currentWsUrl,
-    currentWsPlatform,
-    currentWsSecretEnv,
-    currentWsCustomPath,
+    probeTargetCacheKey,
+    probeTarget.profile.baseUrl,
+    probeTarget.profile.platform,
+    probeTarget.profile.secretEnvVar,
+    probeTarget.profile.customPath,
+    probeTarget.profile.proxyMode,
+    probeTarget.profile.proxyUrl,
+    probeTargetHeadersKey,
     config.proxyEnabled,
-    currentProxyUrl,
-    runWebserviceProbe,
+    config.corporateProxyUrl,
+    runWebserviceProbeForTarget,
   ]);
 
   // Real-time Ollama health & model detection every 10 seconds
+  const ollamaHeadersKey = JSON.stringify(effectiveOllama.headers || []);
   useEffect(() => {
     const initialTimer = window.setTimeout(() => {
       void runOllamaProbe(currentOllamaUrl, currentConnectionMode);
@@ -278,7 +427,17 @@ export function ControlPanel({
       window.clearInterval(intervalId);
       probeAbortRef.current?.abort();
     };
-  }, [currentOllamaUrl, currentConnectionMode, runOllamaProbe]);
+  }, [
+    currentOllamaUrl,
+    currentConnectionMode,
+    effectiveOllama.secretEnvVar,
+    effectiveOllama.proxyMode,
+    effectiveOllama.proxyUrl,
+    ollamaHeadersKey,
+    config.proxyEnabled,
+    config.corporateProxyUrl,
+    runOllamaProbe,
+  ]);
 
   const ollamaDotClass = ollamaChecking
     ? 'bg-orange-500 animate-pulse ring-2 ring-orange-500/25'
@@ -407,8 +566,8 @@ export function ControlPanel({
 
     if (id === 'reasoning') {
       const provider: AiProvider = config.aiProvider || 'gemini';
-      const ollamaUrl = config.ollamaUrl || 'http://localhost:11434';
-      const ollamaModel = config.ollamaModel || 'llama3.2';
+      const ollamaUrl = effectiveOllama.baseUrl;
+      const ollamaModel = effectiveOllama.model;
 
       return (
         <section key={id} className="p-4 space-y-3">
@@ -419,15 +578,11 @@ export function ControlPanel({
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
               {provider === 'ollama'
                 ? ollamaModel
-                : provider === 'oneai'
-                  ? config.webservicePlatform === 'oneai' && config.webserviceModel
-                    ? config.webserviceModel
-                    : ONEAI_PRESET.defaultModel
-                  : provider === 'webservice'
-                    ? currentWsModel
-                    : config.reasoningMode === 'fast'
-                      ? 'Flash Lite'
-                      : 'Hydrogen'}
+                : provider === 'oneai' || provider === 'webservice'
+                  ? activeChatConnector.profile.model || '(sin modelo)'
+                  : config.reasoningMode === 'fast'
+                    ? 'Flash Lite'
+                    : 'Hydrogen'}
             </span>
           </div>
 
@@ -450,19 +605,9 @@ export function ControlPanel({
                   key={opt.id}
                   type="button"
                   onClick={() => {
-                    if (opt.id === 'oneai') {
-                      onUpdateConfig({
-                        aiProvider: 'oneai',
-                        webservicePlatform: 'oneai',
-                        webserviceUrl: ONEAI_PRESET.baseUrl,
-                        webserviceModel:
-                          config.webservicePlatform === 'oneai' && config.webserviceModel
-                            ? config.webserviceModel
-                            : ONEAI_PRESET.defaultModel,
-                      });
-                    } else {
-                      onUpdateConfig({ aiProvider: opt.id });
-                    }
+                    onUpdateConfig({ aiProvider: opt.id });
+                    if (opt.id === 'oneai') setEditingScope('oneai');
+                    else if (opt.id === 'webservice') setEditingScope('webservice');
                   }}
                   className={`rounded px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
                     provider === opt.id
@@ -508,52 +653,67 @@ export function ControlPanel({
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
               <WebserviceModelSelector
                 config={config}
-                discoveredModels={wsProbe?.models}
-                probeResult={wsProbe}
-                isProbing={wsChecking}
+                targetKey={activeChatConnector.key}
+                savedConnectorId={activeChatConnector.savedConnector?.id}
+                discoveredModels={activeChatWsProbe?.models}
+                probeResult={activeChatWsProbe}
+                isProbing={activeChatWsChecking}
                 compact
                 onUpdateConfig={onUpdateConfig}
-                onProbeModels={() =>
-                  void runWebserviceProbe(
-                    currentWsUrl,
-                    currentWsPlatform,
-                    currentWsSecretEnv,
-                    currentWsCustomPath,
-                  )
+                onSelectTargetKey={(k) =>
+                  setEditingScope(k === 'oneai' ? 'oneai' : 'webservice')
                 }
-                onOpenFullConfig={() => setPanelView('proxy')}
+                onProbeModels={() =>
+                  void runWebserviceProbeForTarget({
+                    key: activeChatConnector.key,
+                    savedConnectorId: activeChatConnector.savedConnector?.id,
+                    cacheKey: activeChatCacheKey,
+                    profile: activeChatConnector.profile,
+                  })
+                }
+                onOpenFullConfig={() => {
+                  setEditingScope(provider === 'oneai' ? 'oneai' : 'webservice');
+                  setPanelView('proxy');
+                }}
               />
               <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-200/70 dark:border-slate-800/80">
                 <span className="text-slate-500 dark:text-slate-400">Plataforma</span>
                 <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
-                  {currentWsPlatform === 'oneai'
-                    ? 'One AI (DeepSeek)'
-                    : WEBSERVICE_PLATFORM_PRESETS.find((p) => p.id === currentWsPlatform)?.label ||
-                      currentWsPlatform}
+                  {activeChatConnector.profile.platform === 'oneai'
+                    ? 'One AI (aislado)'
+                    : WEBSERVICE_PLATFORM_PRESETS.find(
+                        (p) => p.id === activeChatConnector.profile.platform,
+                      )?.label || activeChatConnector.profile.platform}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="text-slate-500 dark:text-slate-400 shrink-0">Endpoint</span>
-                <span className="font-mono text-slate-700 dark:text-slate-300 truncate" title={currentWsUrl}>
-                  {currentWsUrl}
+                <span
+                  className="font-mono text-slate-700 dark:text-slate-300 truncate"
+                  title={activeChatConnector.profile.baseUrl}
+                >
+                  {activeChatConnector.profile.baseUrl}
                 </span>
               </div>
-              {config.proxyEnabled && config.corporateProxyUrl && (
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-slate-500 dark:text-slate-400 shrink-0">Proxy</span>
-                  <span className="font-mono text-emerald-700 dark:text-emerald-400 truncate">
-                    {config.corporateProxyUrl}
-                  </span>
-                </div>
-              )}
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400 shrink-0">Red</span>
+                <span className="font-mono text-slate-600 dark:text-slate-300 truncate">
+                  {activeChatNetwork.proxyEnabled
+                    ? `Proxy: ${activeChatNetwork.proxyUrl || 'CORPORATE_PROXY_URL'}`
+                    : 'Directo (sin proxy)'}
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => setPanelView('proxy')}
+                onClick={() => {
+                  setEditingScope(provider === 'oneai' ? 'oneai' : 'webservice');
+                  setPanelView('proxy');
+                }}
                 className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 {provider === 'oneai'
-                  ? 'Probar y configurar One AI →'
-                  : 'Configurar Proxy y Webservices →'}
+                  ? 'Configurar One AI (aislado) →'
+                  : 'Configurar Webservice y red →'}
               </button>
             </div>
           ) : (
@@ -716,18 +876,23 @@ export function ControlPanel({
             <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
               <WebserviceModelSelector
                 config={config}
-                discoveredModels={wsProbe?.models}
-                probeResult={wsProbe}
-                isProbing={wsChecking}
+                targetKey={activeChatConnector.key}
+                savedConnectorId={activeChatConnector.savedConnector?.id}
+                discoveredModels={activeChatWsProbe?.models}
+                probeResult={activeChatWsProbe}
+                isProbing={activeChatWsChecking}
                 compact
                 onUpdateConfig={onUpdateConfig}
+                onSelectTargetKey={(k) =>
+                  setEditingScope(k === 'oneai' ? 'oneai' : 'webservice')
+                }
                 onProbeModels={() =>
-                  void runWebserviceProbe(
-                    currentWsUrl,
-                    currentWsPlatform,
-                    currentWsSecretEnv,
-                    currentWsCustomPath,
-                  )
+                  void runWebserviceProbeForTarget({
+                    key: activeChatConnector.key,
+                    savedConnectorId: activeChatConnector.savedConnector?.id,
+                    cacheKey: activeChatCacheKey,
+                    profile: activeChatConnector.profile,
+                  })
                 }
                 onOpenFullConfig={() => setPanelView('proxy')}
               />
@@ -1034,25 +1199,67 @@ export function ControlPanel({
 
       {panelView === 'proxy' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          {/* Universal API, Model & Platform Connector */}
+          {/* Universal API, Model & Platform Connector (Strictly Isolated Per Connector) */}
           <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Network className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  Conector Universal (APIs y Plataformas)
+                  Conector Universal (Aislado por API)
                 </h3>
               </div>
               {(config.aiProvider === 'webservice' || config.aiProvider === 'oneai') && (
                 <span className="font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
-                  Activo
+                  {config.aiProvider === 'oneai' ? 'One AI activo' : 'Webservice activo'}
                 </span>
               )}
             </div>
 
+            {/* Isolated Scope Switcher: One AI vs Webservice */}
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
+              <button
+                type="button"
+                onClick={() => setEditingScope('oneai')}
+                className={`rounded px-2 py-1 text-[11px] font-medium transition-colors truncate ${
+                  editingScope === 'oneai'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                One AI (independiente)
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingScope('webservice')}
+                className={`rounded px-2 py-1 text-[11px] font-medium transition-colors truncate ${
+                  editingScope === 'webservice'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                Webservice / Otras APIs
+              </button>
+            </div>
+
+            {editingConnector.savedConnector && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-900 dark:border-cyan-900/60 dark:bg-cyan-950/30 dark:text-cyan-200">
+                <span className="truncate">
+                  Perfil guardado: <strong>{editingConnector.savedConnector.name}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateConfig({ activeSavedConnectorId: '' })}
+                  className="text-[10px] font-medium underline hover:opacity-80 whitespace-nowrap shrink-0"
+                >
+                  Editar base
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
               {UNIVERSAL_PLATFORM_CATALOG.map((item) => {
                 const isSelected =
+                  !editingConnector.savedConnector &&
                   currentWsPlatform === item.platform &&
                   currentWsUrl.toLowerCase().includes(
                     item.defaultUrl.replace(/^https?:\/\//, '').split('/')[0].toLowerCase(),
@@ -1062,11 +1269,29 @@ export function ControlPanel({
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      const targetSlot = getConnectorConfig(config, item.platform);
+                      const sameUrl =
+                        targetSlot.baseUrl.replace(/\/+$/, '').toLowerCase() ===
+                        item.defaultUrl.replace(/\/+$/, '').toLowerCase();
+                      const patch = patchIsolatedConnector(
+                        config,
+                        item.platform,
+                        {
+                          baseUrl: item.defaultUrl,
+                          model: item.defaultModel,
+                          secretEnvVar: item.recommendedEnvVar,
+                          customPath: '',
+                          discoveredModels: sameUrl ? targetSlot.discoveredModels : [],
+                        },
+                        { syncLegacyMirrors: item.platform !== 'oneai' },
+                      );
+                      setEditingScope(item.platform === 'oneai' ? 'oneai' : 'webservice');
                       onUpdateConfig({
-                        webservicePlatform: item.platform,
-                        webserviceUrl: item.defaultUrl,
-                        webserviceModel: item.defaultModel,
-                        webserviceSecretEnvVar: item.recommendedEnvVar,
+                        ...patch,
+                        activeSavedConnectorId: '',
+                        ...(item.platform !== 'oneai'
+                          ? { webservicePlatform: item.platform }
+                          : {}),
                       });
                     }}
                     className={`rounded px-2 py-1 text-[11px] font-medium transition-colors truncate ${
@@ -1091,31 +1316,51 @@ export function ControlPanel({
               )?.description ||
                 WEBSERVICE_PLATFORM_PRESETS.find((p) => p.id === currentWsPlatform)
                   ?.description ||
-                'Conecta cualquier modelo, API compatible (OpenAI / Anthropic) o webservice REST.'}
+                'Conecta cualquier modelo o API sin alterar la configuración de otros conectores.'}
             </p>
 
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void runWebserviceProbe(
-                  currentWsUrl,
-                  currentWsPlatform,
-                  currentWsSecretEnv,
-                  currentWsCustomPath,
-                );
+                void runWebserviceProbeForTarget({
+                  key: editingConnector.key,
+                  savedConnectorId: editingConnector.savedConnector?.id,
+                  cacheKey: editingConnector.cacheKey,
+                  profile: editingConnector.profile,
+                });
               }}
               className="space-y-2"
             >
               <label className="block">
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Protocolo de API
+                  Protocolo de API (slot independiente)
                 </span>
                 <select
                   aria-label="Protocolo de API"
                   value={currentWsPlatform}
-                  onChange={(e) =>
-                    onUpdateConfig({ webservicePlatform: e.target.value as WebservicePlatform })
-                  }
+                  onChange={(e) => {
+                    const nextP = e.target.value as WebservicePlatform;
+                    if (editingConnector.savedConnector) {
+                      patchEditingConnector({ platform: nextP });
+                      return;
+                    }
+                    setEditingScope(nextP === 'oneai' ? 'oneai' : 'webservice');
+                    if (nextP === 'oneai') {
+                      onUpdateConfig({ activeSavedConnectorId: '' });
+                    } else {
+                      const patch = patchIsolatedConnector(
+                        config,
+                        nextP,
+                        {},
+                        { syncLegacyMirrors: true },
+                      );
+                      onUpdateConfig({
+                        ...patch,
+                        activeSavedConnectorId: '',
+                        webservicePlatform: nextP,
+                      });
+                    }
+                  }}
                   className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                 >
                   <option value="oneai">One AI (OpenAI /v1/chat/completions)</option>
@@ -1135,16 +1380,22 @@ export function ControlPanel({
                   <input
                     type="url"
                     value={currentWsUrl}
-                    onChange={(e) => onUpdateConfig({ webserviceUrl: e.target.value })}
-                    placeholder="https://api.oneaiapikey.com/v1"
+                    onChange={(e) => patchEditingConnector({ baseUrl: e.target.value })}
+                    placeholder={
+                      currentWsPlatform === 'oneai'
+                        ? 'https://api.oneaiapikey.com/v1'
+                        : 'https://api.openai.com/v1'
+                    }
                     className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                   />
                   <button
                     type="submit"
-                    disabled={wsChecking}
+                    disabled={editingWsChecking}
                     className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                   >
-                    <RefreshCw className={`h-3 w-3 ${wsChecking ? 'animate-spin' : ''}`} />
+                    <RefreshCw
+                      className={`h-3 w-3 ${editingWsChecking ? 'animate-spin' : ''}`}
+                    />
                     <span>Probar</span>
                   </button>
                 </div>
@@ -1158,7 +1409,9 @@ export function ControlPanel({
                   <input
                     type="text"
                     value={currentWsCustomPath}
-                    onChange={(e) => onUpdateConfig({ webserviceCustomPath: e.target.value })}
+                    onChange={(e) =>
+                      patchEditingConnector({ customPath: e.target.value })
+                    }
                     placeholder="/chat"
                     className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                   />
@@ -1168,18 +1421,23 @@ export function ControlPanel({
               <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
                 <WebserviceModelSelector
                   config={config}
-                  discoveredModels={wsProbe?.models}
-                  probeResult={wsProbe}
-                  isProbing={wsChecking}
+                  targetKey={editingConnector.key}
+                  savedConnectorId={editingConnector.savedConnector?.id}
+                  discoveredModels={editingWsProbe?.models}
+                  probeResult={editingWsProbe}
+                  isProbing={editingWsChecking}
                   compact={false}
                   onUpdateConfig={onUpdateConfig}
+                  onSelectTargetKey={(k) =>
+                    setEditingScope(k === 'oneai' ? 'oneai' : 'webservice')
+                  }
                   onProbeModels={() =>
-                    void runWebserviceProbe(
-                      currentWsUrl,
-                      currentWsPlatform,
-                      currentWsSecretEnv,
-                      currentWsCustomPath,
-                    )
+                    void runWebserviceProbeForTarget({
+                      key: editingConnector.key,
+                      savedConnectorId: editingConnector.savedConnector?.id,
+                      cacheKey: editingConnector.cacheKey,
+                      profile: editingConnector.profile,
+                    })
                   }
                 />
               </div>
@@ -1191,7 +1449,7 @@ export function ControlPanel({
                 <input
                   type="text"
                   value={currentWsModel}
-                  onChange={(e) => onUpdateConfig({ webserviceModel: e.target.value })}
+                  onChange={(e) => patchEditingConnector({ model: e.target.value })}
                   placeholder={ONEAI_PRESET.defaultModel}
                   className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                 />
@@ -1199,28 +1457,31 @@ export function ControlPanel({
 
               <label className="block">
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Variable de clave en Settings &gt; Secrets (nombre)
+                  Variable de clave en Settings &gt; Secrets (solo este conector)
                 </span>
                 <div className="mt-1 flex items-center gap-1.5">
                   <select
                     aria-label="Seleccionar variable secreta"
                     value={
-                      SECRET_ENV_VAR_SUGGESTIONS.includes(
-                        currentWsSecretEnv as (typeof SECRET_ENV_VAR_SUGGESTIONS)[number],
-                      )
-                        ? currentWsSecretEnv
-                        : currentWsSecretEnv
-                          ? '__custom__'
-                          : ''
+                      currentWsSecretEnv === 'NONE'
+                        ? 'NONE'
+                        : SECRET_ENV_VAR_SUGGESTIONS.includes(
+                              currentWsSecretEnv as (typeof SECRET_ENV_VAR_SUGGESTIONS)[number],
+                            )
+                          ? currentWsSecretEnv
+                          : currentWsSecretEnv
+                            ? '__custom__'
+                            : ''
                     }
                     onChange={(e) => {
                       const val = e.target.value;
                       if (val === '__custom__') return;
-                      onUpdateConfig({ webserviceSecretEnvVar: val });
+                      patchEditingConnector({ secretEnvVar: val });
                     }}
                     className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                   >
-                    <option value="">Automático</option>
+                    <option value="">Auto por dominio</option>
+                    <option value="NONE">Sin API key (NONE)</option>
                     {SECRET_ENV_VAR_SUGGESTIONS.map((envName) => (
                       <option key={envName} value={envName}>
                         {envName}
@@ -1232,8 +1493,8 @@ export function ControlPanel({
                     type="text"
                     value={currentWsSecretEnv}
                     onChange={(e) =>
-                      onUpdateConfig({
-                        webserviceSecretEnvVar: e.target.value
+                      patchEditingConnector({
+                        secretEnvVar: e.target.value
                           .toUpperCase()
                           .replace(/[^A-Z0-9_]/g, ''),
                       })
@@ -1243,36 +1504,56 @@ export function ControlPanel({
                   />
                 </div>
               </label>
+
+              {/* Isolated per-connector Proxy & Headers */}
+              <ConnectorNetworkEditor
+                title={`Red y cabeceras · ${editingConnector.savedConnector?.name || currentWsPlatform}`}
+                proxyMode={editingConnector.profile.proxyMode || 'inherit'}
+                proxyUrl={editingConnector.profile.proxyUrl || ''}
+                headers={editingConnector.profile.headers || []}
+                globalProxyEnabled={Boolean(config.proxyEnabled)}
+                globalProxyUrl={config.corporateProxyUrl}
+                defaultSecretEnv={
+                  currentWsSecretEnv && currentWsSecretEnv !== 'NONE'
+                    ? currentWsSecretEnv
+                    : currentWsPlatform === 'oneai'
+                      ? 'ONEAI_API_KEY'
+                      : currentWsPlatform === 'anthropic'
+                        ? 'ANTHROPIC_API_KEY'
+                        : 'WEBSERVICE_API_KEY'
+                }
+                onChange={(netPatch) => patchEditingConnector(netPatch)}
+              />
             </form>
 
-            {wsProbe && (
+            {editingWsProbe && (
               <div
                 className={`rounded-lg border p-2 text-[11px] ${
-                  wsProbe.ok
+                  editingWsProbe.ok
                     ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200'
                     : 'border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 font-medium">
                   <span>
-                    {wsProbe.ok
-                      ? `Conectado · ${wsProbe.models.length} modelo(s)${wsProbe.proxyActive ? ' · Proxy' : ''}`
+                    {editingWsProbe.ok
+                      ? `Conectado · ${editingWsProbe.models.length} modelo(s)${editingWsProbe.proxyActive ? ' · Proxy' : ''}`
                       : 'Error al conectar plataforma'}
                   </span>
-                  <span className="font-mono tabular-nums">{wsProbe.latencyMs} ms</span>
+                  <span className="font-mono tabular-nums">{editingWsProbe.latencyMs} ms</span>
                 </div>
-                <p className="mt-1 text-[10px] opacity-85 truncate" title={wsProbe.endpoint}>
-                  Ruta: <span className="font-mono">{wsProbe.endpoint}</span>
+                <p className="mt-1 text-[10px] opacity-85 truncate" title={editingWsProbe.endpoint}>
+                  Ruta: <span className="font-mono">{editingWsProbe.endpoint}</span>
                 </p>
-                {wsProbe.hasApiKey !== undefined && (
+                {editingWsProbe.hasApiKey !== undefined && (
                   <p className="mt-0.5 text-[10px] opacity-85">
-                    {wsProbe.hasApiKey
-                      ? `Clave activa (${wsProbe.secretSource || 'servidor'}).`
-                      : 'Sin clave detectada en el servidor (define ONEAI_API_KEY o WEBSERVICE_API_KEY en Settings > Secrets).'}
+                    {editingWsProbe.hasApiKey
+                      ? `Clave activa (${editingWsProbe.secretSource || 'servidor'}).`
+                      : `Sin clave detectada (${editingWsProbe.secretSource || currentWsSecretEnv || 'Settings > Secrets'}).`}
                   </p>
                 )}
-                {!wsProbe.ok && wsProbe.error && (
-                  <p className="mt-1 opacity-90">{wsProbe.error}</p>
+                {!editingWsProbe.ok && editingWsProbe.error && (
+                  <p className="mt-1 opacity-90">{editingWsProbe.error}</p>
                 )}
               </div>
             )}
@@ -1281,30 +1562,46 @@ export function ControlPanel({
               type="button"
               onClick={() =>
                 onUpdateConfig({
-                  aiProvider: currentWsPlatform === 'oneai' ? 'oneai' : 'webservice',
+                  aiProvider: editingScope === 'oneai' ? 'oneai' : 'webservice',
+                  ...(editingConnector.savedConnector
+                    ? { activeSavedConnectorId: editingConnector.savedConnector.id }
+                    : {
+                        activeSavedConnectorId: '',
+                        ...(editingConnector.key !== 'oneai'
+                          ? { webservicePlatform: editingConnector.key }
+                          : {}),
+                      }),
                 })
               }
               className={`w-full rounded-md px-3 py-2 text-xs font-medium transition-colors ${
-                config.aiProvider === 'webservice' ||
-                (config.aiProvider === 'oneai' && currentWsPlatform === 'oneai')
+                (config.aiProvider === 'oneai' && editingScope === 'oneai') ||
+                (config.aiProvider === 'webservice' &&
+                  editingScope === 'webservice' &&
+                  (editingConnector.savedConnector
+                    ? config.activeSavedConnectorId === editingConnector.savedConnector.id
+                    : !config.activeSavedConnectorId))
                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500'
               }`}
             >
-              {config.aiProvider === 'webservice' ||
-              (config.aiProvider === 'oneai' && currentWsPlatform === 'oneai')
-                ? 'Plataforma activa en el chat'
-                : 'Usar esta plataforma en el chat'}
+              {(config.aiProvider === 'oneai' && editingScope === 'oneai') ||
+              (config.aiProvider === 'webservice' &&
+                editingScope === 'webservice' &&
+                (editingConnector.savedConnector
+                  ? config.activeSavedConnectorId === editingConnector.savedConnector.id
+                  : !config.activeSavedConnectorId))
+                ? 'Conector activo en el chat'
+                : 'Usar este conector en el chat'}
             </button>
 
-            {/* Save reusable platform connector */}
+            {/* Save independent reusable platform connector */}
             <div className="border-t border-slate-200/80 pt-2.5 space-y-2 dark:border-slate-800">
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={connectorNameDraft}
                   onChange={(e) => setConnectorNameDraft(e.target.value)}
-                  placeholder="Nombre (ej. VegaArtAgent)"
+                  placeholder="Nombre de perfil independiente (ej. Claude Prod)"
                   className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                 />
                 <button
@@ -1317,73 +1614,93 @@ export function ControlPanel({
                       model: currentWsModel,
                       secretEnvVar: currentWsSecretEnv || undefined,
                       customPath: currentWsCustomPath || undefined,
+                      discoveredModels: editingConnector.profile.discoveredModels,
+                      proxyMode: editingConnector.profile.proxyMode,
+                      proxyUrl: editingConnector.profile.proxyUrl,
+                      headers: editingConnector.profile.headers,
                     });
                     onUpdateConfig({
-                      savedConnectors: [created, ...savedConnectors].slice(0, 12),
+                      savedConnectors: [created, ...savedConnectors].slice(0, 15),
+                      activeSavedConnectorId: created.id,
+                      aiProvider:
+                        created.platform === 'oneai' ? 'oneai' : 'webservice',
                     });
+                    setEditingScope(created.platform === 'oneai' ? 'oneai' : 'webservice');
                     setConnectorNameDraft('');
                   }}
                   className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
-                  Guardar
+                  Guardar perfil
                 </button>
               </div>
 
               {savedConnectors.length > 0 && (
-                <div className="space-y-1 max-h-32 overflow-y-auto">
-                  {savedConnectors.map((conn) => (
-                    <div
-                      key={conn.id}
-                      className="flex items-center justify-between gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-950"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onUpdateConfig({
-                            aiProvider: conn.platform === 'oneai' ? 'oneai' : 'webservice',
-                            webservicePlatform: conn.platform,
-                            webserviceUrl: conn.baseUrl,
-                            webserviceModel: conn.model,
-                            webserviceSecretEnvVar: conn.secretEnvVar || '',
-                            webserviceCustomPath: conn.customPath || '',
-                          });
-                          void runWebserviceProbe(
-                            conn.baseUrl,
-                            conn.platform,
-                            conn.secretEnvVar || '',
-                            conn.customPath || '',
-                          );
-                        }}
-                        className="min-w-0 flex-1 text-left truncate text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-cyan-400"
+                <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {savedConnectors.map((conn) => {
+                    const isActiveSaved = config.activeSavedConnectorId === conn.id;
+                    return (
+                      <div
+                        key={conn.id}
+                        className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+                          isActiveSaved
+                            ? 'border-blue-500 bg-blue-50/70 dark:border-cyan-500 dark:bg-cyan-950/30'
+                            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950'
+                        }`}
                       >
-                        <span className="font-medium">{conn.name}</span>{' '}
-                        <span className="font-mono text-[10px] text-slate-400">
-                          · {conn.model}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Eliminar ${conn.name}`}
-                        onClick={() =>
-                          onUpdateConfig({
-                            savedConnectors: savedConnectors.filter((c) => c.id !== conn.id),
-                          })
-                        }
-                        className="rounded p-0.5 text-slate-400 hover:text-rose-600"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const scope =
+                              conn.platform === 'oneai' ? 'oneai' : 'webservice';
+                            setEditingScope(scope);
+                            onUpdateConfig({
+                              aiProvider: scope,
+                              activeSavedConnectorId: conn.id,
+                              ...(conn.platform !== 'oneai'
+                                ? { webservicePlatform: conn.platform }
+                                : {}),
+                            });
+                            void runWebserviceProbeForTarget({
+                              key: conn.platform,
+                              savedConnectorId: conn.id,
+                              cacheKey: `saved:${conn.id}`,
+                              profile: savedProfileToIsolated(conn),
+                            });
+                          }}
+                          className="min-w-0 flex-1 text-left truncate text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-cyan-400"
+                        >
+                          <span className="font-medium">{conn.name}</span>{' '}
+                          <span className="font-mono text-[10px] text-slate-400">
+                            · {conn.model}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Eliminar ${conn.name}`}
+                          onClick={() =>
+                            onUpdateConfig({
+                              savedConnectors: savedConnectors.filter((c) => c.id !== conn.id),
+                              ...(config.activeSavedConnectorId === conn.id
+                                ? { activeSavedConnectorId: '' }
+                                : {}),
+                            })
+                          }
+                          className="rounded p-0.5 text-slate-400 hover:text-rose-600"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
 
             <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Guarda tu API key en <strong>Settings &gt; Secrets</strong> (ej.{' '}
+              Guarda cada API key en <strong>Settings &gt; Secrets</strong> (ej.{' '}
               <code className="font-mono">ONEAI_API_KEY</code>,{' '}
-              <code className="font-mono">ONEAIAPIKEY_API_KEY</code> o{' '}
-              <code className="font-mono">WEBSERVICE_API_KEY</code>). El servidor la añade de forma segura sin exponerla al navegador.
+              <code className="font-mono">OPENAI_API_KEY</code>,{' '}
+              <code className="font-mono">ANTHROPIC_API_KEY</code>). Cada conector lee únicamente su propia clave sin mezclarse con los demás.
             </p>
 
             {/* Live Integration Snippet */}
@@ -1466,7 +1783,7 @@ export function ControlPanel({
               <div className="flex items-center gap-2">
                 <Server className="h-4 w-4 text-blue-600 dark:text-cyan-400" />
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Servidor Ollama local
+                  Servidor Ollama (aislado)
                 </h3>
               </div>
               <span
@@ -1529,7 +1846,7 @@ export function ControlPanel({
                 {[
                   { url: 'http://localhost:11434', label: 'localhost:11434 (Gratis)' },
                   { url: 'http://127.0.0.1:11434', label: '127.0.0.1:11434 (Gratis)' },
-                  { url: 'https://ollama.com/api', label: 'ollama.com (Cloud/Pago)' },
+                  { url: 'https://ollama.com', label: 'ollama.com (Cloud/Pago)' },
                 ].map((preset) => (
                   <button
                     key={preset.url}
@@ -1579,6 +1896,77 @@ export function ControlPanel({
                   ))}
                 </div>
               </div>
+
+              <label className="block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Variable secreta para Ollama (aislada)
+                </span>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <select
+                    aria-label="Variable secreta de Ollama"
+                    value={
+                      effectiveOllama.secretEnvVar === 'OLLAMA_API_KEY'
+                        ? 'OLLAMA_API_KEY'
+                        : effectiveOllama.secretEnvVar === 'NONE'
+                          ? 'NONE'
+                          : effectiveOllama.secretEnvVar
+                            ? '__custom__'
+                            : 'OLLAMA_API_KEY'
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') return;
+                      onUpdateConfig({ ollamaSecretEnvVar: val });
+                    }}
+                    className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="OLLAMA_API_KEY">OLLAMA_API_KEY</option>
+                    <option value="NONE">Sin API key (local)</option>
+                    <option value="__custom__">Personalizada...</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={effectiveOllama.secretEnvVar}
+                    onChange={(e) =>
+                      onUpdateConfig({
+                        ollamaSecretEnvVar: e.target.value
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9_]/g, ''),
+                      })
+                    }
+                    placeholder="OLLAMA_API_KEY"
+                    className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              </label>
+
+              <ConnectorNetworkEditor
+                title="Red y cabeceras aisladas (solo Ollama)"
+                proxyMode={effectiveOllama.proxyMode}
+                proxyUrl={effectiveOllama.proxyUrl}
+                headers={effectiveOllama.headers}
+                globalProxyEnabled={Boolean(config.proxyEnabled)}
+                globalProxyUrl={config.corporateProxyUrl}
+                defaultSecretEnv={
+                  effectiveOllama.secretEnvVar &&
+                  effectiveOllama.secretEnvVar !== 'NONE'
+                    ? effectiveOllama.secretEnvVar
+                    : 'OLLAMA_API_KEY'
+                }
+                onChange={(netPatch) =>
+                  onUpdateConfig({
+                    ...(netPatch.proxyMode !== undefined
+                      ? { ollamaProxyMode: netPatch.proxyMode }
+                      : {}),
+                    ...(netPatch.proxyUrl !== undefined
+                      ? { ollamaProxyUrl: netPatch.proxyUrl }
+                      : {}),
+                    ...(netPatch.headers !== undefined
+                      ? { ollamaHeaders: netPatch.headers }
+                      : {}),
+                  })
+                }
+              />
             </form>
 
             {/* Live Connection Diagnostics */}

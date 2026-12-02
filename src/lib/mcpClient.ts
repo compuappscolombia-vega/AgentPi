@@ -45,6 +45,28 @@ export interface McpServerPreset {
 
 export const MCP_SERVER_CATALOG: McpServerPreset[] = [
   {
+    id: 'frameo-mcp-official',
+    name: 'Frameo AI MCP Oficial (HTTP · OAuth)',
+    serverUrl: 'https://mcp.frameo.ai/mcp',
+    transport: 'streamable-http',
+    authMode: 'bearer',
+    secretEnvVar: 'FRAMEO_API_KEY',
+    category: 'remote',
+    description:
+      'Servidor MCP oficial de Frameo AI (gemini mcp add --transport http frameo https://mcp.frameo.ai/mcp). Soporta OAuth 2.1 PKCE o token Bearer.',
+  },
+  {
+    id: 'frameo-mcp',
+    name: 'Frameo AI MCP (Puente Directo API Key)',
+    serverUrl: 'builtin://frameo',
+    transport: 'streamable-http',
+    authMode: 'bearer',
+    secretEnvVar: 'FRAMEO_API_KEY',
+    category: 'remote',
+    description:
+      'Puente MCP directo contra https://api.frameo.ai/v1 usando tu FRAMEO_API_KEY de Settings > Secrets. Descubre modelos, skills y tools sin quemar valores.',
+  },
+  {
     id: 'hf-mcp',
     name: 'Hugging Face MCP Oficial',
     serverUrl: 'https://huggingface.co/mcp',
@@ -114,6 +136,9 @@ export interface McpConnectResult {
   tools: McpToolDefinition[];
   resources: McpResourceDefinition[];
   latencyMs?: number;
+  requiresOAuth?: boolean;
+  resourceMetadataUrl?: string;
+  oauthConnected?: boolean;
   error?: string;
 }
 
@@ -133,6 +158,8 @@ export interface McpCallResult {
   assets: McpExtractedAsset[];
   rawContent?: unknown[];
   latencyMs?: number;
+  requiresOAuth?: boolean;
+  resourceMetadataUrl?: string;
   error?: string;
 }
 
@@ -147,6 +174,128 @@ const ALLOWED_STDIO_EXECUTABLES = new Set([
   'bun',
   'docker',
 ]);
+
+export interface ParsedMcpCliCommand {
+  name: string;
+  transport: McpTransportType;
+  serverUrl: string;
+  command?: string;
+  authMode: MediaAuthMode;
+  secretEnvVar: string;
+}
+
+export function parseMcpCliCommand(rawInput: string): ParsedMcpCliCommand | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+  // Matches: gemini mcp add ..., claude mcp add ..., mcp add ...
+  const prefixMatch = /^(?:(?:gemini|claude|codex|cursor|npx)\s+)?mcp\s+add\s+(.+)$/i.exec(
+    trimmed,
+  );
+  if (!prefixMatch) return null;
+
+  const rest = prefixMatch[1].trim();
+  const tokens: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (cur) {
+        tokens.push(cur);
+        cur = '';
+      }
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) tokens.push(cur);
+  if (tokens.length < 2) return null;
+
+  let transport: McpTransportType = 'auto';
+  const positional: string[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === '--') {
+      positional.push(...tokens.slice(i + 1));
+      break;
+    }
+    if (t === '--transport' || t === '-t') {
+      const val = (tokens[i + 1] || '').toLowerCase();
+      i++;
+      if (val === 'http' || val === 'streamable-http' || val === 'streamable_http') {
+        transport = 'streamable-http';
+      } else if (val === 'sse') {
+        transport = 'sse';
+      } else if (val === 'stdio') {
+        transport = 'stdio';
+      }
+      continue;
+    }
+    if (t.startsWith('--transport=')) {
+      const val = t.slice('--transport='.length).toLowerCase();
+      if (val === 'http' || val === 'streamable-http' || val === 'streamable_http') {
+        transport = 'streamable-http';
+      } else if (val === 'sse') {
+        transport = 'sse';
+      } else if (val === 'stdio') {
+        transport = 'stdio';
+      }
+      continue;
+    }
+    if (t === '--scope' || t === '-s' || t === '--header' || t === '-H' || t === '--env' || t === '-e') {
+      i++;
+      continue;
+    }
+    if (t.startsWith('-')) {
+      continue;
+    }
+    positional.push(t);
+  }
+
+  if (positional.length < 2) return null;
+  const name = positional[0];
+  const targetTokens = positional.slice(1);
+  const targetJoined = targetTokens.join(' ').trim();
+  if (!name || !targetJoined) return null;
+
+  if (/^https?:\/\//i.test(targetJoined)) {
+    const finalTransport =
+      transport === 'auto'
+        ? targetJoined.toLowerCase().includes('/sse')
+          ? 'sse'
+          : 'streamable-http'
+        : transport;
+    const isFrameo = /(?:^|\.)frameo\.ai$/i.test((() => {
+      try {
+        return new URL(targetJoined).hostname;
+      } catch {
+        return '';
+      }
+    })());
+    return {
+      name,
+      transport: finalTransport,
+      serverUrl: targetJoined.replace(/\/+$/, ''),
+      authMode: isFrameo ? 'bearer' : 'none',
+      secretEnvVar: isFrameo ? 'FRAMEO_API_KEY' : 'NONE',
+    };
+  }
+
+  return {
+    name,
+    transport: 'stdio',
+    serverUrl: targetJoined,
+    command: targetJoined,
+    authMode: 'none',
+    secretEnvVar: 'NONE',
+  };
+}
 
 export function validateMcpInputClient(
   rawInput: string,
@@ -164,6 +313,14 @@ export function validateMcpInputClient(
         transport === 'stdio'
           ? 'Ingresa el comando para iniciar el servidor MCP (ej. npx -y @modelcontextprotocol/server-everything).'
           : 'Ingresa la URL del servidor MCP.',
+    };
+  }
+
+  const parsedCli = parseMcpCliCommand(trimmed);
+  if (parsedCli) {
+    return {
+      valid: true,
+      hint: `Comando CLI detectado: "${parsedCli.name}" (${parsedCli.transport}) → ${parsedCli.serverUrl}`,
     };
   }
 
@@ -202,17 +359,29 @@ export function validateMcpInputClient(
     };
   }
 
+  const lowerTrimmed = trimmed.toLowerCase().replace(/\/+$/, '');
+  if (
+    lowerTrimmed === 'builtin://frameo' ||
+    lowerTrimmed === 'frameo://mcp' ||
+    lowerTrimmed === '/api/mcp/frameo'
+  ) {
+    return {
+      valid: true,
+      hint: 'Puente MCP integrado de Frameo AI (usa FRAMEO_API_KEY desde Settings > Secrets).',
+    };
+  }
+
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return { valid: false, message: 'La URL MCP debe comenzar con http:// o https://.' };
+      return { valid: false, message: 'La URL MCP debe comenzar con http://, https:// o builtin://frameo.' };
     }
     if (parsed.username || parsed.password) {
       return { valid: false, message: 'No incluyas credenciales en la URL.' };
     }
     return { valid: true };
   } catch {
-    return { valid: false, message: 'URL MCP no válida (ej. https://servidor.com/mcp).' };
+    return { valid: false, message: 'URL MCP no válida (ej. https://servidor.com/mcp o builtin://frameo).' };
   }
 }
 
@@ -264,6 +433,63 @@ export async function callMcpTool(params: {
     body: JSON.stringify(params),
   });
   return (await res.json()) as McpCallResult;
+}
+
+export async function startMcpOAuth(params: {
+  serverUrl: string;
+  resourceMetadataUrl?: string;
+  proxyEnabled?: boolean;
+  proxyUrl?: string;
+  customHeaderName?: string;
+  customHeaderValue?: string;
+  customHeaders?: ProxyAuthHeader[];
+}): Promise<{
+  ok: boolean;
+  authUrl?: string;
+  redirectUri?: string;
+  serverUrl?: string;
+  scopes?: string[];
+  error?: string;
+}> {
+  const res = await fetch('/api/mcp/oauth/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...params,
+      appOrigin: window.location.origin,
+    }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    authUrl?: string;
+    redirectUri?: string;
+    serverUrl?: string;
+    scopes?: string[];
+    error?: string;
+  };
+}
+
+export async function getMcpOAuthStatus(serverUrl: string): Promise<{
+  ok: boolean;
+  connected: boolean;
+  expiresAt?: number;
+}> {
+  const res = await fetch(
+    `/api/mcp/oauth/status?serverUrl=${encodeURIComponent(serverUrl)}`,
+  );
+  return (await res.json()) as {
+    ok: boolean;
+    connected: boolean;
+    expiresAt?: number;
+  };
+}
+
+export async function logoutMcpOAuth(serverUrl: string): Promise<void> {
+  await fetch('/api/mcp/oauth/logout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serverUrl }),
+  });
 }
 
 export function createMcpServerProfile(input: {

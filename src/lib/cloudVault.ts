@@ -121,11 +121,79 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
 
   const vis = cfg.visibleWidgets || DEFAULT_CONFIG.visibleWidgets;
 
+  const sanitizeHeadersList = (list: unknown) =>
+    Array.isArray(list)
+      ? list.slice(0, 12).map((hdr) => {
+          const item = (hdr || {}) as Record<string, unknown>;
+          const cleanName = clampString(item.name || '', 80);
+          const isSensitive = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token)$/i.test(
+            cleanName.trim(),
+          );
+          return {
+            id: clampString(item.id || '', 80),
+            name: cleanName,
+            value:
+              item.isSecretRef || isSensitive ? '' : clampString(item.value || '', 300),
+            isSecretRef: Boolean(item.isSecretRef),
+            secretEnvVar: clampString(item.secretEnvVar || '', 80),
+            secretPrefix: clampString(item.secretPrefix || '', 32),
+            enabled: Boolean(item.enabled),
+          };
+        })
+      : [];
+
+  const normalizeProxyMode = (m: unknown) =>
+    m === 'direct' || m === 'custom' ? m : 'inherit';
+
+  const sanitizedConnectorProfiles: Record<string, unknown> = {};
+  if (cfg.connectorProfilesByKey && typeof cfg.connectorProfilesByKey === 'object') {
+    for (const [k, rawProf] of Object.entries(cfg.connectorProfilesByKey).slice(0, 10)) {
+      if (!rawProf || typeof rawProf !== 'object') continue;
+      const safeKey = clampString(k, 40);
+      sanitizedConnectorProfiles[safeKey] = {
+        platform:
+          rawProf.platform === 'oneai' ||
+          rawProf.platform === 'anthropic' ||
+          rawProf.platform === 'lmstudio' ||
+          rawProf.platform === 'openwebui' ||
+          rawProf.platform === 'custom-rest'
+            ? rawProf.platform
+            : 'openai-compat',
+        baseUrl: clampString(rawProf.baseUrl || '', 300),
+        model: clampString(rawProf.model || '', 160),
+        secretEnvVar: clampString(rawProf.secretEnvVar || '', 80),
+        customPath: clampString(rawProf.customPath || '', 160),
+        discoveredModels: Array.isArray(rawProf.discoveredModels)
+          ? rawProf.discoveredModels
+              .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+              .slice(0, 60)
+              .map((m) => clampString(m, 160))
+          : [],
+        proxyMode: normalizeProxyMode(rawProf.proxyMode),
+        proxyUrl: clampString(rawProf.proxyUrl || '', 300),
+        headers: sanitizeHeadersList(rawProf.headers),
+      };
+    }
+  }
+
   return {
     aiProvider,
     ollamaConnectionMode,
     ollamaUrl: clampString(cfg.ollamaUrl || DEFAULT_CONFIG.ollamaUrl, 300),
     ollamaModel: clampString(cfg.ollamaModel || DEFAULT_CONFIG.ollamaModel, 160),
+    ollamaSecretEnvVar: clampString(cfg.ollamaSecretEnvVar ?? 'OLLAMA_API_KEY', 80),
+    ollamaProxyMode:
+      cfg.ollamaProxyMode === 'inherit' || cfg.ollamaProxyMode === 'custom'
+        ? cfg.ollamaProxyMode
+        : 'direct',
+    ollamaProxyUrl: clampString(cfg.ollamaProxyUrl || '', 300),
+    ollamaHeaders: sanitizeHeadersList(cfg.ollamaHeaders),
+    ollamaDiscoveredModels: Array.isArray(cfg.ollamaDiscoveredModels)
+      ? cfg.ollamaDiscoveredModels
+          .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+          .slice(0, 60)
+          .map((m) => clampString(m, 160))
+      : [],
     proxyEnabled: Boolean(cfg.proxyEnabled),
     corporateProxyUrl: clampString(cfg.corporateProxyUrl || '', 300),
     webservicePlatform,
@@ -149,9 +217,20 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
           model: clampString(conn.model || '', 160),
           secretEnvVar: clampString(conn.secretEnvVar || '', 80),
           customPath: clampString(conn.customPath || '', 160),
+          discoveredModels: Array.isArray(conn.discoveredModels)
+            ? conn.discoveredModels
+                .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+                .slice(0, 60)
+                .map((m) => clampString(m, 160))
+            : [],
+          proxyMode: normalizeProxyMode(conn.proxyMode),
+          proxyUrl: clampString(conn.proxyUrl || '', 300),
+          headers: sanitizeHeadersList(conn.headers),
           createdAt: Number(conn.createdAt || Date.now()),
         }))
       : [],
+    activeSavedConnectorId: clampString(cfg.activeSavedConnectorId || '', 80),
+    connectorProfilesByKey: sanitizedConnectorProfiles,
     discoveredWebserviceModels: Array.isArray(cfg.discoveredWebserviceModels)
       ? cfg.discoveredWebserviceModels
           .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
@@ -197,23 +276,7 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
           createdAt: Number(srv.createdAt || Date.now()),
         }))
       : [],
-    proxyAuthHeaders: Array.isArray(cfg.proxyAuthHeaders)
-      ? cfg.proxyAuthHeaders.slice(0, 12).map((hdr) => {
-          const cleanName = clampString(hdr.name || '', 80);
-          const isSensitive = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token)$/i.test(
-            cleanName.trim(),
-          );
-          return {
-            id: clampString(hdr.id || '', 80),
-            name: cleanName,
-            value: hdr.isSecretRef || isSensitive ? '' : clampString(hdr.value || '', 300),
-            isSecretRef: Boolean(hdr.isSecretRef),
-            secretEnvVar: clampString(hdr.secretEnvVar || '', 80),
-            secretPrefix: clampString(hdr.secretPrefix || '', 32),
-            enabled: Boolean(hdr.enabled),
-          };
-        })
-      : [],
+    proxyAuthHeaders: sanitizeHeadersList(cfg.proxyAuthHeaders),
     webserviceHeaderName: clampString(cfg.webserviceHeaderName || '', 80),
     webserviceHeaderValue: clampString(cfg.webserviceHeaderValue || '', 300),
     reasoningMode,

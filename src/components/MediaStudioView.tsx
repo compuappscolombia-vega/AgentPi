@@ -31,6 +31,9 @@ import {
   callMcpTool,
   connectMcpServer,
   createMcpServerProfile,
+  logoutMcpOAuth,
+  parseMcpCliCommand,
+  startMcpOAuth,
   validateMcpInputClient,
   type McpCallResult,
   type McpConnectResult,
@@ -45,6 +48,7 @@ import {
   createMediaGalleryItem,
   encodeImagesToGif,
   encodeVideoToGif,
+  fetchFrameoModelsViaBackend,
   generateMediaViaBackend,
   importMediaUrlViaBackend,
   inspectExternalWebPlatform,
@@ -53,6 +57,7 @@ import {
   processImageToSticker,
   renderStoryboardToVideo,
   runGradioSpace,
+  type FrameoModelInfo,
   type GifMotionEffect,
   type GradioEndpointInfo,
 } from '../lib/mediaStudioEngine';
@@ -118,22 +123,33 @@ export function MediaStudioView({
   const [studioTab, setStudioTab] = useState<StudioTab>('generate');
 
   // --- Mode A: Universal Generator ---
+  const initialEngine = config.activeMediaEngine || 'pollinations';
+  const initialPreset =
+    MEDIA_ENGINE_CATALOG.find((item) => item.engine === initialEngine) || MEDIA_ENGINE_CATALOG[0];
   const [targetKind, setTargetKind] = useState<MediaKind>('image');
-  const [engine, setEngine] = useState<MediaEngineType>(
-    config.activeMediaEngine || 'pollinations',
-  );
-  const [endpointUrl, setEndpointUrl] = useState('https://image.pollinations.ai');
-  const [model, setModel] = useState('flux');
-  const [secretEnvVar, setSecretEnvVar] = useState('NONE');
-  const [authMode, setAuthMode] = useState<MediaAuthMode>('none');
+  const [engine, setEngine] = useState<MediaEngineType>(initialPreset.engine);
+  const [endpointUrl, setEndpointUrl] = useState(initialPreset.defaultUrl);
+  const [model, setModel] = useState(initialPreset.defaultModel);
+  const [secretEnvVar, setSecretEnvVar] = useState(initialPreset.defaultSecretEnvVar);
+  const [authMode, setAuthMode] = useState<MediaAuthMode>(initialPreset.defaultAuthMode);
   const [bodyTemplate, setBodyTemplate] = useState(
     '{\n  "model": "{{model}}",\n  "prompt": "{{prompt}}",\n  "aspect_ratio": "{{aspectRatio}}"\n}',
   );
   const [outputPathHint, setOutputPathHint] = useState('');
   const [prompt, setPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState('');
-  const [aspectRatio, setAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3' | '3:4'>('1:1');
+  const [aspectRatio, setAspectRatio] = useState<string>('1:1');
   const [durationSec, setDurationSec] = useState(5);
+  const [frameoDurationSec, setFrameoDurationSec] = useState<string>('');
+  const [frameoResolution, setFrameoResolution] = useState<string>('');
+  const [frameoGenerateAudio, setFrameoGenerateAudio] = useState<boolean>(false);
+  const [frameoModels, setFrameoModels] = useState<FrameoModelInfo[]>([]);
+  const [frameoSkills, setFrameoSkills] = useState<unknown[]>([]);
+  const [frameoTools, setFrameoTools] = useState<unknown[]>([]);
+  const [frameoModelSearch, setFrameoModelSearch] = useState('');
+  const [frameoNotice, setFrameoNotice] = useState<string | null>(null);
+  const [loadingFrameoModels, setLoadingFrameoModels] = useState(false);
+  const frameoAutoAttemptedRef = useRef(false);
   const [gifEffectOnGen, setGifEffectOnGen] = useState<GifMotionEffect>('zoom-in');
   const [autoStickerCutout, setAutoStickerCutout] = useState(true);
   const [referenceImageUrl, setReferenceImageUrl] = useState('');
@@ -220,6 +236,11 @@ export function MediaStudioView({
   const [mcpConnecting, setMcpConnecting] = useState(false);
   const [mcpConnectResult, setMcpConnectResult] = useState<McpConnectResult | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
+  const [mcpOAuthChallenge, setMcpOAuthChallenge] = useState<{
+    serverUrl: string;
+    resourceMetadataUrl?: string;
+  } | null>(null);
+  const [mcpStartingOAuth, setMcpStartingOAuth] = useState(false);
   const [mcpToolSearch, setMcpToolSearch] = useState('');
   const [mcpSelectedToolName, setMcpSelectedToolName] = useState('');
   const [mcpToolArgs, setMcpToolArgs] = useState<Record<string, unknown>>({});
@@ -260,17 +281,76 @@ export function MediaStudioView({
     );
   }, [mcpConnectResult, mcpToolSearch]);
 
+  const selectedFrameoModel = useMemo<FrameoModelInfo | null>(
+    () => frameoModels.find((fm) => fm.id === model.trim()) || null,
+    [frameoModels, model],
+  );
+
+  const filteredFrameoModels = useMemo(() => {
+    const q = frameoModelSearch.trim().toLowerCase();
+    if (!q) return frameoModels;
+    return frameoModels.filter((fm) => {
+      const haystack = [
+        fm.id,
+        fm.name || '',
+        fm.description || '',
+        fm.type || '',
+        ...(fm.skills || []),
+        ...(fm.tools || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [frameoModels, frameoModelSearch]);
+
   useEffect(() => {
     return () => {
       pollAbortRef.current = true;
     };
   }, []);
 
+  const applyFrameoModelSelection = (fm: FrameoModelInfo) => {
+    setModel(fm.id);
+    if (fm.resolutions && fm.resolutions.length > 0) {
+      if (!frameoResolution || !fm.resolutions.includes(frameoResolution)) {
+        setFrameoResolution(fm.resolutions[0]);
+      }
+    } else {
+      setFrameoResolution('');
+    }
+    if (fm.aspect_ratios && fm.aspect_ratios.length > 0) {
+      if (!aspectRatio || aspectRatio === 'auto' || !fm.aspect_ratios.includes(aspectRatio)) {
+        setAspectRatio(fm.aspect_ratios[0]);
+      }
+    }
+    if (fm.durations && fm.durations.length > 0) {
+      const currentDur = Number(frameoDurationSec);
+      if (!frameoDurationSec || !Number.isFinite(currentDur) || !fm.durations.includes(currentDur)) {
+        setFrameoDurationSec(String(fm.durations[0]));
+      }
+    } else if (fm.type && /image/i.test(fm.type) && !/video/i.test(fm.type)) {
+      setFrameoDurationSec('');
+    }
+    if (typeof fm.supports_audio === 'boolean') {
+      setFrameoGenerateAudio(fm.supports_audio);
+    }
+  };
+
   const handleSelectEnginePreset = (nextEngine: MediaEngineType) => {
     const preset = MEDIA_ENGINE_CATALOG.find((p) => p.engine === nextEngine);
     setEngine(nextEngine);
     onUpdateConfig({ activeMediaEngine: nextEngine });
     setGenError(null);
+    setFrameoNotice(null);
+    if (nextEngine === 'frameo') {
+      if (frameoModels.length === 0) {
+        frameoAutoAttemptedRef.current = false;
+      }
+      setAspectRatio('auto');
+    } else if (aspectRatio === 'auto') {
+      setAspectRatio('1:1');
+    }
     if (preset) {
       setEndpointUrl(preset.defaultUrl);
       setModel(preset.defaultModel);
@@ -348,6 +428,60 @@ export function MediaStudioView({
       setIsInspectingGradio(false);
     }
   };
+
+  const handleFetchFrameoModels = async (silent = false) => {
+    setLoadingFrameoModels(true);
+    if (!silent) {
+      setGenError(null);
+    }
+    setFrameoNotice(null);
+    try {
+      const activeProxyUrl = config.proxyEnabled
+        ? (config.corporateProxyUrl || '').trim() || undefined
+        : undefined;
+      const res = await fetchFrameoModelsViaBackend({
+        baseUrl: endpointUrl.trim() || undefined,
+        secretEnvVar: secretEnvVar || 'FRAMEO_API_KEY',
+        proxyEnabled: Boolean(config.proxyEnabled),
+        proxyUrl: activeProxyUrl,
+        customHeaderName: config.webserviceHeaderName,
+        customHeaderValue: config.webserviceHeaderValue,
+        customHeaders: config.proxyAuthHeaders,
+      });
+      if (!res.ok) {
+        throw new Error(res.error || 'No se pudieron obtener los modelos de Frameo.');
+      }
+      const list = Array.isArray(res.models) ? res.models : [];
+      const skills = Array.isArray(res.skills) ? res.skills : [];
+      const tools = Array.isArray(res.tools) ? res.tools : [];
+      setFrameoModels(list);
+      setFrameoSkills(skills);
+      setFrameoTools(tools);
+      setFrameoNotice(
+        list.length > 0
+          ? `${list.length} modelo${list.length === 1 ? '' : 's'} cargado${list.length === 1 ? '' : 's'} en vivo desde Frameo (${res.baseUrl || 'https://api.frameo.ai/v1'}). Elige cualquiera para configurar sus opciones.`
+          : 'Frameo respondió correctamente sin modelos listados todavía; puedes escribir el ID manualmente.',
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Error consultando /v1/models en Frameo.';
+      if (silent) {
+        setFrameoNotice(msg);
+      } else {
+        setGenError(msg);
+      }
+    } finally {
+      setLoadingFrameoModels(false);
+    }
+  };
+
+  useEffect(() => {
+    if (engine === 'frameo' && frameoModels.length === 0 && !frameoAutoAttemptedRef.current) {
+      frameoAutoAttemptedRef.current = true;
+      void handleFetchFrameoModels(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine]);
 
   const finalizeGeneratedAsset = async (raw: {
     dataUrl: string;
@@ -469,9 +603,37 @@ export function MediaStudioView({
         return;
       }
 
+      if (engine === 'frameo' && !model.trim()) {
+        throw new Error(
+          'Selecciona uno de los modelos disponibles de Frameo o escribe su ID exacto antes de generar.',
+        );
+      }
+
       const activeProxyUrl = config.proxyEnabled
         ? (config.corporateProxyUrl || '').trim() || undefined
         : undefined;
+
+      const parsedFrameoDur = Number(frameoDurationSec.trim());
+      const frameoPayloadOptions =
+        engine === 'frameo'
+          ? {
+              aspectRatio: aspectRatio && aspectRatio !== 'auto' ? aspectRatio : undefined,
+              durationSec:
+                frameoDurationSec.trim() && Number.isFinite(parsedFrameoDur) && parsedFrameoDur > 0
+                  ? parsedFrameoDur
+                  : undefined,
+              resolution: frameoResolution.trim() || undefined,
+              generateAudio:
+                selectedFrameoModel?.supports_audio === false
+                  ? undefined
+                  : targetKind === 'video' || selectedFrameoModel?.supports_audio
+                    ? frameoGenerateAudio
+                    : undefined,
+            }
+          : {
+              aspectRatio,
+              durationSec,
+            };
 
       const genRes = await generateMediaViaBackend({
         engine,
@@ -480,8 +642,7 @@ export function MediaStudioView({
         negativePrompt: negativePrompt.trim() || undefined,
         endpointUrl: endpointUrl.trim() || undefined,
         model: model.trim() || undefined,
-        aspectRatio,
-        durationSec,
+        ...frameoPayloadOptions,
         secretEnvVar,
         authMode,
         bodyTemplate:
@@ -502,9 +663,11 @@ export function MediaStudioView({
       if (genRes.status === 'processing' && genRes.pollUrl) {
         setGenStatusText('Trabajo en cola en la plataforma externa. Esperando resultado...');
         let finished = false;
-        for (let attempt = 0; attempt < 45; attempt++) {
+        const maxAttempts = engine === 'frameo' ? 60 : 45;
+        const pollDelayMs = engine === 'frameo' ? 3500 : 2500;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
           if (pollAbortRef.current) return;
-          await new Promise((r) => setTimeout(r, 2500));
+          await new Promise((r) => setTimeout(r, pollDelayMs));
           const pRes = await pollMediaJobViaBackend({
             engine,
             kind: targetKind,
@@ -533,7 +696,7 @@ export function MediaStudioView({
             break;
           }
           setGenStatusText(
-            `Procesando en ${genRes.engineLabel || engine} (${attempt + 1}/45)...`,
+            `Procesando en ${genRes.engineLabel || engine} (${attempt + 1}/${maxAttempts})...`,
           );
         }
         if (!finished) {
@@ -861,6 +1024,7 @@ export function MediaStudioView({
     if (!mcpUrlCheck.valid || mcpConnecting) return;
     setMcpConnecting(true);
     setMcpError(null);
+    setMcpOAuthChallenge(null);
     setMcpCallResult(null);
     try {
       const cleanTarget = mcpServerUrl.trim();
@@ -873,6 +1037,12 @@ export function MediaStudioView({
         ...(mcpTransport === 'stdio' ? { proxyEnabled: false } : buildMcpProxyPayload()),
       });
       if (!res.ok) {
+        if (res.requiresOAuth) {
+          setMcpOAuthChallenge({
+            serverUrl: res.serverUrl || cleanTarget,
+            resourceMetadataUrl: res.resourceMetadataUrl,
+          });
+        }
         throw new Error(res.error || 'No se pudo conectar al servidor MCP.');
       }
       setMcpConnectResult(res);
@@ -890,6 +1060,56 @@ export function MediaStudioView({
       setMcpError(err instanceof Error ? err.message : 'Error conectando servidor MCP.');
     } finally {
       setMcpConnecting(false);
+    }
+  };
+
+  useEffect(() => {
+    const onOAuthMsg = (event: MessageEvent) => {
+      const origin = event.origin || '';
+      if (
+        origin !== window.location.origin &&
+        !origin.endsWith('.run.app') &&
+        !origin.includes('localhost') &&
+        !origin.includes('127.0.0.1')
+      ) {
+        return;
+      }
+      const data = event.data as { type?: string; error?: string } | null;
+      if (data?.type === 'MCP_OAUTH_ERROR') {
+        setMcpError(data.error || 'Error completando OAuth MCP.');
+      } else if (data?.type === 'MCP_OAUTH_SUCCESS') {
+        setMcpOAuthChallenge(null);
+        setMcpError(null);
+        void handleConnectMcp();
+      }
+    };
+    window.addEventListener('message', onOAuthMsg);
+    return () => window.removeEventListener('message', onOAuthMsg);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mcpServerUrl, mcpTransport, mcpAuthMode, mcpSecretEnvVar]);
+
+  const handleStartExplorerOAuth = async () => {
+    const targetUrl = (mcpOAuthChallenge?.serverUrl || mcpServerUrl).trim();
+    if (!targetUrl || mcpStartingOAuth) return;
+    setMcpStartingOAuth(true);
+    setMcpError(null);
+    try {
+      const res = await startMcpOAuth({
+        serverUrl: targetUrl,
+        resourceMetadataUrl: mcpOAuthChallenge?.resourceMetadataUrl,
+        ...buildMcpProxyPayload(),
+      });
+      if (!res.ok || !res.authUrl) {
+        throw new Error(res.error || 'No se pudo iniciar OAuth MCP.');
+      }
+      const popup = window.open(res.authUrl, 'mcp_oauth_popup', 'width=620,height=740');
+      if (!popup) {
+        throw new Error('Permite ventanas emergentes (popups) para iniciar sesión con OAuth.');
+      }
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : 'Error iniciando OAuth MCP.');
+    } finally {
+      setMcpStartingOAuth(false);
     }
   };
 
@@ -931,6 +1151,12 @@ export function MediaStudioView({
       });
 
       if (!res.ok) {
+        if (res.requiresOAuth) {
+          setMcpOAuthChallenge({
+            serverUrl: cleanTarget,
+            resourceMetadataUrl: res.resourceMetadataUrl,
+          });
+        }
         throw new Error(res.error || `Error ejecutando tool ${selectedMcpTool.name}.`);
       }
 
@@ -1251,6 +1477,21 @@ export function MediaStudioView({
                           <span>Detectar funciones</span>
                         </button>
                       )}
+                      {engine === 'frameo' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleFetchFrameoModels(false)}
+                          disabled={loadingFrameoModels}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0"
+                        >
+                          {loadingFrameoModels ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                          <span>Cargar modelos en vivo</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1322,7 +1563,11 @@ export function MediaStudioView({
                         type="text"
                         value={model}
                         onChange={(e) => setModel(e.target.value)}
-                        placeholder={selectedPreset.defaultModel}
+                        placeholder={
+                          engine === 'frameo'
+                            ? 'Selecciona de la lista o escribe el ID de Frameo'
+                            : selectedPreset.defaultModel
+                        }
                         className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                       />
                     </div>
@@ -1357,6 +1602,169 @@ export function MediaStudioView({
                         </select>
                       </div>
                     </div>
+
+                    {engine === 'frameo' && (
+                      <div className="sm:col-span-2 space-y-2.5 rounded-lg border border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                            Catálogo en vivo de Frameo ({frameoModels.length} modelos)
+                          </span>
+                          {frameoModels.length > 5 && (
+                            <input
+                              type="text"
+                              value={frameoModelSearch}
+                              onChange={(e) => setFrameoModelSearch(e.target.value)}
+                              placeholder="Filtrar modelo, skill o herramienta..."
+                              className="w-52 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                            />
+                          )}
+                        </div>
+
+                        {frameoNotice && (
+                          <p className="rounded-md border border-slate-200 bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+                            {frameoNotice}
+                          </p>
+                        )}
+
+                        {filteredFrameoModels.length > 0 && (
+                          <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                            {filteredFrameoModels.map((fm) => {
+                              const isSelected = model.trim() === fm.id;
+                              return (
+                                <button
+                                  key={fm.id}
+                                  type="button"
+                                  onClick={() => applyFrameoModelSelection(fm)}
+                                  className={`flex flex-col items-start gap-1 rounded-lg border p-2.5 text-left transition-colors ${
+                                    isSelected
+                                      ? 'border-blue-600 bg-blue-50/80 dark:border-cyan-400 dark:bg-cyan-950/35'
+                                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/70 dark:hover:border-slate-700'
+                                  }`}
+                                >
+                                  <div className="flex w-full items-center justify-between gap-2">
+                                    <span className="truncate font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                                      {fm.name && fm.name !== fm.id ? `${fm.name} (${fm.id})` : fm.id}
+                                    </span>
+                                    {fm.type && (
+                                      <span className="shrink-0 rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                        {fm.type}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {fm.description && (
+                                    <p className="line-clamp-2 text-[10px] text-slate-500 dark:text-slate-400">
+                                      {fm.description}
+                                    </p>
+                                  )}
+                                  <div className="flex flex-wrap gap-1 pt-0.5 text-[10px] text-slate-600 dark:text-slate-400">
+                                    {fm.resolutions && fm.resolutions.length > 0 && (
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono dark:bg-slate-800">
+                                        Res: {fm.resolutions.join('/')}
+                                      </span>
+                                    )}
+                                    {fm.durations && fm.durations.length > 0 && (
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono dark:bg-slate-800">
+                                        Dur: {fm.durations.join('/')}s
+                                      </span>
+                                    )}
+                                    {fm.aspect_ratios && fm.aspect_ratios.length > 0 && (
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono dark:bg-slate-800">
+                                        AR: {fm.aspect_ratios.join(', ')}
+                                      </span>
+                                    )}
+                                    {fm.supports_audio && (
+                                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                                        Audio
+                                      </span>
+                                    )}
+                                    {fm.supports_image_input && (
+                                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                                        Img2Vid/Edit
+                                      </span>
+                                    )}
+                                    {(fm.skills || []).map((sk) => (
+                                      <span
+                                        key={`sk-${fm.id}-${sk}`}
+                                        className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                                      >
+                                        Skill: {sk}
+                                      </span>
+                                    ))}
+                                    {(fm.tools || []).map((tl) => (
+                                      <span
+                                        key={`tl-${fm.id}-${tl}`}
+                                        className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
+                                      >
+                                        Tool: {tl}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {(frameoSkills.length > 0 || frameoTools.length > 0) && (
+                          <div className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+                            {frameoSkills.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                                  Skills Frameo:
+                                </span>
+                                {frameoSkills.map((sk, idx) => {
+                                  const label =
+                                    typeof sk === 'string'
+                                      ? sk
+                                      : typeof sk === 'object' && sk !== null
+                                        ? String(
+                                            (sk as Record<string, unknown>).name ||
+                                              (sk as Record<string, unknown>).id ||
+                                              JSON.stringify(sk),
+                                          )
+                                        : String(sk);
+                                  return (
+                                    <span
+                                      key={`ws-sk-${idx}`}
+                                      className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+                                    >
+                                      {label}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {frameoTools.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                                  Herramientas Frameo:
+                                </span>
+                                {frameoTools.map((tl, idx) => {
+                                  const label =
+                                    typeof tl === 'string'
+                                      ? tl
+                                      : typeof tl === 'object' && tl !== null
+                                        ? String(
+                                            (tl as Record<string, unknown>).name ||
+                                              (tl as Record<string, unknown>).id ||
+                                              JSON.stringify(tl),
+                                          )
+                                        : String(tl);
+                                  return (
+                                    <span
+                                      key={`ws-tl-${idx}`}
+                                      className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-indigo-800 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-200"
+                                    >
+                                      {label}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
 
@@ -1435,38 +1843,78 @@ export function MediaStudioView({
                     </label>
                     <select
                       value={aspectRatio}
-                      onChange={(e) =>
-                        setAspectRatio(e.target.value as '1:1' | '16:9' | '9:16' | '4:3' | '3:4')
-                      }
+                      onChange={(e) => setAspectRatio(e.target.value)}
                       className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                     >
-                      <option value="1:1">1:1 (Cuadrado)</option>
-                      <option value="16:9">16:9 (Horizontal)</option>
-                      <option value="9:16">9:16 (Vertical / Reels)</option>
-                      <option value="4:3">4:3 (Clásico)</option>
-                      <option value="3:4">3:4 (Retrato)</option>
+                      {engine === 'frameo' && <option value="auto">Auto (según modelo)</option>}
+                      {Array.from(
+                        new Set([
+                          ...(selectedFrameoModel?.aspect_ratios || []),
+                          '1:1',
+                          '16:9',
+                          '9:16',
+                          '4:3',
+                          '3:4',
+                        ]),
+                      ).map((ar) => (
+                        <option key={ar} value={ar}>
+                          {ar}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
 
-                {targetKind === 'video' && (
+                {(targetKind === 'video' || engine === 'frameo') && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {engine === 'frameo' ? (
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Duración opcional (segundos{selectedFrameoModel?.durations?.length ? `: ${selectedFrameoModel.durations.join(', ')}s` : ''})
+                        </label>
+                        {selectedFrameoModel?.durations && selectedFrameoModel.durations.length > 0 ? (
+                          <select
+                            value={frameoDurationSec}
+                            onChange={(e) => setFrameoDurationSec(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            <option value="">Auto (según modelo)</option>
+                            {selectedFrameoModel.durations.map((d) => (
+                              <option key={d} value={String(d)}>
+                                {d}s
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="number"
+                            min={1}
+                            max={60}
+                            value={frameoDurationSec}
+                            onChange={(e) => setFrameoDurationSec(e.target.value)}
+                            placeholder="Vacío = auto según modelo"
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Duración solicitada (segundos)
+                        </label>
+                        <input
+                          type="number"
+                          min={2}
+                          max={15}
+                          value={durationSec}
+                          onChange={(e) => setDurationSec(Number(e.target.value) || 5)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    )}
                     <div className="space-y-1">
                       <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                        Duración solicitada (segundos)
-                      </label>
-                      <input
-                        type="number"
-                        min={2}
-                        max={15}
-                        value={durationSec}
-                        onChange={(e) => setDurationSec(Number(e.target.value) || 5)}
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                        Imagen inicial URL/Data opcional (Image-to-Video)
+                        Imagen inicial URL/Data opcional (Image-to-Video / Img2Img)
                       </label>
                       <input
                         type="text"
@@ -1475,6 +1923,54 @@ export function MediaStudioView({
                         placeholder="https://... o vacío"
                         className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                       />
+                    </div>
+                  </div>
+                )}
+
+                {engine === 'frameo' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Resolución Frameo
+                      </span>
+                      {selectedFrameoModel?.resolutions && selectedFrameoModel.resolutions.length > 0 ? (
+                        <select
+                          value={frameoResolution}
+                          onChange={(e) => setFrameoResolution(e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        >
+                          <option value="">Auto (según modelo)</option>
+                          {selectedFrameoModel.resolutions.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={frameoResolution}
+                          onChange={(e) => setFrameoResolution(e.target.value)}
+                          placeholder="Auto / ej. 720p, 1080p, 4k..."
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        />
+                      )}
+                    </label>
+                    <div className="flex items-end pb-1">
+                      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={frameoGenerateAudio}
+                          disabled={selectedFrameoModel?.supports_audio === false}
+                          onChange={(e) => setFrameoGenerateAudio(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-blue-600 disabled:opacity-40"
+                        />
+                        <span>
+                          {selectedFrameoModel?.supports_audio === false
+                            ? 'Audio no soportado por este modelo'
+                            : 'Generar audio sincronizado (si aplica)'}
+                        </span>
+                      </label>
                     </div>
                   </div>
                 )}
@@ -2707,11 +3203,26 @@ export function MediaStudioView({
                     id="mcp-server-url-input"
                     type="text"
                     value={mcpServerUrl}
-                    onChange={(e) => setMcpServerUrl(e.target.value)}
+                    onChange={(e) => {
+                      const rawVal = e.target.value;
+                      const parsedCli = parseMcpCliCommand(rawVal);
+                      if (parsedCli) {
+                        setMcpProfileName(parsedCli.name);
+                        setMcpTransport(parsedCli.transport);
+                        setMcpServerUrl(parsedCli.serverUrl);
+                        setMcpAuthMode(parsedCli.authMode);
+                        setMcpSecretEnvVar(parsedCli.secretEnvVar);
+                        setMcpConnectResult(null);
+                        setMcpError(null);
+                        setMcpOAuthChallenge(null);
+                        return;
+                      }
+                      setMcpServerUrl(rawVal);
+                    }}
                     placeholder={
                       mcpTransport === 'stdio'
-                        ? 'npx -y @modelcontextprotocol/server-everything'
-                        : 'https://huggingface.co/mcp o http://127.0.0.1:8080/mcp'
+                        ? 'npx -y @modelcontextprotocol/server-everything o gemini mcp add ...'
+                        : 'https://mcp.frameo.ai/mcp o pega gemini mcp add --transport http ...'
                     }
                     className={`w-full rounded-lg border bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100 ${
                       !mcpUrlCheck.valid
@@ -2834,8 +3345,23 @@ export function MediaStudioView({
               </form>
 
               {mcpError && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
-                  {mcpError}
+                <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                  <p>{mcpError}</p>
+                  {mcpOAuthChallenge && (
+                    <button
+                      type="button"
+                      disabled={mcpStartingOAuth}
+                      onClick={() => void handleStartExplorerOAuth()}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
+                    >
+                      {mcpStartingOAuth ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plug className="h-3.5 w-3.5" />
+                      )}
+                      <span>Iniciar sesión OAuth MCP</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -2851,6 +3377,18 @@ export function MediaStudioView({
                         <span className="ml-1.5 font-mono text-[10px] opacity-80">
                           v{mcpConnectResult.serverInfo.version}
                         </span>
+                      )}
+                      {mcpConnectResult.oauthConnected && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await logoutMcpOAuth(mcpConnectResult.serverUrl);
+                            setMcpConnectResult(null);
+                          }}
+                          className="ml-2 underline text-[10px] opacity-80 hover:opacity-100"
+                        >
+                          Cerrar sesión OAuth
+                        </button>
                       )}
                     </div>
                     <span className="font-mono text-[10px] tabular-nums shrink-0">

@@ -1,5 +1,9 @@
 import {
-  ONEAI_PRESET,
+  getEffectiveChatConnector,
+  getEffectiveOllamaConfig,
+  resolveConnectorNetworkConfig,
+} from './connectorIsolation';
+import {
   normalizeOllamaUrl,
   streamOllamaChat,
   streamWebserviceChat,
@@ -322,36 +326,23 @@ export async function runSingleModelCompletion(params: {
 }): Promise<string> {
   const { config, activeRole, userPrompt, signal } = params;
   const provider = config.aiProvider || 'gemini';
-  const activeProxyUrl = config.proxyEnabled
-    ? (config.corporateProxyUrl || '').trim() || undefined
-    : undefined;
 
   if (provider === 'webservice' || provider === 'oneai') {
-    const useOneAi = provider === 'oneai';
-    const wsPlatform = useOneAi ? 'oneai' : config.webservicePlatform || 'openai-compat';
-    const wsBaseUrl = useOneAi
-      ? config.webserviceUrl && config.webserviceUrl.includes('oneaiapikey.com')
-        ? config.webserviceUrl
-        : ONEAI_PRESET.baseUrl
-      : config.webserviceUrl || 'http://localhost:1234/v1';
-    const wsModel = useOneAi
-      ? config.webservicePlatform === 'oneai' && config.webserviceModel
-        ? config.webserviceModel
-        : ONEAI_PRESET.defaultModel
-      : config.webserviceModel || 'gpt-4o-mini';
+    const activeConn = getEffectiveChatConnector(config);
+    const network = resolveConnectorNetworkConfig(config, activeConn.profile);
 
     let out = '';
     await streamWebserviceChat({
-      baseUrl: wsBaseUrl,
-      platform: wsPlatform,
-      model: wsModel,
-      proxyEnabled: Boolean(config.proxyEnabled),
-      proxyUrl: activeProxyUrl,
-      secretEnvVar: config.webserviceSecretEnvVar,
-      customPath: config.webserviceCustomPath,
-      customHeaderName: config.webserviceHeaderName,
-      customHeaderValue: config.webserviceHeaderValue,
-      customHeaders: config.proxyAuthHeaders,
+      baseUrl: activeConn.profile.baseUrl,
+      platform: activeConn.profile.platform,
+      model: activeConn.profile.model,
+      proxyEnabled: network.proxyEnabled,
+      proxyUrl: network.proxyUrl,
+      secretEnvVar: activeConn.profile.secretEnvVar,
+      customPath: activeConn.profile.customPath,
+      customHeaderName: network.customHeaderName,
+      customHeaderValue: network.customHeaderValue,
+      customHeaders: network.customHeaders,
       roleConfig: {
         title: activeRole.title,
         instructions: params.systemPromptOverride || activeRole.instructions,
@@ -371,15 +362,19 @@ export async function runSingleModelCompletion(params: {
   }
 
   if (provider === 'ollama') {
+    const ollamaCfg = getEffectiveOllamaConfig(config);
+    const network = resolveConnectorNetworkConfig(config, ollamaCfg);
     let out = '';
     await streamOllamaChat({
-      baseUrl: normalizeOllamaUrl(config.ollamaUrl),
-      model: (config.ollamaModel || 'llama3.2').trim(),
-      connectionMode: config.ollamaConnectionMode || 'auto',
-      proxyUrl: activeProxyUrl,
-      customHeaderName: config.webserviceHeaderName,
-      customHeaderValue: config.webserviceHeaderValue,
-      customHeaders: config.proxyAuthHeaders,
+      baseUrl: normalizeOllamaUrl(ollamaCfg.baseUrl),
+      model: ollamaCfg.model,
+      connectionMode: ollamaCfg.connectionMode,
+      secretEnvVar: ollamaCfg.secretEnvVar,
+      proxyEnabled: network.proxyEnabled,
+      proxyUrl: network.proxyUrl,
+      customHeaderName: network.customHeaderName,
+      customHeaderValue: network.customHeaderValue,
+      customHeaders: network.customHeaders,
       roleConfig: {
         title: activeRole.title,
         instructions: params.systemPromptOverride || activeRole.instructions,

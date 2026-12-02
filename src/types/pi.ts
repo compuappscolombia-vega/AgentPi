@@ -14,6 +14,20 @@ export type WebservicePlatform =
   | 'openwebui'
   | 'custom-rest';
 
+export type ConnectorProxyMode = 'inherit' | 'direct' | 'custom';
+
+export interface IsolatedConnectorConfig {
+  platform: WebservicePlatform;
+  baseUrl: string;
+  model: string;
+  secretEnvVar: string;
+  customPath: string;
+  discoveredModels: string[];
+  proxyMode: ConnectorProxyMode;
+  proxyUrl?: string;
+  headers?: ProxyAuthHeader[];
+}
+
 export interface ApiConnectorProfile {
   id: string;
   name: string;
@@ -22,12 +36,17 @@ export interface ApiConnectorProfile {
   model: string;
   secretEnvVar?: string;
   customPath?: string;
+  discoveredModels?: string[];
+  proxyMode?: ConnectorProxyMode;
+  proxyUrl?: string;
+  headers?: ProxyAuthHeader[];
   createdAt: number;
 }
 
 export type MediaKind = 'image' | 'sticker' | 'gif' | 'video';
 
 export type MediaEngineType =
+  | 'frameo'
   | 'pollinations'
   | 'gradio'
   | 'oneai'
@@ -221,6 +240,11 @@ export interface PiControlConfig {
   ollamaConnectionMode?: OllamaConnectionMode;
   ollamaUrl?: string;
   ollamaModel?: string;
+  ollamaSecretEnvVar?: string;
+  ollamaProxyMode?: ConnectorProxyMode;
+  ollamaProxyUrl?: string;
+  ollamaHeaders?: ProxyAuthHeader[];
+  ollamaDiscoveredModels?: string[];
   proxyEnabled?: boolean;
   corporateProxyUrl?: string;
   webservicePlatform?: WebservicePlatform;
@@ -229,6 +253,8 @@ export interface PiControlConfig {
   webserviceSecretEnvVar?: string;
   webserviceCustomPath?: string;
   savedConnectors?: ApiConnectorProfile[];
+  activeSavedConnectorId?: string;
+  connectorProfilesByKey?: Record<string, IsolatedConnectorConfig>;
   discoveredWebserviceModels?: string[];
   activeMediaEngine?: MediaEngineType;
   savedMediaConnectors?: MediaConnectorProfile[];

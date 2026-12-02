@@ -33,9 +33,12 @@ import {
   parseAttachmentFile,
 } from '../lib/fileAttachments';
 import {
-  LOCAL_FREE_OLLAMA_PRESETS,
-  ONEAI_PRESET,
-} from '../lib/ollamaClient';
+  getConnectorConfig,
+  getEffectiveChatConnector,
+  getEffectiveOllamaConfig,
+  patchIsolatedConnector,
+} from '../lib/connectorIsolation';
+import { LOCAL_FREE_OLLAMA_PRESETS } from '../lib/ollamaClient';
 import { CONFIGURED_WEBSERVICE_MODELS } from '../lib/universalApiConnector';
 import { APP_THEMES, getAppThemeMeta } from '../lib/themes';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
@@ -1330,57 +1333,46 @@ export function ChatWorkspace({
                 value={config.aiProvider || 'gemini'}
                 onChange={(e) => {
                   const next = e.target.value as AiProvider;
-                  if (next === 'oneai') {
-                    onUpdateConfig({
-                      aiProvider: 'oneai',
-                      webservicePlatform: 'oneai',
-                      webserviceUrl: ONEAI_PRESET.baseUrl,
-                      webserviceModel:
-                        config.webservicePlatform === 'oneai' && config.webserviceModel
-                          ? config.webserviceModel
-                          : ONEAI_PRESET.defaultModel,
-                    });
-                  } else {
-                    onUpdateConfig({ aiProvider: next });
-                  }
+                  onUpdateConfig({ aiProvider: next });
                 }}
                 className="rounded-md bg-transparent px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200/60 focus:outline-none dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <option value="gemini">Motor: Gemini (Gratis)</option>
                 <option value="ollama">Motor: Ollama Local</option>
-                <option value="oneai">Motor: One AI (DeepSeek v4.1)</option>
-                <option value="webservice">Motor: Webservice / Proxy</option>
+                <option value="oneai">Motor: One AI (aislado)</option>
+                <option value="webservice">Motor: Webservice / API</option>
               </select>
 
               {(config.aiProvider === 'webservice' || config.aiProvider === 'oneai') && (() => {
-                const activeModel =
-                  config.webserviceModel?.trim() ||
-                  (config.aiProvider === 'oneai' ? ONEAI_PRESET.defaultModel : 'gpt-4o-mini');
-                const activeUrl = (config.webserviceUrl || ONEAI_PRESET.baseUrl)
+                const effectiveConn = getEffectiveChatConnector(config);
+                const activeModel = effectiveConn.profile.model || '(sin modelo)';
+                const activeUrl = effectiveConn.profile.baseUrl
                   .trim()
                   .replace(/\/+$/, '')
                   .toLowerCase();
-                const activePlatform = config.webservicePlatform || 'oneai';
+                const activePlatform = effectiveConn.profile.platform;
                 const saved = config.savedConnectors || [];
-                const discovered = config.discoveredWebserviceModels || [];
+                const discovered = effectiveConn.profile.discoveredModels || [];
 
-                const matchedSaved = saved.find(
-                  (c) =>
-                    c.model === activeModel &&
-                    c.platform === activePlatform &&
-                    c.baseUrl.replace(/\/+$/, '').toLowerCase() === activeUrl,
-                );
                 const matchedDiscovered = discovered.find((m) => m === activeModel);
+                const matchedSaved = effectiveConn.savedConnector
+                  ? effectiveConn.savedConnector
+                  : saved.find(
+                      (c) =>
+                        c.model === activeModel &&
+                        c.platform === activePlatform &&
+                        c.baseUrl.replace(/\/+$/, '').toLowerCase() === activeUrl,
+                    );
                 const matchedPreset = CONFIGURED_WEBSERVICE_MODELS.find(
                   (p) =>
                     p.model === activeModel &&
                     p.baseUrl.replace(/\/+$/, '').toLowerCase() === activeUrl,
                 );
 
-                const selectVal = matchedSaved
-                  ? `saved:${matchedSaved.id}`
-                  : matchedDiscovered
-                    ? `discovered:${matchedDiscovered}`
+                const selectVal = matchedDiscovered
+                  ? `discovered:${matchedDiscovered}`
+                  : matchedSaved
+                    ? `saved:${matchedSaved.id}`
                     : matchedPreset
                       ? `preset:${matchedPreset.id}`
                       : '__current__';
@@ -1397,28 +1389,55 @@ export function ChatWorkspace({
                         if (!conn) return;
                         onUpdateConfig({
                           aiProvider: conn.platform === 'oneai' ? 'oneai' : 'webservice',
-                          webservicePlatform: conn.platform,
-                          webserviceUrl: conn.baseUrl,
-                          webserviceModel: conn.model,
-                          webserviceSecretEnvVar: conn.secretEnvVar || '',
-                          webserviceCustomPath: conn.customPath || '',
+                          activeSavedConnectorId: conn.id,
+                          ...(conn.platform !== 'oneai'
+                            ? { webservicePlatform: conn.platform }
+                            : {}),
                         });
                       } else if (val.startsWith('discovered:')) {
                         const modelName = val.slice('discovered:'.length);
-                        onUpdateConfig({
-                          webserviceModel: modelName,
-                        });
+                        onUpdateConfig(
+                          patchIsolatedConnector(
+                            config,
+                            effectiveConn.key,
+                            { model: modelName },
+                            {
+                              savedConnectorId: effectiveConn.savedConnector?.id,
+                              syncLegacyMirrors:
+                                !effectiveConn.savedConnector &&
+                                effectiveConn.key !== 'oneai',
+                            },
+                          ),
+                        );
                       } else if (val.startsWith('preset:')) {
                         const id = val.slice('preset:'.length);
                         const preset = CONFIGURED_WEBSERVICE_MODELS.find((p) => p.id === id);
                         if (!preset) return;
+                        const existingSlot = getConnectorConfig(config, preset.platform);
+                        const sameUrl =
+                          existingSlot.baseUrl.replace(/\/+$/, '').toLowerCase() ===
+                          preset.baseUrl.replace(/\/+$/, '').toLowerCase();
+                        const patch = patchIsolatedConnector(
+                          config,
+                          preset.platform,
+                          {
+                            baseUrl: preset.baseUrl,
+                            model: preset.model,
+                            secretEnvVar: preset.secretEnvVar,
+                            customPath: '',
+                            discoveredModels: sameUrl ? existingSlot.discoveredModels : [],
+                          },
+                          {
+                            syncLegacyMirrors: preset.platform !== 'oneai',
+                          },
+                        );
                         onUpdateConfig({
+                          ...patch,
                           aiProvider: preset.platform === 'oneai' ? 'oneai' : 'webservice',
-                          webservicePlatform: preset.platform,
-                          webserviceUrl: preset.baseUrl,
-                          webserviceModel: preset.model,
-                          webserviceSecretEnvVar: preset.secretEnvVar,
-                          webserviceCustomPath: '',
+                          activeSavedConnectorId: '',
+                          ...(preset.platform !== 'oneai'
+                            ? { webservicePlatform: preset.platform }
+                            : {}),
                         });
                       }
                     }}
@@ -1427,20 +1446,20 @@ export function ChatWorkspace({
                     {selectVal === '__current__' && (
                       <option value="__current__">{activeModel}</option>
                     )}
+                    {discovered.length > 0 && (
+                      <optgroup label={`Detectados en ${activePlatform}`}>
+                        {discovered.map((m) => (
+                          <option key={m} value={`discovered:${m}`}>
+                            {m}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                     {saved.length > 0 && (
                       <optgroup label="Conectores guardados">
                         {saved.map((conn) => (
                           <option key={conn.id} value={`saved:${conn.id}`}>
                             {conn.name} ({conn.model})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {discovered.length > 0 && (
-                      <optgroup label="Detectados en endpoint">
-                        {discovered.map((m) => (
-                          <option key={m} value={`discovered:${m}`}>
-                            {m}
                           </option>
                         ))}
                       </optgroup>
@@ -1456,29 +1475,47 @@ export function ChatWorkspace({
                 );
               })()}
 
-              {config.aiProvider === 'ollama' && (
-                <select
-                  aria-label="Modelo local de Ollama en chat"
-                  value={config.ollamaModel || 'qwen3.5'}
-                  onChange={(e) =>
-                    onUpdateConfig({ ollamaModel: e.target.value })
-                  }
-                  className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300"
-                >
-                  {!LOCAL_FREE_OLLAMA_PRESETS.includes(
-                    (config.ollamaModel || 'qwen3.5') as (typeof LOCAL_FREE_OLLAMA_PRESETS)[number],
-                  ) && (
-                    <option value={config.ollamaModel || 'qwen3.5'}>
-                      {config.ollamaModel || 'qwen3.5'}
-                    </option>
-                  )}
-                  {LOCAL_FREE_OLLAMA_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                </select>
-              )}
+              {config.aiProvider === 'ollama' && (() => {
+                const ollamaCfg = getEffectiveOllamaConfig(config);
+                const ollamaModel = ollamaCfg.model;
+                const discoveredOllama = ollamaCfg.discoveredModels;
+                const knownSet = new Set<string>([
+                  ...discoveredOllama,
+                  ...LOCAL_FREE_OLLAMA_PRESETS,
+                ]);
+                return (
+                  <select
+                    aria-label="Modelo local de Ollama en chat"
+                    value={ollamaModel}
+                    onChange={(e) =>
+                      onUpdateConfig({ ollamaModel: e.target.value })
+                    }
+                    className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300 max-w-[210px]"
+                  >
+                    {!knownSet.has(ollamaModel) && (
+                      <option value={ollamaModel}>{ollamaModel}</option>
+                    )}
+                    {discoveredOllama.length > 0 && (
+                      <optgroup label="Detectados en Ollama">
+                        {discoveredOllama.map((m) => (
+                          <option key={`ol-det-${m}`} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="Modelos populares">
+                      {LOCAL_FREE_OLLAMA_PRESETS.filter(
+                        (p) => !discoveredOllama.includes(p),
+                      ).map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                );
+              })()}
             </div>
 
             {isStreaming ? (

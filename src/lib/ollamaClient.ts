@@ -39,10 +39,10 @@ export const WEBSERVICE_PLATFORM_PRESETS: Array<{
   {
     id: 'anthropic',
     label: 'Anthropic / Claude',
-    defaultUrl: 'https://api.oneaiapikey.com',
-    defaultModel: ONEAI_PRESET.defaultModel,
+    defaultUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-sonnet-4-20250514',
     description:
-      'Protocolo Anthropic (/v1/messages) para Claude o One AI (https://api.oneaiapikey.com).',
+      'Protocolo Anthropic (/v1/messages) nativo para Claude (https://api.anthropic.com) usando ANTHROPIC_API_KEY.',
   },
   {
     id: 'openai-compat',
@@ -76,7 +76,9 @@ export const WEBSERVICE_PLATFORM_PRESETS: Array<{
 
 export function normalizeOllamaUrl(url?: string): string {
   const trimmed = (url || 'http://localhost:11434').trim().replace(/\/+$/, '');
-  return trimmed || 'http://localhost:11434';
+  if (!trimmed) return 'http://localhost:11434';
+  if (/\/v\d+$/i.test(trimmed)) return trimmed;
+  return trimmed.replace(/\/api(?:\/(?:tags|chat|version|generate))?$/i, '') || trimmed;
 }
 
 function resolveOllamaApiKey(): string {
@@ -232,7 +234,9 @@ export async function probeOllamaHost(
   externalSignal?: AbortSignal,
   mode: OllamaConnectionMode = 'auto',
   proxyOptions?: {
+    proxyEnabled?: boolean;
     proxyUrl?: string;
+    secretEnvVar?: string;
     customHeaderName?: string;
     customHeaderValue?: string;
     customHeaders?: ProxyAuthHeader[];
@@ -240,7 +244,8 @@ export async function probeOllamaHost(
 ): Promise<OllamaProbeResult> {
   const cleanUrl = normalizeOllamaUrl(baseUrl);
   const proxyUrl = proxyOptions?.proxyUrl?.trim() || '';
-  const useProxy = shouldUseServerProxy(cleanUrl, mode, Boolean(proxyUrl));
+  const hasProxy = Boolean(proxyOptions?.proxyEnabled && proxyUrl);
+  const useProxy = shouldUseServerProxy(cleanUrl, mode, hasProxy);
 
   if (useProxy) {
     const controller = new AbortController();
@@ -256,7 +261,8 @@ export async function probeOllamaHost(
         signal: controller.signal,
         body: JSON.stringify({
           baseUrl: cleanUrl,
-          proxyEnabled: Boolean(proxyUrl),
+          secretEnvVar: proxyOptions?.secretEnvVar,
+          proxyEnabled: Boolean(proxyOptions?.proxyEnabled),
           proxyUrl: proxyUrl || undefined,
           customHeaderName: proxyOptions?.customHeaderName,
           customHeaderValue: proxyOptions?.customHeaderValue,
@@ -449,6 +455,8 @@ export async function streamOllamaChat(params: {
   baseUrl: string;
   model: string;
   connectionMode?: OllamaConnectionMode;
+  secretEnvVar?: string;
+  proxyEnabled?: boolean;
   proxyUrl?: string;
   customHeaderName?: string;
   customHeaderValue?: string;
@@ -469,10 +477,11 @@ export async function streamOllamaChat(params: {
   const cleanUrl = normalizeOllamaUrl(params.baseUrl);
   const model = params.model.trim() || 'llama3.2';
   const proxyUrl = params.proxyUrl?.trim() || '';
+  const hasProxy = Boolean(params.proxyEnabled && proxyUrl);
   const useProxy = shouldUseServerProxy(
     cleanUrl,
     params.connectionMode || 'auto',
-    Boolean(proxyUrl),
+    hasProxy,
   );
 
   if (useProxy) {
@@ -483,7 +492,8 @@ export async function streamOllamaChat(params: {
       body: JSON.stringify({
         baseUrl: cleanUrl,
         model,
-        proxyEnabled: Boolean(proxyUrl),
+        secretEnvVar: params.secretEnvVar,
+        proxyEnabled: Boolean(params.proxyEnabled),
         proxyUrl: proxyUrl || undefined,
         customHeaderName: params.customHeaderName,
         customHeaderValue: params.customHeaderValue,
@@ -690,6 +700,8 @@ export async function extractOllamaMemories(params: {
   baseUrl: string;
   model: string;
   connectionMode?: OllamaConnectionMode;
+  secretEnvVar?: string;
+  proxyEnabled?: boolean;
   proxyUrl?: string;
   customHeaderName?: string;
   customHeaderValue?: string;
@@ -701,10 +713,11 @@ export async function extractOllamaMemories(params: {
   const cleanUrl = normalizeOllamaUrl(params.baseUrl);
   const model = params.model.trim() || 'llama3.2';
   const proxyUrl = params.proxyUrl?.trim() || '';
+  const hasProxy = Boolean(params.proxyEnabled && proxyUrl);
   const useProxy = shouldUseServerProxy(
     cleanUrl,
     params.connectionMode || 'auto',
-    Boolean(proxyUrl),
+    hasProxy,
   );
 
   if (useProxy) {
@@ -715,6 +728,8 @@ export async function extractOllamaMemories(params: {
         body: JSON.stringify({
           baseUrl: cleanUrl,
           model,
+          secretEnvVar: params.secretEnvVar,
+          proxyEnabled: Boolean(params.proxyEnabled),
           proxyUrl: proxyUrl || undefined,
           customHeaderName: params.customHeaderName,
           customHeaderValue: params.customHeaderValue,
@@ -865,7 +880,7 @@ export async function streamWebserviceChat(params: {
   onDelta: (delta: string) => void;
 }): Promise<{ model: string }> {
   const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
-  const model = params.model.trim() || 'gpt-4o-mini';
+  const model = (params.model || '').trim();
 
   const response = await fetch('/api/connector/chat', {
     method: 'POST',

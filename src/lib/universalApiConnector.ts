@@ -433,6 +433,10 @@ export function createConnectorProfile(input: {
   model: string;
   secretEnvVar?: string;
   customPath?: string;
+  discoveredModels?: string[];
+  proxyMode?: ApiConnectorProfile['proxyMode'];
+  proxyUrl?: string;
+  headers?: ApiConnectorProfile['headers'];
 }): ApiConnectorProfile {
   return {
     id: `conn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -442,6 +446,12 @@ export function createConnectorProfile(input: {
     model: input.model.trim() || 'default',
     secretEnvVar: input.secretEnvVar?.trim() || undefined,
     customPath: input.customPath?.trim() || undefined,
+    discoveredModels: Array.isArray(input.discoveredModels)
+      ? input.discoveredModels.slice(0, 60)
+      : undefined,
+    proxyMode: input.proxyMode || 'inherit',
+    proxyUrl: input.proxyUrl?.trim() || undefined,
+    headers: Array.isArray(input.headers) ? input.headers : undefined,
     createdAt: Date.now(),
   };
 }

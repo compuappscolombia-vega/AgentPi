@@ -23,6 +23,18 @@ export interface MediaEnginePreset {
 
 export const MEDIA_ENGINE_CATALOG: MediaEnginePreset[] = [
   {
+    engine: 'frameo',
+    label: 'Frameo AI (Dinámico · Todos los Modelos)',
+    badge: 'API · MCP',
+    supportsKinds: ['video', 'image', 'sticker', 'gif'],
+    defaultUrl: 'https://api.frameo.ai/v1',
+    defaultModel: '',
+    defaultSecretEnvVar: 'FRAMEO_API_KEY',
+    defaultAuthMode: 'bearer',
+    description:
+      'Conecta con https://api.frameo.ai/v1 usando FRAMEO_API_KEY y carga dinámicamente todos los modelos, skills, resoluciones y herramientas de tu cuenta sin ningún modelo quemado.',
+  },
+  {
     engine: 'pollinations',
     label: 'Pollinations.ai (Gratis · Sin API Key)',
     badge: 'Sin API',
@@ -150,6 +162,7 @@ export const MEDIA_ENGINE_CATALOG: MediaEnginePreset[] = [
 
 export const MEDIA_SECRET_SUGGESTIONS = [
   'NONE',
+  'FRAMEO_API_KEY',
   'ONEAI_API_KEY',
   'HF_TOKEN',
   'FAL_KEY',
@@ -255,6 +268,8 @@ export async function generateMediaViaBackend(params: {
   model?: string;
   aspectRatio?: string;
   durationSec?: number;
+  resolution?: string;
+  generateAudio?: boolean;
   seed?: number;
   secretEnvVar?: string;
   authMode?: MediaAuthMode;
@@ -298,6 +313,56 @@ export async function generateMediaViaBackend(params: {
     width?: number;
     height?: number;
     engineLabel?: string;
+    secretSource?: string;
+    error?: string;
+  };
+}
+
+export interface FrameoModelInfo {
+  id: string;
+  name?: string;
+  description?: string;
+  type?: string;
+  durations?: number[];
+  resolutions?: string[];
+  aspect_ratios?: string[];
+  supports_audio?: boolean;
+  supports_image_input?: boolean;
+  skills?: string[];
+  tools?: string[];
+  raw?: Record<string, unknown>;
+}
+
+export async function fetchFrameoModelsViaBackend(params: {
+  baseUrl?: string;
+  secretEnvVar?: string;
+  proxyEnabled?: boolean;
+  proxyUrl?: string;
+  customHeaderName?: string;
+  customHeaderValue?: string;
+  customHeaders?: ProxyAuthHeader[];
+}): Promise<{
+  ok: boolean;
+  baseUrl?: string;
+  models: FrameoModelInfo[];
+  skills?: unknown[];
+  tools?: unknown[];
+  raw?: unknown;
+  secretSource?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/media/frameo/models', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    baseUrl?: string;
+    models: FrameoModelInfo[];
+    skills?: unknown[];
+    tools?: unknown[];
+    raw?: unknown;
     secretSource?: string;
     error?: string;
   };

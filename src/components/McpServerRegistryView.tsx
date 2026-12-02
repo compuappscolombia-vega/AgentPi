@@ -19,6 +19,8 @@ import {
   MCP_SERVER_CATALOG,
   connectMcpServer,
   createMcpServerProfile,
+  parseMcpCliCommand,
+  startMcpOAuth,
   validateMcpInputClient,
   type McpConnectResult,
   type McpToolDefinition,
@@ -86,6 +88,18 @@ export function McpServerRegistryView({
   const [liveConnections, setLiveConnections] = useState<Record<string, McpConnectResult>>({});
   const [expandedToolsIds, setExpandedToolsIds] = useState<Record<string, boolean>>({});
   const [toolFilterByServer, setToolFilterByServer] = useState<Record<string, string>>({});
+  const [cliImportNotice, setCliImportNotice] = useState<string | null>(null);
+  const [draftOAuthChallenge, setDraftOAuthChallenge] = useState<{
+    serverUrl: string;
+    resourceMetadataUrl?: string;
+  } | null>(null);
+  const [serverOAuthChallenges, setServerOAuthChallenges] = useState<
+    Record<string, { serverUrl: string; resourceMetadataUrl?: string }>
+  >({});
+  const [startingOAuthKey, setStartingOAuthKey] = useState<string | null>(null);
+  const pendingOAuthContextRef = useRef<{ kind: 'draft' } | { kind: 'saved'; serverId: string } | null>(
+    null,
+  );
   const autoCheckedIdsRef = useRef<Set<string>>(new Set());
 
   const currentFingerprint = useMemo(
@@ -156,6 +170,12 @@ export function McpServerRegistryView({
 
         const now = Date.now();
         if (res.ok) {
+          setServerOAuthChallenges((prev) => {
+            if (!prev[srv.id]) return prev;
+            const copy = { ...prev };
+            delete copy[srv.id];
+            return copy;
+          });
           setLiveConnections((prev) => ({ ...prev, [srv.id]: res }));
           setExpandedToolsIds((prev) => ({ ...prev, [srv.id]: true }));
           onUpdateServer(srv.id, {
@@ -169,6 +189,16 @@ export function McpServerRegistryView({
             lastTools: toToolsSummary(res.tools),
           });
           return res;
+        }
+
+        if (res.requiresOAuth) {
+          setServerOAuthChallenges((prev) => ({
+            ...prev,
+            [srv.id]: {
+              serverUrl: res.serverUrl || target,
+              resourceMetadataUrl: res.resourceMetadataUrl,
+            },
+          }));
         }
 
         onUpdateServer(srv.id, {
@@ -215,11 +245,12 @@ export function McpServerRegistryView({
     }
   };
 
-  const handleTestConnection = async () => {
+  const handleTestConnection = useCallback(async () => {
     if (!canTestConnection) return;
     setTesting(true);
     setValidationError(null);
     setSaveSuccessNotice(null);
+    setDraftOAuthChallenge(null);
     const targetFingerprint = currentFingerprint;
     try {
       const cleanTarget = commandOrUrl.trim();
@@ -236,6 +267,12 @@ export function McpServerRegistryView({
       if (!res.ok) {
         setValidationResult(null);
         setValidationFingerprint('');
+        if (res.requiresOAuth) {
+          setDraftOAuthChallenge({
+            serverUrl: res.serverUrl || cleanTarget,
+            resourceMetadataUrl: res.resourceMetadataUrl,
+          });
+        }
         setValidationError(res.error || 'No se pudo validar la conexión con el servidor MCP.');
         return;
       }
@@ -253,6 +290,119 @@ export function McpServerRegistryView({
     } finally {
       setTesting(false);
     }
+  }, [
+    authMode,
+    buildProxyPayload,
+    canTestConnection,
+    commandOrUrl,
+    currentFingerprint,
+    secretEnvVar,
+    serverName,
+    serverType,
+    useCorporateProxy,
+  ]);
+
+  useEffect(() => {
+    const onOAuthMessage = (event: MessageEvent) => {
+      const origin = event.origin || '';
+      if (
+        origin !== window.location.origin &&
+        !origin.endsWith('.run.app') &&
+        !origin.includes('localhost') &&
+        !origin.includes('127.0.0.1')
+      ) {
+        return;
+      }
+      const data = event.data as { type?: string; error?: string } | null;
+      if (!data?.type) return;
+
+      if (data.type === 'MCP_OAUTH_ERROR') {
+        const ctx = pendingOAuthContextRef.current;
+        pendingOAuthContextRef.current = null;
+        if (ctx?.kind === 'draft') {
+          setValidationError(data.error || 'Error autorizando con OAuth MCP.');
+        } else if (ctx?.kind === 'saved') {
+          onUpdateServer(ctx.serverId, {
+            lastError: data.error || 'Error autorizando con OAuth MCP.',
+          });
+        }
+        return;
+      }
+
+      if (data.type === 'MCP_OAUTH_SUCCESS') {
+        const ctx = pendingOAuthContextRef.current;
+        pendingOAuthContextRef.current = null;
+        setDraftOAuthChallenge(null);
+        if (ctx?.kind === 'saved') {
+          const matched = savedServers.find((s) => s.id === ctx.serverId);
+          if (matched) {
+            void checkSavedServerStatus(matched);
+          }
+        } else {
+          void handleTestConnection();
+        }
+      }
+    };
+    window.addEventListener('message', onOAuthMessage);
+    return () => window.removeEventListener('message', onOAuthMessage);
+  }, [checkSavedServerStatus, handleTestConnection, onUpdateServer, savedServers]);
+
+  const handleStartOAuthPopup = async (opts: {
+    key: string;
+    serverUrl: string;
+    resourceMetadataUrl?: string;
+    inheritProxy: boolean;
+    savedServerId?: string;
+  }) => {
+    setStartingOAuthKey(opts.key);
+    try {
+      const res = await startMcpOAuth({
+        serverUrl: opts.serverUrl,
+        resourceMetadataUrl: opts.resourceMetadataUrl,
+        ...buildProxyPayload(opts.inheritProxy),
+      });
+      if (!res.ok || !res.authUrl) {
+        throw new Error(res.error || 'No se pudo iniciar el flujo OAuth MCP.');
+      }
+      pendingOAuthContextRef.current = opts.savedServerId
+        ? { kind: 'saved', serverId: opts.savedServerId }
+        : { kind: 'draft' };
+
+      const popup = window.open(res.authUrl, 'mcp_oauth_popup', 'width=620,height=740');
+      if (!popup) {
+        throw new Error('El navegador bloqueó la ventana emergente de OAuth. Permite popups para continuar.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error iniciando OAuth MCP.';
+      if (opts.savedServerId) {
+        onUpdateServer(opts.savedServerId, { lastError: msg });
+      } else {
+        setValidationError(msg);
+      }
+    } finally {
+      setStartingOAuthKey(null);
+    }
+  };
+
+  const handleCommandOrUrlChange = (rawVal: string) => {
+    const parsed = parseMcpCliCommand(rawVal);
+    if (parsed) {
+      setServerName(parsed.name);
+      setServerType(parsed.transport);
+      setCommandOrUrl(parsed.serverUrl);
+      setAuthMode(parsed.authMode);
+      setSecretEnvVar(parsed.secretEnvVar);
+      setValidationError(null);
+      setDraftOAuthChallenge(null);
+      setCliImportNotice(
+        `Comando CLI importado: "${parsed.name}" (${parsed.transport}) → ${parsed.serverUrl}`,
+      );
+      return;
+    }
+    setCliImportNotice(null);
+    setCommandOrUrl(rawVal);
+    setValidationError(null);
+    setDraftOAuthChallenge(null);
   };
 
   const handleSaveValidatedServer = (e: React.FormEvent) => {
@@ -410,7 +560,7 @@ export function McpServerRegistryView({
               Comando / URL <span className="text-rose-600">*</span>
             </label>
             <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              {serverType === 'stdio' ? 'npx / node / uvx / python3' : 'http:// o https://'}
+              {serverType === 'stdio' ? 'npx / node / uvx / python3' : 'http://, https:// o builtin://frameo'}
             </span>
           </div>
           <input
@@ -418,16 +568,13 @@ export function McpServerRegistryView({
             type="text"
             required
             value={commandOrUrl}
-            onChange={(e) => {
-              setCommandOrUrl(e.target.value);
-              setValidationError(null);
-            }}
+            onChange={(e) => handleCommandOrUrlChange(e.target.value)}
             placeholder={
               serverType === 'stdio'
-                ? 'npx -y @modelcontextprotocol/server-everything'
+                ? 'npx -y @modelcontextprotocol/server-everything o gemini mcp add ...'
                 : serverType === 'sse'
                   ? 'http://127.0.0.1:3001/sse'
-                  : 'http://127.0.0.1:8080/mcp'
+                  : 'https://mcp.frameo.ai/mcp, builtin://frameo o pega gemini mcp add ...'
             }
             className={`w-full rounded-lg border bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100 ${
               commandOrUrl.trim() && !syntaxCheck.valid
@@ -437,6 +584,11 @@ export function McpServerRegistryView({
                   : 'border-slate-200 focus:border-blue-600 dark:border-slate-800'
             }`}
           />
+          {cliImportNotice && (
+            <p className="text-[11px] font-medium text-blue-700 dark:text-cyan-300">
+              {cliImportNotice}
+            </p>
+          )}
           {commandOrUrl.trim() && !syntaxCheck.valid && (
             <p className="text-[11px] text-rose-600 dark:text-rose-400">
               {syntaxCheck.message}
@@ -507,9 +659,33 @@ export function McpServerRegistryView({
 
         {/* Validation Feedback Banner */}
         {validationError && (
-          <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>Inactivo: {validationError}</span>
+          <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>Inactivo: {validationError}</span>
+            </div>
+            {draftOAuthChallenge && (
+              <button
+                type="button"
+                disabled={startingOAuthKey === 'draft'}
+                onClick={() =>
+                  void handleStartOAuthPopup({
+                    key: 'draft',
+                    serverUrl: draftOAuthChallenge.serverUrl,
+                    resourceMetadataUrl: draftOAuthChallenge.resourceMetadataUrl,
+                    inheritProxy: useCorporateProxy,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                {startingOAuthKey === 'draft' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
+                <span>Iniciar sesión OAuth MCP</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -744,9 +920,34 @@ export function McpServerRegistryView({
 
                   {/* Inactive reason if failed */}
                   {status === 'inactive' && srv.lastError && (
-                    <p className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200">
-                      {srv.lastError}
-                    </p>
+                    <div className="space-y-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200">
+                      <p>{srv.lastError}</p>
+                      {(serverOAuthChallenges[srv.id] || /oauth|401/i.test(srv.lastError)) &&
+                        srv.transport !== 'stdio' && (
+                          <button
+                            type="button"
+                            disabled={startingOAuthKey === srv.id}
+                            onClick={() =>
+                              void handleStartOAuthPopup({
+                                key: srv.id,
+                                serverUrl: serverOAuthChallenges[srv.id]?.serverUrl || target,
+                                resourceMetadataUrl:
+                                  serverOAuthChallenges[srv.id]?.resourceMetadataUrl,
+                                inheritProxy: srv.useCorporateProxy !== false,
+                                savedServerId: srv.id,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
+                          >
+                            {startingOAuthKey === srv.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <ShieldCheck className="h-3 w-3" />
+                            )}
+                            <span>Iniciar sesión OAuth MCP</span>
+                          </button>
+                        )}
+                    </div>
                   )}
 
                   {/* Action Toolbar */}

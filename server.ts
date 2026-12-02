@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import express from 'express';
 import fs from 'fs';
@@ -970,17 +971,44 @@ async function startServer() {
     };
   }
 
+  function normalizeOllamaTargetBase(rawUrl: string | undefined, fallbackUrl: string): string {
+    const clean = (rawUrl || fallbackUrl).trim().replace(/\/+$/, '');
+    if (!clean) return fallbackUrl;
+    if (/\/v\d+$/i.test(clean)) return clean;
+    return clean.replace(/\/api(?:\/(?:tags|chat|version|generate))?$/i, '') || clean;
+  }
+
+  function resolveOllamaApiKey(requestedEnvVar?: string): {
+    key: string;
+    source?: string;
+    missingRequestedEnvVar?: string;
+  } {
+    const cleanEnvName = (requestedEnvVar || '').trim().toUpperCase();
+    if (cleanEnvName === 'NONE') return { key: '' };
+    if (cleanEnvName && cleanEnvName !== 'AUTO') {
+      if (SAFE_SECRET_ENV_REGEX.test(cleanEnvName)) {
+        const val = (process.env[cleanEnvName] || '').trim();
+        if (val) return { key: val, source: cleanEnvName };
+        return { key: '', missingRequestedEnvVar: cleanEnvName };
+      }
+      return { key: '', missingRequestedEnvVar: cleanEnvName };
+    }
+    const defaultVal = (process.env.OLLAMA_API_KEY || '').trim();
+    return defaultVal ? { key: defaultVal, source: 'OLLAMA_API_KEY' } : { key: '' };
+  }
+
   function buildOllamaHeaders(
     includeContentType = true,
     customHeader?: Record<string, string>,
+    requestedEnvVar?: string,
   ): Record<string, string> {
     const headers: Record<string, string> = { ...(customHeader || {}) };
     if (includeContentType) {
       headers['Content-Type'] = 'application/json';
     }
-    const apiKey = process.env.OLLAMA_API_KEY?.trim();
-    if (apiKey && !headers.Authorization && !headers.authorization) {
-      headers.Authorization = `Bearer ${apiKey}`;
+    const { key } = resolveOllamaApiKey(requestedEnvVar);
+    if (key && !headers.Authorization && !headers.authorization) {
+      headers.Authorization = `Bearer ${key}`;
     }
     return headers;
   }
@@ -989,32 +1017,47 @@ async function startServer() {
     isOneAi = false,
     requestedEnvVar?: string,
     platform?: string,
-  ): { key: string; source?: string } {
+    targetUrl?: string,
+  ): { key: string; source?: string; missingRequestedEnvVar?: string } {
     const cleanEnvName = (requestedEnvVar || '').trim().toUpperCase();
-    if (cleanEnvName && SAFE_SECRET_ENV_REGEX.test(cleanEnvName)) {
-      const val = (process.env[cleanEnvName] || '').trim();
-      if (val) return { key: val, source: cleanEnvName };
+    if (cleanEnvName === 'NONE') {
+      return { key: '' };
+    }
+    if (cleanEnvName && cleanEnvName !== 'AUTO') {
+      if (SAFE_SECRET_ENV_REGEX.test(cleanEnvName)) {
+        const val = (process.env[cleanEnvName] || '').trim();
+        if (val) return { key: val, source: cleanEnvName };
+      }
+      // Strict isolation: do NOT fall back to another provider's secret
+      return { key: '', missingRequestedEnvVar: cleanEnvName };
     }
 
-    const candidates: string[] = isOneAi
-      ? ['ONEAI_API_KEY', 'ONEAIAPIKEY_API_KEY', 'WEBSERVICE_API_KEY', 'API_KEY']
-      : platform === 'anthropic'
-        ? [
-            'ANTHROPIC_API_KEY',
-            'ONEAI_API_KEY',
-            'ONEAIAPIKEY_API_KEY',
-            'WEBSERVICE_API_KEY',
-            'API_KEY',
-          ]
-        : [
-            'WEBSERVICE_API_KEY',
-            'ONEAI_API_KEY',
-            'ONEAIAPIKEY_API_KEY',
-            'OPENAI_API_KEY',
-            'ANTHROPIC_API_KEY',
-            'API_KEY',
-            'OLLAMA_API_KEY',
-          ];
+    const hostLower = (() => {
+      try {
+        return targetUrl ? new URL(targetUrl).hostname.toLowerCase() : '';
+      } catch {
+        return (targetUrl || '').toLowerCase();
+      }
+    })();
+
+    let candidates: string[];
+    if (isOneAi || hostLower.includes('oneaiapikey.com')) {
+      candidates = ['ONEAI_API_KEY', 'ONEAIAPIKEY_API_KEY'];
+    } else if (hostLower.includes('api.openai.com')) {
+      candidates = ['OPENAI_API_KEY'];
+    } else if (hostLower.includes('api.anthropic.com') || platform === 'anthropic') {
+      candidates = ['ANTHROPIC_API_KEY'];
+    } else if (hostLower.includes('generativelanguage.googleapis.com')) {
+      candidates = ['GEMINI_API_KEY'];
+    } else if (hostLower.includes('api.groq.com')) {
+      candidates = ['GROQ_API_KEY', 'WEBSERVICE_API_KEY'];
+    } else if (hostLower.includes('api.deepseek.com')) {
+      candidates = ['DEEPSEEK_API_KEY', 'WEBSERVICE_API_KEY'];
+    } else if (hostLower.includes('openrouter.ai')) {
+      candidates = ['OPENROUTER_API_KEY', 'WEBSERVICE_API_KEY'];
+    } else {
+      candidates = ['WEBSERVICE_API_KEY', 'API_KEY'];
+    }
 
     for (const envName of candidates) {
       const val = (process.env[envName] || '').trim();
@@ -1029,12 +1072,13 @@ async function startServer() {
     isOneAi = false,
     requestedEnvVar?: string,
     platform?: string,
+    targetUrl?: string,
   ): Record<string, string> {
     const headers: Record<string, string> = { ...(customHeader || {}) };
     if (includeContentType) {
       headers['Content-Type'] = 'application/json';
     }
-    const { key } = resolveWebserviceApiKey(isOneAi, requestedEnvVar, platform);
+    const { key } = resolveWebserviceApiKey(isOneAi, requestedEnvVar, platform, targetUrl);
     if (platform === 'anthropic') {
       headers['anthropic-version'] = '2023-06-01';
       if (key) {
@@ -1088,7 +1132,9 @@ async function startServer() {
       };
     }
 
-    const baseWithV1 = /\/(v\d+(?:alpha|beta)?|openai)$/i.test(base) ? base : `${base}/v1`;
+    const baseWithV1 = /\/(v\d+(?:alpha|beta)?(?:\/openai)?|openai\/v\d+)$/i.test(base)
+      ? base
+      : `${base}/v1`;
     return {
       modelsUrl: `${baseWithV1}/models`,
       chatUrl: `${baseWithV1}/chat/completions`,
@@ -1398,6 +1444,7 @@ async function startServer() {
   app.post('/api/ollama/probe', async (req, res) => {
     const body = (req.body || {}) as {
       baseUrl?: string;
+      secretEnvVar?: string;
       proxyEnabled?: boolean;
       proxyUrl?: string;
       customHeaderName?: string;
@@ -1405,8 +1452,12 @@ async function startServer() {
       customHeaders?: DynamicHeaderInput[];
     };
     const allowLocal = isRequestLocal(req);
-    const target = validateOutboundUrl(
+    const normalizedBase = normalizeOllamaTargetBase(
       body.baseUrl,
+      process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
+    );
+    const target = validateOutboundUrl(
+      normalizedBase,
       process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
       allowLocal,
     );
@@ -1417,7 +1468,8 @@ async function startServer() {
           ? body.proxyEnabled
           : Boolean(body.proxyUrl?.trim()),
     });
-    const hasApiKey = Boolean(process.env.OLLAMA_API_KEY?.trim());
+    const ollamaKeyInfo = resolveOllamaApiKey(body.secretEnvVar);
+    const hasApiKey = Boolean(ollamaKeyInfo.key);
 
     if (!target.ok) {
       res.status(400).json({
@@ -1455,7 +1507,7 @@ async function startServer() {
     );
 
     try {
-      const headers = buildOllamaHeaders(false, resolvedHdrs.requestHeaders);
+      const headers = buildOllamaHeaders(false, resolvedHdrs.requestHeaders, body.secretEnvVar);
       if (target.isV1) {
         const modelsRes = await outboundRequest(`${target.url}/models`, {
           method: 'GET',
@@ -1601,6 +1653,7 @@ async function startServer() {
     const body = (req.body || {}) as StreamRequestBody & {
       baseUrl?: string;
       model?: string;
+      secretEnvVar?: string;
       proxyEnabled?: boolean;
       proxyUrl?: string;
       customHeaderName?: string;
@@ -1609,8 +1662,12 @@ async function startServer() {
     };
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const allowLocal = isRequestLocal(req);
-    const target = validateOutboundUrl(
+    const normalizedBase = normalizeOllamaTargetBase(
       body.baseUrl,
+      process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
+    );
+    const target = validateOutboundUrl(
+      normalizedBase,
       process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
       allowLocal,
     );
@@ -1695,7 +1752,7 @@ async function startServer() {
 
       const upstreamRes = await outboundRequest(endpoint, {
         method: 'POST',
-        headers: buildOllamaHeaders(true, resolvedHdrs.requestHeaders),
+        headers: buildOllamaHeaders(true, resolvedHdrs.requestHeaders, body.secretEnvVar),
         signal: upstreamAbort.signal,
         proxyUrl: proxyResolved.url,
         proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
@@ -1715,6 +1772,11 @@ async function startServer() {
           else if (parsed.error?.message) parsedErr = parsed.error.message;
         } catch {
           // keep raw
+        }
+        if (upstreamRes.status === 404 || /not[_\s-]?found|no endpoints/i.test(parsedErr)) {
+          throw new Error(
+            `${parsedErr || 'Endpoint o modelo no encontrado (404)'} — Verifica el endpoint (${endpoint}) y el modelo "${model}" en el panel de Ollama.`,
+          );
         }
         throw new Error(parsedErr || `Ollama respondió con estado ${upstreamRes.status}.`);
       }
@@ -1794,6 +1856,7 @@ async function startServer() {
       const {
         baseUrl,
         model,
+        secretEnvVar,
         proxyUrl,
         customHeaderName,
         customHeaderValue,
@@ -1804,6 +1867,7 @@ async function startServer() {
       } = req.body as {
         baseUrl?: string;
         model?: string;
+        secretEnvVar?: string;
         proxyUrl?: string;
         customHeaderName?: string;
         customHeaderValue?: string;
@@ -1817,8 +1881,12 @@ async function startServer() {
         return;
       }
       const allowLocal = isRequestLocal(req);
-      const target = validateOutboundUrl(
+      const normalizedBase = normalizeOllamaTargetBase(
         baseUrl,
+        process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
+      );
+      const target = validateOutboundUrl(
+        normalizedBase,
         process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
         allowLocal,
       );
@@ -1847,7 +1915,7 @@ async function startServer() {
 
       const upstreamRes = await outboundRequest(endpoint, {
         method: 'POST',
-        headers: buildOllamaHeaders(true, resolvedHdrs.requestHeaders),
+        headers: buildOllamaHeaders(true, resolvedHdrs.requestHeaders, secretEnvVar),
         proxyUrl: proxyResolved.url,
         proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
         body: JSON.stringify({
@@ -1920,7 +1988,12 @@ async function startServer() {
     const isOneAi =
       platform === 'oneai' ||
       (target.ok && target.url.toLowerCase().includes('oneaiapikey.com'));
-    const keyInfo = resolveWebserviceApiKey(isOneAi, body.secretEnvVar, platform);
+    const keyInfo = resolveWebserviceApiKey(
+      isOneAi,
+      body.secretEnvVar,
+      platform,
+      target.ok ? target.url : body.baseUrl,
+    );
     const hasApiKey = Boolean(keyInfo.key);
 
     if (!target.ok) {
@@ -1968,6 +2041,7 @@ async function startServer() {
         isOneAi,
         body.secretEnvVar,
         platform,
+        target.url,
       );
 
       if (platform === 'custom-rest') {
@@ -1986,6 +2060,7 @@ async function startServer() {
               isOneAi,
               body.secretEnvVar,
               platform,
+              target.url,
             ),
             signal: controller.signal,
             proxyUrl: proxyResolved.url,
@@ -2022,9 +2097,11 @@ async function startServer() {
         throw new Error(
           hasApiKey
             ? `Autenticación rechazada (${modelsRes.status}) usando ${keyInfo.source || 'clave del servidor'}. Verifica el valor de la clave en Settings > Secrets.`
-            : isOneAi
-              ? 'Falta configurar ONEAI_API_KEY (o ONEAIAPIKEY_API_KEY / WEBSERVICE_API_KEY) en Settings > Secrets.'
-              : 'El endpoint requiere autenticación. Configura tu clave API en Settings > Secrets.',
+            : keyInfo.missingRequestedEnvVar
+              ? `Falta configurar ${keyInfo.missingRequestedEnvVar} en Settings > Secrets para este conector.`
+              : isOneAi
+                ? 'Falta configurar ONEAI_API_KEY (o ONEAIAPIKEY_API_KEY) en Settings > Secrets.'
+                : 'El endpoint requiere autenticación. Configura tu clave API en Settings > Secrets.',
         );
       }
 
@@ -2038,6 +2115,7 @@ async function startServer() {
             isOneAi,
             body.secretEnvVar,
             platform,
+            target.url,
           ),
           signal: controller.signal,
           proxyUrl: proxyResolved.url,
@@ -2060,9 +2138,7 @@ async function startServer() {
           ok: true,
           endpoint: endpoints.chatUrl,
           latencyMs: Math.max(1, Date.now() - startedAt),
-          models: isOneAi
-            ? [{ name: 'dealignai-deepseek-v4.1-flash-uncensored-fp8:free' }]
-            : [],
+          models: [],
           proxyActive: Boolean(proxyResolved.url),
           hasApiKey,
           secretSource: keyInfo.source,
@@ -2074,11 +2150,16 @@ async function startServer() {
         throw new Error(`El webservice respondió con estado ${modelsRes.status}.`);
       }
 
-      const payload = await modelsRes.json<{
-        data?: Array<{ id?: string; name?: string }>;
-        models?: Array<{ id?: string; name?: string }>;
-      }>();
-      const rawList = payload.data || payload.models || [];
+      const payload = await modelsRes.json<
+        | Array<{ id?: string; name?: string }>
+        | {
+            data?: Array<{ id?: string; name?: string }>;
+            models?: Array<{ id?: string; name?: string }>;
+          }
+      >();
+      const rawList = Array.isArray(payload)
+        ? payload
+        : payload.data || payload.models || [];
       const seen = new Set<string>();
       const models: Array<{ name: string }> = [];
       for (const item of rawList) {
@@ -2086,12 +2167,6 @@ async function startServer() {
         if (!name || seen.has(name)) continue;
         seen.add(name);
         models.push({ name });
-      }
-      if (
-        isOneAi &&
-        !seen.has('dealignai-deepseek-v4.1-flash-uncensored-fp8:free')
-      ) {
-        models.unshift({ name: 'dealignai-deepseek-v4.1-flash-uncensored-fp8:free' });
       }
 
       res.json({
@@ -2152,7 +2227,7 @@ async function startServer() {
           : Boolean(body.proxyUrl?.trim()),
     });
     const platform = body.platform || 'openai-compat';
-    const model = (body.model || 'gpt-4o-mini').trim() || 'gpt-4o-mini';
+    const model = (body.model || (platform === 'custom-rest' ? 'default' : '')).trim();
 
     if (messages.length === 0) {
       res.status(400).json({ error: 'Se requiere al menos un mensaje.' });
@@ -2160,6 +2235,13 @@ async function startServer() {
     }
     if (!target.ok) {
       res.status(400).json({ error: target.error });
+      return;
+    }
+    if (!model) {
+      res.status(400).json({
+        error:
+          'Este conector no tiene un modelo seleccionado. Abre Proxy/API, pulsa "Probar" / "Sincronizar" y elige un modelo disponible.',
+      });
       return;
     }
     if (!proxyResolved.ok) {
@@ -2189,7 +2271,12 @@ async function startServer() {
     try {
       const isOneAi =
         platform === 'oneai' || target.url.toLowerCase().includes('oneaiapikey.com');
-      const keyInfo = resolveWebserviceApiKey(isOneAi, body.secretEnvVar, platform);
+      const keyInfo = resolveWebserviceApiKey(
+        isOneAi,
+        body.secretEnvVar,
+        platform,
+        target.url,
+      );
       const resolvedHdrs = resolveDynamicHeaders(
         body.customHeaderName,
         body.customHeaderValue,
@@ -2202,9 +2289,14 @@ async function startServer() {
           customHdr['x-api-key'] ||
           customHdr['X-API-Key'],
       );
+      if (keyInfo.missingRequestedEnvVar && !hasCustomAuth) {
+        throw new Error(
+          `La variable ${keyInfo.missingRequestedEnvVar} asignada a este conector no está configurada en Settings > Secrets.`,
+        );
+      }
       if (isOneAi && !keyInfo.key && !hasCustomAuth) {
         throw new Error(
-          'Falta configurar ONEAI_API_KEY (o ONEAIAPIKEY_API_KEY / WEBSERVICE_API_KEY) en Settings > Secrets.',
+          'Falta configurar ONEAI_API_KEY (o ONEAIAPIKEY_API_KEY) en Settings > Secrets.',
         );
       }
 
@@ -2264,6 +2356,7 @@ async function startServer() {
         isOneAi,
         body.secretEnvVar,
         platform,
+        target.url,
       );
 
       if (platform === 'custom-rest') {
@@ -2389,6 +2482,14 @@ async function startServer() {
           } catch {
             // keep raw
           }
+          if (
+            upstreamRes.status === 404 ||
+            /no endpoints found|not[_\s-]?found|model.*does not exist/i.test(cleanErr)
+          ) {
+            throw new Error(
+              `${cleanErr || `HTTP ${upstreamRes.status}`} — Endpoint: ${endpoints.chatUrl} · Modelo: "${model}". Sincroniza los modelos reales de este conector en Proxy/API.`,
+            );
+          }
           throw new Error(
             cleanErr || `El endpoint Anthropic respondió con estado ${upstreamRes.status}.`,
           );
@@ -2511,8 +2612,16 @@ async function startServer() {
         if (upstreamRes.status === 401 || upstreamRes.status === 403) {
           throw new Error(
             isOneAi
-              ? `Autenticación rechazada por One AI (${upstreamRes.status}). Verifica tu clave en Settings > Secrets.`
-              : `Autenticación rechazada por el webservice (${upstreamRes.status}).`,
+              ? `Autenticación rechazada por One AI (${upstreamRes.status}). Verifica tu clave ${keyInfo.source || 'ONEAI_API_KEY'} en Settings > Secrets.`
+              : `Autenticación rechazada por ${endpoints.chatUrl} (${upstreamRes.status}) usando ${keyInfo.source || 'clave del conector'}.`,
+          );
+        }
+        if (
+          upstreamRes.status === 404 ||
+          /no endpoints found|not[_\s-]?found|model.*does not exist/i.test(cleanErr)
+        ) {
+          throw new Error(
+            `${cleanErr || `HTTP ${upstreamRes.status}`} — Endpoint: ${endpoints.chatUrl} · Modelo: "${model}". Sincroniza los modelos reales de este conector en Proxy/API.`,
           );
         }
         throw new Error(
@@ -2533,10 +2642,14 @@ async function startServer() {
           text?: string;
         };
         if (parsed.error) {
-          throw new Error(
+          const msg =
             typeof parsed.error === 'string'
               ? parsed.error
-              : parsed.error.message || 'Error en el webservice externo.',
+              : parsed.error.message || 'Error en el webservice externo.';
+          throw new Error(
+            /no endpoints found|not[_\s-]?found|model.*does not exist/i.test(msg)
+              ? `${msg} — Endpoint: ${endpoints.chatUrl} · Modelo: "${model}". Sincroniza los modelos reales de este conector en Proxy/API.`
+              : msg,
           );
         }
         const fullText =
@@ -2583,10 +2696,14 @@ async function startServer() {
           text?: string;
         };
         if (parsed.error) {
-          throw new Error(
+          const msg =
             typeof parsed.error === 'string'
               ? parsed.error
-              : parsed.error.message || 'Error en el webservice externo.',
+              : parsed.error.message || 'Error en el webservice externo.';
+          throw new Error(
+            /no endpoints found|not[_\s-]?found|model.*does not exist/i.test(msg)
+              ? `${msg} — Endpoint: ${endpoints.chatUrl} · Modelo: "${model}". Sincroniza los modelos reales de este conector en Proxy/API.`
+              : msg,
           );
         }
         const delta =
@@ -2743,16 +2860,29 @@ async function startServer() {
       const mimeType = semi > 5 ? mediaUrl.slice(5, semi) : inferMimeFromKind(fallbackKind);
       return { dataUrl: mediaUrl, mimeType };
     }
-    const checked = validateOutboundUrl(mediaUrl, mediaUrl, allowLocal);
+    const checked = allowLocal
+      ? validateOutboundUrl(mediaUrl, mediaUrl, true)
+      : await assertPublicOutboundUrl(mediaUrl);
     if (!checked.ok) {
       throw new Error(`URL de resultado bloqueada: ${checked.error}`);
     }
-    const assetRes = await outboundRequest(checked.url, {
+    let assetRes = await outboundRequest(checked.url, {
       method: 'GET',
       headers,
       signal,
       proxyUrl,
     });
+    if (!assetRes.ok && (assetRes.status === 400 || assetRes.status === 403) && (headers.Authorization || headers['x-api-key'])) {
+      const strippedHeaders = { ...headers };
+      delete strippedHeaders.Authorization;
+      delete strippedHeaders['x-api-key'];
+      assetRes = await outboundRequest(checked.url, {
+        method: 'GET',
+        headers: strippedHeaders,
+        signal,
+        proxyUrl,
+      });
+    }
     if (!assetRes.ok) {
       throw new Error(`No se pudo descargar el resultado multimedia (${assetRes.status}).`);
     }
@@ -2827,12 +2957,34 @@ async function startServer() {
       (typeof rec.poll_url === 'string' ? rec.poll_url : undefined);
 
     if (typeof rec.error === 'string' && rec.error) return { error: rec.error, status };
-    if (rec.error && typeof rec.error === 'object' && typeof (rec.error as { message?: string }).message === 'string') {
-      return { error: (rec.error as { message: string }).message, status };
+    if (rec.error && typeof rec.error === 'object') {
+      const errObj = rec.error as { code?: string; message?: string };
+      if (typeof errObj.message === 'string' && errObj.message) {
+        return {
+          error: errObj.code ? `${errObj.code}: ${errObj.message}` : errObj.message,
+          status,
+        };
+      }
     }
 
     let foundUrl: string | undefined;
     let foundB64: string | undefined;
+
+    if (Array.isArray(rec.outputs) && rec.outputs.length > 0) {
+      for (const outItem of rec.outputs) {
+        if (
+          outItem &&
+          typeof outItem === 'object' &&
+          typeof (outItem as { url?: unknown }).url === 'string'
+        ) {
+          const candidate = String((outItem as { url: string }).url).trim();
+          if (/^https?:\/\//i.test(candidate) || candidate.startsWith('data:')) {
+            foundUrl = candidate;
+            break;
+          }
+        }
+      }
+    }
 
     const visit = (node: unknown, depth: number) => {
       if (depth > 6 || foundUrl || foundB64 || !node) return;
@@ -2851,6 +3003,7 @@ async function startServer() {
             s.includes('fal.media') ||
             s.includes('oaidalleapiprodscus') ||
             s.includes('pollinations.ai') ||
+            s.includes('frameo.ai') ||
             s.includes('/file=')
           ) {
             foundUrl = s;
@@ -2870,7 +3023,7 @@ async function startServer() {
             return;
           }
         }
-        for (const key of ['video_url', 'image_url', 'gif_url', 'url', 'output', 'video', 'image', 'images', 'data', 'artifacts', 'result']) {
+        for (const key of ['video_url', 'image_url', 'gif_url', 'url', 'outputs', 'output', 'video', 'image', 'images', 'data', 'artifacts', 'result']) {
           if (key in obj) visit(obj[key], depth + 1);
           if (foundUrl || foundB64) return;
         }
@@ -2921,6 +3074,452 @@ async function startServer() {
     return { width: 1024, height: 1024, sizeStr: '1024x1024' };
   }
 
+  const FRAMEO_API_BASE = 'https://api.frameo.ai/v1';
+
+  function sanitizeFrameoGenerationId(rawId: unknown): string {
+    const clean = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!clean || !/^[a-zA-Z0-9_-]{1,128}$/.test(clean)) {
+      throw new Error(
+        'El ID de generación de Frameo no es válido (solo caracteres alfanuméricos, guiones y guiones bajos).',
+      );
+    }
+    return clean;
+  }
+
+  function resolveFrameoBaseUrl(
+    rawUrl: string | undefined,
+    allowLocal: boolean,
+  ): { ok: true; baseUrl: string } | { ok: false; error: string } {
+    const raw = (rawUrl || FRAMEO_API_BASE).trim().replace(/\/+$/, '');
+    let candidate = raw || FRAMEO_API_BASE;
+    candidate = candidate.replace(/\/(generations|models)(\/.*)?$/i, '');
+    if (!candidate.endsWith('/v1')) {
+      candidate = `${candidate.replace(/\/+$/, '')}/v1`;
+    }
+    const checked = validateOutboundUrl(candidate, FRAMEO_API_BASE, allowLocal);
+    if (!checked.ok) return { ok: false, error: checked.error };
+    return { ok: true, baseUrl: checked.url };
+  }
+
+  function buildFrameoGenerationBody(params: {
+    model?: string;
+    prompt: string;
+    kind?: string;
+    durationSeconds?: number;
+    resolution?: string;
+    aspectRatio?: string;
+    generateAudio?: boolean;
+    imageUrl?: string;
+    extraParams?: Record<string, unknown>;
+    allowLocal: boolean;
+  }): Record<string, unknown> {
+    const cleanPrompt = params.prompt.trim();
+    if (!cleanPrompt) {
+      throw new Error('Escribe un prompt para generar con Frameo AI.');
+    }
+    const model = (params.model || '').trim();
+    if (!model) {
+      throw new Error(
+        'Debes elegir o escribir un modelo disponible de Frameo (consúltalos con /v1/models o frameo_list_models).',
+      );
+    }
+
+    const payload: Record<string, unknown> = {
+      model,
+      prompt: cleanPrompt,
+    };
+
+    const durationRaw = params.durationSeconds;
+    if (typeof durationRaw === 'number' && Number.isFinite(durationRaw) && durationRaw > 0) {
+      payload.duration_seconds = Math.min(120, Math.max(1, Math.round(durationRaw)));
+    }
+
+    const resolution = (params.resolution || '').trim();
+    if (resolution) {
+      payload.resolution = resolution;
+    }
+
+    const aspectRatio = (params.aspectRatio || '').trim();
+    if (aspectRatio) {
+      payload.aspect_ratio = aspectRatio;
+    }
+
+    if (typeof params.generateAudio === 'boolean') {
+      payload.generate_audio = params.generateAudio;
+    }
+
+    const imgUrl = (params.imageUrl || '').trim();
+    if (imgUrl) {
+      if (imgUrl.startsWith('data:')) {
+        throw new Error(
+          'Frameo requiere una URL pública https:// para imágenes de entrada (Uploads/URL), no base64 local.',
+        );
+      }
+      const checkedImg = validateOutboundUrl(imgUrl, '', params.allowLocal);
+      if (!checkedImg.ok) {
+        throw new Error(`URL de imagen de entrada no válida: ${checkedImg.error}`);
+      }
+      payload.image_url = checkedImg.url;
+    }
+
+    if (params.extraParams && typeof params.extraParams === 'object' && !Array.isArray(params.extraParams)) {
+      for (const [k, v] of Object.entries(params.extraParams)) {
+        if (k && v !== undefined && !(k in payload)) {
+          payload[k] = v;
+        }
+      }
+    }
+
+    return payload;
+  }
+
+  async function callFrameoApi<T = Record<string, unknown>>(params: {
+    path: string;
+    method: 'GET' | 'POST';
+    baseUrl?: string;
+    body?: Record<string, unknown>;
+    idempotencyKey?: string;
+    secretEnvVar?: string;
+    allowLocal: boolean;
+    proxyEnabled?: boolean;
+    proxyUrl?: string;
+    customHeaders?: Record<string, string>;
+    proxyAuthHeader?: string;
+    signal?: AbortSignal;
+  }): Promise<{ data: T; baseUrl: string; secretSource?: string }> {
+    const resolvedBase = resolveFrameoBaseUrl(params.baseUrl, params.allowLocal);
+    if (!resolvedBase.ok) {
+      throw new Error(resolvedBase.error);
+    }
+    const cleanPath = params.path.startsWith('/') ? params.path : `/${params.path}`;
+    const fullUrl = `${resolvedBase.baseUrl}${cleanPath}`;
+    const secret = resolveMediaSecret(params.secretEnvVar || 'FRAMEO_API_KEY', [
+      'FRAMEO_API_KEY',
+    ]);
+    if (!secret.key) {
+      throw new Error(
+        'Falta FRAMEO_API_KEY en Settings > Secrets (o archivo .env). Agrega tu API key de Frameo para conectar con https://api.frameo.ai/v1.',
+      );
+    }
+    const proxyResolved = resolveProxyUrl(params.proxyUrl, params.allowLocal, {
+      targetUrl: fullUrl,
+      proxyEnabled: Boolean(params.proxyEnabled),
+    });
+    if (!proxyResolved.ok) {
+      throw new Error(proxyResolved.error);
+    }
+
+    const headers: Record<string, string> = {
+      ...(params.customHeaders || {}),
+      Authorization: `Bearer ${secret.key}`,
+      'Content-Type': 'application/json',
+    };
+    if (params.method === 'POST') {
+      headers['Idempotency-Key'] = (params.idempotencyKey || '').trim() || crypto.randomUUID();
+    }
+
+    const upstreamRes = await outboundRequest(fullUrl, {
+      method: params.method,
+      headers,
+      ...(params.body ? { body: JSON.stringify(params.body) } : {}),
+      signal: params.signal,
+      proxyUrl: proxyResolved.url,
+      proxyAuthHeader: params.proxyAuthHeader,
+    });
+
+    const rawText = await upstreamRes.text().catch(() => '');
+    let parsed: Record<string, unknown> = {};
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        parsed = { rawText };
+      }
+    }
+
+    if (!upstreamRes.ok) {
+      const errObj =
+        parsed.error && typeof parsed.error === 'object'
+          ? (parsed.error as { code?: string; message?: string })
+          : null;
+      const errMsg =
+        (errObj?.message
+          ? errObj.code
+            ? `${errObj.code}: ${errObj.message}`
+            : errObj.message
+          : typeof parsed.error === 'string'
+            ? parsed.error
+            : typeof parsed.message === 'string'
+              ? parsed.message
+              : rawText) || `Frameo AI respondió con estado ${upstreamRes.status}.`;
+      throw new Error(errMsg);
+    }
+
+    return {
+      data: parsed as T,
+      baseUrl: resolvedBase.baseUrl,
+      secretSource: secret.source,
+    };
+  }
+
+  interface NormalizedFrameoModel {
+    id: string;
+    name?: string;
+    description?: string;
+    type?: string;
+    durations?: number[];
+    resolutions?: string[];
+    aspect_ratios?: string[];
+    supports_audio?: boolean;
+    supports_image_input?: boolean;
+    skills?: string[];
+    tools?: string[];
+    raw?: Record<string, unknown>;
+  }
+
+  function toStringArrayField(val: unknown): string[] {
+    if (!Array.isArray(val)) return [];
+    const out: string[] = [];
+    for (const item of val) {
+      if (typeof item === 'string' && item.trim()) {
+        out.push(item.trim());
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const label =
+          (typeof rec.name === 'string' && rec.name) ||
+          (typeof rec.id === 'string' && rec.id) ||
+          (typeof rec.slug === 'string' && rec.slug) ||
+          (typeof rec.title === 'string' && rec.title);
+        if (label) out.push(label.trim());
+      }
+    }
+    return out;
+  }
+
+  function normalizeFrameoCatalog(raw: unknown): {
+    models: NormalizedFrameoModel[];
+    skills: unknown[];
+    tools: unknown[];
+  } {
+    const normalizeEntry = (entry: unknown, fallbackId?: string): NormalizedFrameoModel | null => {
+      if (typeof entry === 'string' && entry.trim()) {
+        return { id: entry.trim(), name: entry.trim() };
+      }
+      if (!entry || typeof entry !== 'object') return null;
+      const rec = entry as Record<string, unknown>;
+      const id =
+        (typeof rec.id === 'string' && rec.id.trim()) ||
+        (typeof rec.model === 'string' && rec.model.trim()) ||
+        (typeof rec.slug === 'string' && rec.slug.trim()) ||
+        (fallbackId && fallbackId.trim()) ||
+        '';
+      if (!id) return null;
+
+      const durSource = Array.isArray(rec.durations)
+        ? rec.durations
+        : Array.isArray(rec.duration_seconds)
+          ? rec.duration_seconds
+          : Array.isArray(rec.supported_durations)
+            ? rec.supported_durations
+            : [];
+      const durations = durSource
+        .map((d) => Number(d))
+        .filter((d) => Number.isFinite(d) && d > 0);
+
+      const resolutions = toStringArrayField(
+        rec.resolutions ?? rec.supported_resolutions,
+      );
+      const aspect_ratios = toStringArrayField(
+        rec.aspect_ratios ?? rec.supported_aspect_ratios,
+      );
+      const skills = [
+        ...toStringArrayField(rec.skills),
+        ...toStringArrayField(rec.capabilities),
+        ...toStringArrayField(rec.features),
+        ...toStringArrayField(rec.tags),
+      ].filter((v, idx, arr) => arr.indexOf(v) === idx);
+      const tools = [
+        ...toStringArrayField(rec.tools),
+        ...toStringArrayField(rec.endpoints),
+        ...toStringArrayField(rec.actions),
+      ].filter((v, idx, arr) => arr.indexOf(v) === idx);
+
+      const inputImagesRaw =
+        rec.input_images ??
+        rec.supports_image_input ??
+        rec.image_input ??
+        rec.image_to_video;
+      const supports_image_input =
+        typeof inputImagesRaw === 'boolean'
+          ? inputImagesRaw
+          : typeof inputImagesRaw === 'number'
+            ? inputImagesRaw > 0
+            : Array.isArray(inputImagesRaw)
+              ? inputImagesRaw.length > 0
+              : Boolean(inputImagesRaw);
+
+      const audioRaw = rec.supports_audio ?? rec.generate_audio ?? rec.audio;
+      const supports_audio = typeof audioRaw === 'boolean' ? audioRaw : Boolean(audioRaw);
+
+      return {
+        id,
+        name:
+          (typeof rec.name === 'string' && rec.name.trim()) ||
+          (typeof rec.title === 'string' && rec.title.trim()) ||
+          (typeof rec.label === 'string' && rec.label.trim()) ||
+          id,
+        description:
+          (typeof rec.description === 'string' && rec.description.trim()) ||
+          (typeof rec.summary === 'string' && rec.summary.trim()) ||
+          undefined,
+        type:
+          (typeof rec.type === 'string' && rec.type.trim()) ||
+          (typeof rec.kind === 'string' && rec.kind.trim()) ||
+          (typeof rec.modality === 'string' && rec.modality.trim()) ||
+          (typeof rec.category === 'string' && rec.category.trim()) ||
+          undefined,
+        ...(durations.length > 0 ? { durations } : {}),
+        ...(resolutions.length > 0 ? { resolutions } : {}),
+        ...(aspect_ratios.length > 0 ? { aspect_ratios } : {}),
+        ...(audioRaw !== undefined ? { supports_audio } : {}),
+        ...(inputImagesRaw !== undefined ? { supports_image_input } : {}),
+        ...(skills.length > 0 ? { skills } : {}),
+        ...(tools.length > 0 ? { tools } : {}),
+        raw: rec,
+      };
+    };
+
+    const models: NormalizedFrameoModel[] = [];
+    let skills: unknown[] = [];
+    let tools: unknown[] = [];
+
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        const norm = normalizeEntry(item);
+        if (norm) models.push(norm);
+      }
+    } else if (raw && typeof raw === 'object') {
+      const obj = raw as Record<string, unknown>;
+      if (Array.isArray(obj.skills)) skills = obj.skills;
+      else if (Array.isArray(obj.capabilities)) skills = obj.capabilities;
+      if (Array.isArray(obj.tools)) tools = obj.tools;
+
+      const listCandidate =
+        (Array.isArray(obj.models) && obj.models) ||
+        (Array.isArray(obj.data) && obj.data) ||
+        (Array.isArray(obj.items) && obj.items) ||
+        (Array.isArray(obj.results) && obj.results) ||
+        null;
+
+      if (listCandidate) {
+        for (const item of listCandidate) {
+          const norm = normalizeEntry(item);
+          if (norm) models.push(norm);
+        }
+      } else {
+        for (const [k, v] of Object.entries(obj)) {
+          if (k === 'skills' || k === 'tools' || k === 'capabilities' || k === 'error') continue;
+          const norm = normalizeEntry(v, k);
+          if (norm) models.push(norm);
+        }
+      }
+    }
+
+    return { models, skills, tools };
+  }
+
+  async function fetchFrameoCatalog(params: {
+    baseUrl?: string;
+    secretEnvVar?: string;
+    allowLocal: boolean;
+    proxyEnabled?: boolean;
+    proxyUrl?: string;
+    customHeaders?: Record<string, string>;
+    proxyAuthHeader?: string;
+    signal?: AbortSignal;
+  }): Promise<{
+    baseUrl: string;
+    models: NormalizedFrameoModel[];
+    skills: unknown[];
+    tools: unknown[];
+    raw: unknown;
+    secretSource?: string;
+  }> {
+    const result = await callFrameoApi<unknown>({
+      path: '/models',
+      method: 'GET',
+      baseUrl: params.baseUrl,
+      secretEnvVar: params.secretEnvVar,
+      allowLocal: params.allowLocal,
+      proxyEnabled: params.proxyEnabled,
+      proxyUrl: params.proxyUrl,
+      customHeaders: params.customHeaders,
+      proxyAuthHeader: params.proxyAuthHeader,
+      signal: params.signal,
+    });
+    const normalized = normalizeFrameoCatalog(result.data);
+    return {
+      baseUrl: result.baseUrl,
+      models: normalized.models,
+      skills: normalized.skills,
+      tools: normalized.tools,
+      raw: result.data,
+      secretSource: result.secretSource,
+    };
+  }
+
+  app.post('/api/media/frameo/models', async (req, res) => {
+    const body = (req.body || {}) as {
+      baseUrl?: string;
+      secretEnvVar?: string;
+      proxyEnabled?: boolean;
+      proxyUrl?: string;
+      customHeaderName?: string;
+      customHeaderValue?: string;
+      customHeaders?: DynamicHeaderInput[];
+    };
+    const allowLocal = isRequestLocal(req);
+    const resolvedHdrs = resolveDynamicHeaders(
+      body.customHeaderName,
+      body.customHeaderValue,
+      body.customHeaders,
+    );
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const catalog = await fetchFrameoCatalog({
+        baseUrl: body.baseUrl,
+        secretEnvVar: body.secretEnvVar,
+        allowLocal,
+        proxyEnabled: body.proxyEnabled,
+        proxyUrl: body.proxyUrl,
+        customHeaders: resolvedHdrs.requestHeaders,
+        proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
+        signal: controller.signal,
+      });
+
+      res.json({
+        ok: true,
+        baseUrl: catalog.baseUrl,
+        models: catalog.models,
+        skills: catalog.skills,
+        tools: catalog.tools,
+        raw: catalog.raw,
+        secretSource: catalog.secretSource,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        models: [],
+        skills: [],
+        tools: [],
+        error: err instanceof Error ? err.message : 'No se pudieron consultar los modelos de Frameo AI.',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   app.post('/api/media/generate', async (req, res) => {
     const body = (req.body || {}) as {
       engine?: string;
@@ -2931,6 +3530,9 @@ async function startServer() {
       model?: string;
       aspectRatio?: string;
       durationSec?: number;
+      resolution?: string;
+      generateAudio?: boolean;
+      idempotencyKey?: string;
       seed?: number;
       secretEnvVar?: string;
       authMode?: string;
@@ -3024,6 +3626,7 @@ async function startServer() {
       }
 
       const defaultEndpointByEngine: Record<string, string> = {
+        frameo: 'https://api.frameo.ai/v1/generations',
         oneai:
           kind === 'video'
             ? 'https://api.oneaiapikey.com/v1/videos/generations'
@@ -3041,6 +3644,11 @@ async function startServer() {
       };
 
       let targetEndpoint = (body.endpointUrl || '').trim() || defaultEndpointByEngine[engine] || '';
+      if (engine === 'frameo' && !/\/generations$/i.test(targetEndpoint)) {
+        const cleanBase = targetEndpoint.replace(/\/+$/, '');
+        const withV1 = cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`;
+        targetEndpoint = `${withV1}/generations`;
+      }
       if (engine === 'openai-media' && !/\/(images|videos)\/generations$/i.test(targetEndpoint)) {
         const cleanBase = targetEndpoint.replace(/\/+$/, '');
         const withV1 = cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`;
@@ -3074,6 +3682,7 @@ async function startServer() {
       }
 
       const fallbackSecretsByEngine: Record<string, string[]> = {
+        frameo: ['FRAMEO_API_KEY'],
         oneai: ['ONEAI_API_KEY', 'ONEAIAPIKEY_API_KEY', 'WEBSERVICE_API_KEY'],
         huggingface: ['HF_TOKEN', 'HUGGINGFACE_API_KEY', 'WEBSERVICE_API_KEY'],
         fal: ['FAL_KEY', 'WEBSERVICE_API_KEY'],
@@ -3088,10 +3697,21 @@ async function startServer() {
         body.secretEnvVar,
         fallbackSecretsByEngine[engine] || ['WEBSERVICE_API_KEY'],
       );
+      if (engine === 'frameo' && !resolvedSecret.key) {
+        res.status(400).json({
+          ok: false,
+          error:
+            'Falta FRAMEO_API_KEY en Settings > Secrets (o archivo .env). Agrega tu clave de Frameo AI para usar https://api.frameo.ai/v1.',
+        });
+        return;
+      }
       const authMode =
         body.authMode ||
         (engine === 'fal' ? 'key' : engine === 'a1111' || engine === 'comfyui' ? 'none' : 'bearer');
       const headers = buildMediaAuthHeaders(resolvedSecret.key, authMode, customHdr, true);
+      if (engine === 'frameo') {
+        headers['Idempotency-Key'] = (body.idempotencyKey || '').trim() || crypto.randomUUID();
+      }
       const model = (body.model || '').trim();
       const effectivePrompt =
         kind === 'sticker'
@@ -3099,7 +3719,19 @@ async function startServer() {
           : prompt;
 
       let requestPayload: Record<string, unknown>;
-      if (engine === 'custom-rest' && body.bodyTemplate?.trim()) {
+      if (engine === 'frameo') {
+        requestPayload = buildFrameoGenerationBody({
+          model,
+          prompt: effectivePrompt,
+          kind,
+          durationSeconds: body.durationSec,
+          resolution: body.resolution,
+          aspectRatio: body.aspectRatio,
+          generateAudio: body.generateAudio,
+          imageUrl: body.imageInputDataUrl,
+          allowLocal,
+        });
+      } else if (engine === 'custom-rest' && body.bodyTemplate?.trim()) {
         requestPayload = renderJsonTemplateSafe(body.bodyTemplate, {
           prompt: effectivePrompt,
           negativePrompt: body.negativePrompt?.trim() || '',
@@ -3238,6 +3870,20 @@ async function startServer() {
         throw new Error(signal.error);
       }
 
+      if (engine === 'frameo' && typeof jsonPayload.id === 'string' && !signal.mediaUrl && !signal.b64) {
+        const cleanId = sanitizeFrameoGenerationId(jsonPayload.id);
+        const frameoGenBase = target.url.replace(/\/generations$/i, '/generations');
+        res.json({
+          ok: true,
+          status: 'processing',
+          jobId: cleanId,
+          pollUrl: `${frameoGenBase}/${cleanId}`,
+          engineLabel: `Frameo AI (${model})`,
+          secretSource: resolvedSecret.source,
+        });
+        return;
+      }
+
       if (signal.b64) {
         const mimeType = inferMimeFromKind(kind);
         res.json({
@@ -3337,6 +3983,7 @@ async function startServer() {
     }
 
     const secret = resolveMediaSecret(body.secretEnvVar, [
+      'FRAMEO_API_KEY',
       'REPLICATE_API_TOKEN',
       'FAL_KEY',
       'RUNWAY_API_KEY',
@@ -3880,8 +4527,9 @@ async function startServer() {
       const errTxt = await res.text().catch(() => '');
       const statusErr = new Error(
         errTxt || `El servidor MCP devolvió estado ${res.status}.`,
-      ) as Error & { status?: number };
+      ) as Error & { status?: number; wwwAuthenticate?: string };
       statusErr.status = res.status;
+      statusErr.wwwAuthenticate = res.headers?.['www-authenticate'];
       throw statusErr;
     }
 
@@ -4357,7 +5005,271 @@ async function startServer() {
     }
   }
 
+  interface StoredMcpOAuthToken {
+    accessToken: string;
+    refreshToken?: string;
+    expiresAt?: number;
+    tokenEndpoint: string;
+    clientId: string;
+    serverUrl: string;
+    scope?: string;
+  }
+
+  interface PendingMcpOAuthState {
+    state: string;
+    serverUrl: string;
+    codeVerifier: string;
+    redirectUri: string;
+    tokenEndpoint: string;
+    clientId: string;
+    scope?: string;
+    expiresAt: number;
+    proxyUrl: string | null;
+    proxyAuthHeader?: string;
+  }
+
+  const mcpOAuthTokens = new Map<string, StoredMcpOAuthToken>();
+  const pendingMcpOAuth = new Map<string, PendingMcpOAuthState>();
+  const mcpRegisteredClients = new Map<string, string>();
+
+  function normalizeMcpServerKey(rawUrl: string): string {
+    try {
+      const u = new URL(rawUrl.trim());
+      const cleanPath = u.pathname.replace(/\/+$/, '') || '';
+      return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${cleanPath}${u.search}`;
+    } catch {
+      return rawUrl.trim().replace(/\/+$/, '');
+    }
+  }
+
+  function parseWwwAuthenticateResourceMetadata(headerVal?: string): string | undefined {
+    if (!headerVal) return undefined;
+    const match = /resource_metadata="([^"]+)"/i.exec(headerVal);
+    return match?.[1];
+  }
+
+  function resolveMcpAppRedirectUri(req: express.Request, appOrigin?: string): string {
+    const envAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (envAppUrl) {
+      return `${envAppUrl}/api/mcp/oauth/callback`;
+    }
+    const cleanOrigin = (appOrigin || '').trim().replace(/\/+$/, '');
+    if (cleanOrigin) {
+      try {
+        const u = new URL(cleanOrigin);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          return `${u.origin}/api/mcp/oauth/callback`;
+        }
+      } catch {
+        // ignore invalid appOrigin
+      }
+    }
+    const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() || req.protocol || 'http';
+    const host = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim() || req.get('host') || `127.0.0.1:${PORT}`;
+    return `${proto}://${host}/api/mcp/oauth/callback`;
+  }
+
+  function escapeHtmlText(val: string): string {
+    return val
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function discoverMcpOAuthMetadata(params: {
+    serverUrl: string;
+    resourceMetadataUrl?: string;
+    allowLocal: boolean;
+    proxyUrl: string | null;
+    proxyAuthHeader?: string;
+    signal: AbortSignal;
+  }): Promise<{
+    resource: string;
+    authServer: string;
+    authorizationEndpoint: string;
+    tokenEndpoint: string;
+    registrationEndpoint?: string;
+    scopes: string[];
+  }> {
+    const parsedTarget = new URL(params.serverUrl);
+    const targetOrigin = parsedTarget.origin;
+    const targetPath = parsedTarget.pathname.replace(/\/+$/, '');
+
+    const candidateResourceUrls: string[] = [];
+    if (params.resourceMetadataUrl) {
+      candidateResourceUrls.push(params.resourceMetadataUrl);
+    }
+    if (targetPath && targetPath !== '/') {
+      candidateResourceUrls.push(`${targetOrigin}/.well-known/oauth-protected-resource${targetPath}`);
+    }
+    candidateResourceUrls.push(`${targetOrigin}/.well-known/oauth-protected-resource`);
+
+    let resourceMeta: {
+      resource?: string;
+      authorization_servers?: string[];
+      scopes_supported?: string[];
+    } | null = null;
+
+    for (const candidate of candidateResourceUrls) {
+      const checked = validateOutboundUrl(candidate, '', params.allowLocal);
+      if (!checked.ok) continue;
+      try {
+        const res = await outboundRequest(checked.url, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: params.signal,
+          proxyUrl: params.proxyUrl,
+          proxyAuthHeader: params.proxyAuthHeader,
+        });
+        if (res.ok) {
+          resourceMeta = (await res.json()) as {
+            resource?: string;
+            authorization_servers?: string[];
+            scopes_supported?: string[];
+          };
+          break;
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+
+    const authServerBase = (
+      resourceMeta?.authorization_servers?.[0] || targetOrigin
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    const checkedAuthBase = validateOutboundUrl(authServerBase, '', params.allowLocal);
+    if (!checkedAuthBase.ok) {
+      throw new Error(`Servidor de autorización OAuth inválido: ${checkedAuthBase.error}`);
+    }
+
+    const asMetaUrl = `${checkedAuthBase.parsed.origin}/.well-known/oauth-authorization-server`;
+    const checkedAsMeta = validateOutboundUrl(asMetaUrl, '', params.allowLocal);
+    if (!checkedAsMeta.ok) {
+      throw new Error(`Metadatos OAuth inválidos: ${checkedAsMeta.error}`);
+    }
+
+    const asRes = await outboundRequest(checkedAsMeta.url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: params.signal,
+      proxyUrl: params.proxyUrl,
+      proxyAuthHeader: params.proxyAuthHeader,
+    });
+    if (!asRes.ok) {
+      throw new Error(
+        `El servidor MCP no expuso configuración OAuth en ${checkedAsMeta.url} (HTTP ${asRes.status}).`,
+      );
+    }
+    const asMeta = (await asRes.json()) as {
+      authorization_endpoint?: string;
+      token_endpoint?: string;
+      registration_endpoint?: string;
+      scopes_supported?: string[];
+    };
+
+    if (!asMeta.authorization_endpoint || !asMeta.token_endpoint) {
+      throw new Error('Metadatos OAuth incompletos (faltan authorization_endpoint o token_endpoint).');
+    }
+
+    const checkedAuthEp = validateOutboundUrl(asMeta.authorization_endpoint, '', params.allowLocal);
+    const checkedTokenEp = validateOutboundUrl(asMeta.token_endpoint, '', params.allowLocal);
+    if (!checkedAuthEp.ok || !checkedTokenEp.ok) {
+      throw new Error('Los endpoints OAuth devueltos por el servidor MCP no son válidos.');
+    }
+
+    const scopes = Array.isArray(resourceMeta?.scopes_supported) && resourceMeta.scopes_supported.length > 0
+      ? resourceMeta.scopes_supported
+      : Array.isArray(asMeta.scopes_supported)
+        ? asMeta.scopes_supported
+        : [];
+
+    return {
+      resource: resourceMeta?.resource || params.serverUrl,
+      authServer: checkedAuthBase.parsed.origin,
+      authorizationEndpoint: checkedAuthEp.url,
+      tokenEndpoint: checkedTokenEp.url,
+      registrationEndpoint: asMeta.registration_endpoint,
+      scopes,
+    };
+  }
+
+  async function getValidMcpOAuthToken(params: {
+    serverUrl: string;
+    allowLocal: boolean;
+    proxyUrl: string | null;
+    proxyAuthHeader?: string;
+    signal?: AbortSignal;
+  }): Promise<string | null> {
+    const key = normalizeMcpServerKey(params.serverUrl);
+    const stored = mcpOAuthTokens.get(key);
+    if (!stored) return null;
+
+    const isExpiring = Boolean(stored.expiresAt && Date.now() >= stored.expiresAt - 30_000);
+    if (!isExpiring) {
+      return stored.accessToken;
+    }
+
+    if (!stored.refreshToken) {
+      mcpOAuthTokens.delete(key);
+      return null;
+    }
+
+    const checkedTokenEp = validateOutboundUrl(stored.tokenEndpoint, '', params.allowLocal);
+    if (!checkedTokenEp.ok) {
+      return null;
+    }
+
+    try {
+      const form = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: stored.refreshToken,
+        client_id: stored.clientId,
+      });
+      const res = await outboundRequest(checkedTokenEp.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+        },
+        body: form.toString(),
+        signal: params.signal,
+        proxyUrl: params.proxyUrl,
+        proxyAuthHeader: params.proxyAuthHeader,
+      });
+      if (!res.ok) {
+        mcpOAuthTokens.delete(key);
+        return null;
+      }
+      const tokenData = (await res.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
+      if (!tokenData.access_token) {
+        mcpOAuthTokens.delete(key);
+        return null;
+      }
+      mcpOAuthTokens.set(key, {
+        ...stored,
+        accessToken: tokenData.access_token,
+        refreshToken: tokenData.refresh_token || stored.refreshToken,
+        expiresAt:
+          typeof tokenData.expires_in === 'number'
+            ? Date.now() + tokenData.expires_in * 1000
+            : stored.expiresAt,
+      });
+      return tokenData.access_token;
+    } catch {
+      return null;
+    }
+  }
+
   function buildMcpAuthAndHeaders(body: {
+    serverUrl?: string;
     authMode?: string;
     secretEnvVar?: string;
     customHeaderName?: string;
@@ -4369,12 +5281,22 @@ async function startServer() {
       body.customHeaderValue,
       body.customHeaders,
     );
-    const secret = resolveMediaSecret(body.secretEnvVar, [
-      'HF_TOKEN',
-      'WEBSERVICE_API_KEY',
-      'ONEAI_API_KEY',
-      'API_KEY',
-    ]);
+    const isFrameoHost = /(?:^|\.)frameo\.ai$/i.test((() => {
+      try {
+        return body.serverUrl ? new URL(body.serverUrl).hostname : '';
+      } catch {
+        return '';
+      }
+    })());
+
+    const secret = isFrameoHost
+      ? resolveMediaSecret(body.secretEnvVar || 'FRAMEO_API_KEY', ['FRAMEO_API_KEY'])
+      : resolveMediaSecret(body.secretEnvVar, [
+          'HF_TOKEN',
+          'WEBSERVICE_API_KEY',
+          'ONEAI_API_KEY',
+          'API_KEY',
+        ]);
     const headers = buildMediaAuthHeaders(
       secret.key,
       body.authMode || (secret.key ? 'bearer' : 'none'),
@@ -4383,6 +5305,532 @@ async function startServer() {
     );
     return { headers, proxyAuthHeader: resolvedHdrs.proxyAuthHeader };
   }
+
+  const FRAMEO_MCP_SERVER_INFO = {
+    name: 'Frameo AI MCP Server',
+    version: '1.0.0',
+  };
+
+  function buildDynamicFrameoMcpCatalog(discoveredModels: NormalizedFrameoModel[] = []) {
+    const modelIds = discoveredModels.map((m) => m.id).filter(Boolean);
+    const allResolutions = Array.from(
+      new Set(discoveredModels.flatMap((m) => m.resolutions || [])),
+    );
+    const allAspects = Array.from(
+      new Set(discoveredModels.flatMap((m) => m.aspect_ratios || [])),
+    );
+    const modelsHint =
+      modelIds.length > 0
+        ? `Modelos detectados en tu workspace: ${modelIds.join(', ')}.`
+        : 'Usa frameo_list_models (GET /v1/models) para ver todos los modelos activos y sus capacidades.';
+
+    const modelProp: Record<string, unknown> = {
+      type: 'string',
+      description: `ID exacto del modelo Frameo elegido por el usuario. ${modelsHint}`,
+      ...(modelIds.length > 0 ? { enum: modelIds } : {}),
+    };
+    const resolutionProp: Record<string, unknown> = {
+      type: 'string',
+      description:
+        allResolutions.length > 0
+          ? `Resolución aceptada por el modelo (${allResolutions.join(', ')}). Opcional.`
+          : 'Resolución opcional según el modelo elegido en /v1/models.',
+      ...(allResolutions.length > 0 ? { enum: allResolutions } : {}),
+    };
+    const aspectProp: Record<string, unknown> = {
+      type: 'string',
+      description:
+        allAspects.length > 0
+          ? `Proporción aceptada (${allAspects.join(', ')}). Opcional.`
+          : 'Relación de aspecto opcional según el modelo elegido en /v1/models.',
+      ...(allAspects.length > 0 ? { enum: allAspects } : {}),
+    };
+
+    const tools = [
+      {
+        name: 'frameo_list_models',
+        title: 'Frameo AI · Listar Todos los Modelos, Skills y Capacidades',
+        description:
+          'Consulta en vivo GET /v1/models en Frameo AI (https://api.frameo.ai/v1) y devuelve todos los modelos disponibles, duraciones, resoluciones, proporciones, imágenes de entrada, skills y herramientas.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            base_url: {
+              type: 'string',
+              description: 'Opcional. Base URL de Frameo (por defecto https://api.frameo.ai/v1).',
+            },
+          },
+        },
+      },
+      {
+        name: 'frameo_generate_media',
+        title: 'Frameo AI · Iniciar Generación (Cualquier Modelo)',
+        description: `Lanza POST /v1/generations con Idempotency-Key usando el modelo elegido por el usuario. ${modelsHint}`,
+        inputSchema: {
+          type: 'object',
+          required: ['model', 'prompt'],
+          properties: {
+            model: modelProp,
+            prompt: {
+              type: 'string',
+              description: 'Descripción creativa de la escena, video o imagen.',
+            },
+            duration_seconds: {
+              type: 'integer',
+              description: 'Duración opcional en segundos (según acepte el modelo seleccionado).',
+              minimum: 1,
+              maximum: 120,
+            },
+            resolution: resolutionProp,
+            aspect_ratio: aspectProp,
+            generate_audio: {
+              type: 'boolean',
+              description: 'Opcional. Generar audio sincronizado si el modelo lo soporta.',
+            },
+            image_url: {
+              type: 'string',
+              description: 'Opcional. URL pública https:// de imagen de entrada.',
+            },
+            extra_params: {
+              type: 'object',
+              description: 'Opcional. Parámetros JSON adicionales soportados por el modelo elegido (ej. draft, webhook_url, etc.).',
+            },
+            idempotency_key: {
+              type: 'string',
+              description: 'Opcional. Clave UUID de idempotencia (se genera automáticamente si se omite).',
+            },
+          },
+        },
+      },
+      {
+        name: 'frameo_get_generation',
+        title: 'Frameo AI · Consultar Estado / Descargar Resultado',
+        description:
+          'Consulta GET /v1/generations/{id}. Si el estado es succeeded, devuelve los enlaces outputs[].url para descargar y guardar en PiAgent.',
+        inputSchema: {
+          type: 'object',
+          required: ['generation_id'],
+          properties: {
+            generation_id: {
+              type: 'string',
+              description: 'ID de generación devuelto por frameo_generate_media.',
+            },
+          },
+        },
+      },
+      {
+        name: 'frameo_generate_and_wait',
+        title: 'Frameo AI · Generar y Esperar Resultado (Cualquier Modelo)',
+        description: `Ejecuta POST /v1/generations y realiza polling automático sobre GET /v1/generations/{id} hasta obtener succeeded. ${modelsHint}`,
+        inputSchema: {
+          type: 'object',
+          required: ['model', 'prompt'],
+          properties: {
+            model: modelProp,
+            prompt: {
+              type: 'string',
+              description: 'Prompt creativo completo para generar video o imagen en Frameo AI.',
+            },
+            duration_seconds: {
+              type: 'integer',
+              description: 'Duración opcional en segundos (según acepte el modelo).',
+              minimum: 1,
+              maximum: 120,
+            },
+            resolution: resolutionProp,
+            aspect_ratio: aspectProp,
+            generate_audio: {
+              type: 'boolean',
+              description: 'Opcional. Incluir audio generado si el modelo lo soporta.',
+            },
+            image_url: {
+              type: 'string',
+              description: 'Opcional. URL pública https:// de imagen de referencia.',
+            },
+            extra_params: {
+              type: 'object',
+              description: 'Opcional. Parámetros JSON adicionales aceptados por el modelo.',
+            },
+          },
+        },
+      },
+    ];
+
+    const resources = [
+      {
+        uri: 'frameo://models',
+        name: `Frameo AI · Catálogo vivo (/v1/models)${modelIds.length ? ` (${modelIds.length})` : ''}`,
+        description: 'Listado dinámico en vivo de todos los modelos, skills y herramientas disponibles en Frameo.',
+        mimeType: 'application/json',
+      },
+      ...discoveredModels.map((m) => ({
+        uri: `frameo://models/${m.id}`,
+        name: `${m.name || m.id}${m.type ? ` · ${m.type}` : ''}`,
+        description: [
+          m.description,
+          m.resolutions?.length ? `Res: ${m.resolutions.join('/')}` : '',
+          m.durations?.length ? `Dur: ${m.durations.join('/')}s` : '',
+          m.aspect_ratios?.length ? `AR: ${m.aspect_ratios.join(',')}` : '',
+          m.skills?.length ? `Skills: ${m.skills.join(',')}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        mimeType: 'application/json',
+      })),
+    ];
+
+    return { tools, resources };
+  }
+
+  async function resolveLiveFrameoMcpCatalog(params: {
+    secretEnvVar?: string;
+    allowLocal: boolean;
+    proxyEnabled?: boolean;
+    proxyUrl?: string;
+    customHeaders?: Record<string, string>;
+    proxyAuthHeader?: string;
+  }) {
+    const secret = resolveMediaSecret(params.secretEnvVar || 'FRAMEO_API_KEY', ['FRAMEO_API_KEY']);
+    if (!secret.key) {
+      return {
+        hasKey: false,
+        discovered: null,
+        discoveryError: undefined as string | undefined,
+        ...buildDynamicFrameoMcpCatalog([]),
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      const discovered = await fetchFrameoCatalog({
+        secretEnvVar: params.secretEnvVar || 'FRAMEO_API_KEY',
+        allowLocal: params.allowLocal,
+        proxyEnabled: params.proxyEnabled,
+        proxyUrl: params.proxyUrl,
+        customHeaders: params.customHeaders,
+        proxyAuthHeader: params.proxyAuthHeader,
+        signal: controller.signal,
+      });
+      return {
+        hasKey: true,
+        discovered,
+        discoveryError: undefined as string | undefined,
+        ...buildDynamicFrameoMcpCatalog(discovered.models),
+      };
+    } catch (err) {
+      return {
+        hasKey: true,
+        discovered: null,
+        discoveryError: err instanceof Error ? err.message : 'No se pudo consultar /v1/models.',
+        ...buildDynamicFrameoMcpCatalog([]),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function isBuiltinFrameoMcpUrl(raw?: string): boolean {
+    const clean = (raw || '').trim().toLowerCase().replace(/\/+$/, '');
+    return (
+      clean === 'builtin://frameo' ||
+      clean === 'frameo://mcp' ||
+      clean === '/api/mcp/frameo' ||
+      clean.endsWith('/api/mcp/frameo')
+    );
+  }
+
+  function extractFrameoOutputs(gen: Record<string, unknown>): Array<{ url: string; mimeType?: string }> {
+    if (!Array.isArray(gen.outputs)) return [];
+    const out: Array<{ url: string; mimeType?: string }> = [];
+    for (const item of gen.outputs) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.url === 'string' && /^https?:\/\//i.test(rec.url.trim())) {
+          const url = rec.url.trim();
+          const mimeType =
+            typeof rec.mime_type === 'string'
+              ? rec.mime_type
+              : typeof rec.content_type === 'string'
+                ? rec.content_type
+                : /\.(png|jpg|jpeg|webp)(\?|$)/i.test(url)
+                  ? 'image/png'
+                  : /\.gif(\?|$)/i.test(url)
+                    ? 'image/gif'
+                    : 'video/mp4';
+          out.push({ url, mimeType });
+        }
+      }
+    }
+    return out;
+  }
+
+  async function executeBuiltinFrameoMcpTool(params: {
+    toolName: string;
+    argumentsObj: Record<string, unknown>;
+    secretEnvVar?: string;
+    allowLocal: boolean;
+    proxyEnabled?: boolean;
+    proxyUrl?: string;
+    customHeaders?: Record<string, string>;
+    proxyAuthHeader?: string;
+    signal?: AbortSignal;
+  }): Promise<{
+    content: Array<{ type: string; text?: string; uri?: string; mimeType?: string; name?: string }>;
+    isError?: boolean;
+  }> {
+    const args = params.argumentsObj || {};
+    const baseUrl = typeof args.base_url === 'string' ? args.base_url : undefined;
+
+    if (params.toolName === 'frameo_list_models') {
+      const catalog = await fetchFrameoCatalog({
+        baseUrl,
+        secretEnvVar: params.secretEnvVar || 'FRAMEO_API_KEY',
+        allowLocal: params.allowLocal,
+        proxyEnabled: params.proxyEnabled,
+        proxyUrl: params.proxyUrl,
+        customHeaders: params.customHeaders,
+        proxyAuthHeader: params.proxyAuthHeader,
+        signal: params.signal,
+      });
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              {
+                baseUrl: catalog.baseUrl,
+                totalModels: catalog.models.length,
+                models: catalog.models,
+                skills: catalog.skills,
+                tools: catalog.tools,
+                raw: catalog.raw,
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    }
+
+    if (params.toolName === 'frameo_get_generation') {
+      const genId = sanitizeFrameoGenerationId(args.generation_id ?? args.id);
+      const apiRes = await callFrameoApi<Record<string, unknown>>({
+        path: `/generations/${genId}`,
+        method: 'GET',
+        baseUrl,
+        secretEnvVar: params.secretEnvVar || 'FRAMEO_API_KEY',
+        allowLocal: params.allowLocal,
+        proxyEnabled: params.proxyEnabled,
+        proxyUrl: params.proxyUrl,
+        customHeaders: params.customHeaders,
+        proxyAuthHeader: params.proxyAuthHeader,
+        signal: params.signal,
+      });
+      const outputs = extractFrameoOutputs(apiRes.data);
+      const content: Array<{ type: string; text?: string; uri?: string; mimeType?: string; name?: string }> = [
+        {
+          type: 'text',
+          text: JSON.stringify(apiRes.data, null, 2),
+        },
+      ];
+      for (let i = 0; i < outputs.length; i++) {
+        content.push({
+          type: 'resource_link',
+          uri: outputs[i].url,
+          mimeType: outputs[i].mimeType,
+          name: `frameo_${genId}_${i + 1}`,
+        });
+      }
+      return { content };
+    }
+
+    if (params.toolName === 'frameo_generate_media' || params.toolName === 'frameo_generate_and_wait') {
+      const payload = buildFrameoGenerationBody({
+        model: typeof args.model === 'string' ? args.model : '',
+        prompt: typeof args.prompt === 'string' ? args.prompt : '',
+        durationSeconds:
+          typeof args.duration_seconds === 'number'
+            ? args.duration_seconds
+            : typeof args.duration_seconds === 'string' && args.duration_seconds
+              ? Number(args.duration_seconds)
+              : undefined,
+        resolution: typeof args.resolution === 'string' ? args.resolution : undefined,
+        aspectRatio: typeof args.aspect_ratio === 'string' ? args.aspect_ratio : undefined,
+        generateAudio:
+          typeof args.generate_audio === 'boolean' ? args.generate_audio : undefined,
+        imageUrl: typeof args.image_url === 'string' ? args.image_url : undefined,
+        extraParams:
+          args.extra_params && typeof args.extra_params === 'object' && !Array.isArray(args.extra_params)
+            ? (args.extra_params as Record<string, unknown>)
+            : undefined,
+        allowLocal: params.allowLocal,
+      });
+
+      const created = await callFrameoApi<Record<string, unknown>>({
+        path: '/generations',
+        method: 'POST',
+        baseUrl,
+        body: payload,
+        idempotencyKey: typeof args.idempotency_key === 'string' ? args.idempotency_key : undefined,
+        secretEnvVar: params.secretEnvVar || 'FRAMEO_API_KEY',
+        allowLocal: params.allowLocal,
+        proxyEnabled: params.proxyEnabled,
+        proxyUrl: params.proxyUrl,
+        customHeaders: params.customHeaders,
+        proxyAuthHeader: params.proxyAuthHeader,
+        signal: params.signal,
+      });
+
+      let latest = created.data;
+      const genId = typeof latest.id === 'string' ? sanitizeFrameoGenerationId(latest.id) : '';
+
+      if (params.toolName === 'frameo_generate_and_wait' && genId) {
+        let status = typeof latest.status === 'string' ? latest.status.toLowerCase() : '';
+        for (let attempt = 0; attempt < 18 && (status === 'queued' || status === 'running'); attempt++) {
+          if (params.signal?.aborted) break;
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 4000);
+            params.signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(t);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          if (params.signal?.aborted) break;
+          const polled = await callFrameoApi<Record<string, unknown>>({
+            path: `/generations/${genId}`,
+            method: 'GET',
+            baseUrl,
+            secretEnvVar: params.secretEnvVar || 'FRAMEO_API_KEY',
+            allowLocal: params.allowLocal,
+            proxyEnabled: params.proxyEnabled,
+            proxyUrl: params.proxyUrl,
+            customHeaders: params.customHeaders,
+            proxyAuthHeader: params.proxyAuthHeader,
+            signal: params.signal,
+          });
+          latest = polled.data;
+          status = typeof latest.status === 'string' ? latest.status.toLowerCase() : '';
+        }
+        if (status === 'failed' || status === 'canceled') {
+          const errSig = extractMediaSignalDeep(latest);
+          throw new Error(errSig.error || `Generación Frameo terminó con estado ${status}.`);
+        }
+      }
+
+      const outputs = extractFrameoOutputs(latest);
+      const content: Array<{ type: string; text?: string; uri?: string; mimeType?: string; name?: string }> = [
+        {
+          type: 'text',
+          text: JSON.stringify(latest, null, 2),
+        },
+      ];
+      for (let i = 0; i < outputs.length; i++) {
+        content.push({
+          type: 'resource_link',
+          uri: outputs[i].url,
+          mimeType: outputs[i].mimeType,
+          name: `frameo_${genId || 'output'}_${i + 1}`,
+        });
+      }
+      return { content };
+    }
+
+    throw new Error(`Herramienta MCP desconocida en Frameo: "${params.toolName}".`);
+  }
+
+  // Standard MCP Streamable HTTP JSON-RPC 2.0 endpoint for Frameo AI
+  app.post('/api/mcp/frameo', async (req, res) => {
+    const rpc = (req.body || {}) as {
+      jsonrpc?: string;
+      id?: string | number | null;
+      method?: string;
+      params?: Record<string, unknown>;
+    };
+    const method = (rpc.method || '').trim();
+    const rpcId = rpc.id ?? null;
+
+    if (method === 'notifications/initialized') {
+      res.status(204).end();
+      return;
+    }
+
+    if (method === 'initialize') {
+      res.setHeader('Mcp-Session-Id', `frameo-${crypto.randomUUID()}`);
+      res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          protocolVersion: '2025-03-26',
+          capabilities: { tools: { listChanged: true }, resources: { listChanged: true } },
+          serverInfo: FRAMEO_MCP_SERVER_INFO,
+        },
+      });
+      return;
+    }
+
+    if (method === 'tools/list') {
+      const liveCatalog = await resolveLiveFrameoMcpCatalog({
+        allowLocal: isRequestLocal(req),
+      });
+      res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: { tools: liveCatalog.tools },
+      });
+      return;
+    }
+
+    if (method === 'resources/list') {
+      const liveCatalog = await resolveLiveFrameoMcpCatalog({
+        allowLocal: isRequestLocal(req),
+      });
+      res.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: { resources: liveCatalog.resources },
+      });
+      return;
+    }
+
+    if (method === 'tools/call') {
+      const p = (rpc.params || {}) as { name?: string; arguments?: Record<string, unknown> };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 90000);
+      try {
+        const result = await executeBuiltinFrameoMcpTool({
+          toolName: String(p.name || ''),
+          argumentsObj: p.arguments || {},
+          allowLocal: isRequestLocal(req),
+          signal: controller.signal,
+        });
+        res.json({ jsonrpc: '2.0', id: rpcId, result });
+      } catch (err) {
+        res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: {
+            code: -32000,
+            message: err instanceof Error ? err.message : 'Error ejecutando tool Frameo MCP.',
+          },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      return;
+    }
+
+    res.status(400).json({
+      jsonrpc: '2.0',
+      id: rpcId,
+      error: { code: -32601, message: `Método MCP no soportado: ${method}` },
+    });
+  });
 
   app.post('/api/mcp/connect', async (req, res) => {
     const body = (req.body || {}) as {
@@ -4400,6 +5848,45 @@ async function startServer() {
 
     const allowLocal = isRequestLocal(req);
     const transportPref = body.transport || 'auto';
+
+    if (isBuiltinFrameoMcpUrl(body.serverUrl)) {
+      const startedAt = Date.now();
+      const resolvedHdrs = resolveDynamicHeaders(
+        body.customHeaderName,
+        body.customHeaderValue,
+        body.customHeaders,
+      );
+      const liveCatalog = await resolveLiveFrameoMcpCatalog({
+        secretEnvVar: body.secretEnvVar || 'FRAMEO_API_KEY',
+        allowLocal,
+        proxyEnabled: Boolean(body.proxyEnabled),
+        proxyUrl: body.proxyUrl,
+        customHeaders: resolvedHdrs.requestHeaders,
+        proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
+      });
+      const countLabel = liveCatalog.discovered
+        ? ` (${liveCatalog.discovered.models.length} modelos)`
+        : '';
+      res.json({
+        ok: true,
+        serverUrl: (body.serverUrl || 'builtin://frameo').trim(),
+        transportUsed: 'streamable-http',
+        sessionId: `frameo-builtin-${crypto.randomUUID()}`,
+        protocolVersion: '2025-03-26',
+        serverInfo: {
+          name: !liveCatalog.hasKey
+            ? `${FRAMEO_MCP_SERVER_INFO.name} (Falta FRAMEO_API_KEY)`
+            : liveCatalog.discoveryError
+              ? `${FRAMEO_MCP_SERVER_INFO.name} (Error consultando /v1/models: ${liveCatalog.discoveryError})`
+              : `${FRAMEO_MCP_SERVER_INFO.name}${countLabel}`,
+          version: FRAMEO_MCP_SERVER_INFO.version,
+        },
+        tools: liveCatalog.tools,
+        resources: liveCatalog.resources,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+      });
+      return;
+    }
 
     if (transportPref === 'stdio') {
       const cmd = (body.command || body.serverUrl || '').trim();
@@ -4479,6 +5966,17 @@ async function startServer() {
     const timer = setTimeout(() => controller.abort(), 20000);
     const startedAt = Date.now();
 
+    const oauthToken = await getValidMcpOAuthToken({
+      serverUrl: target.url,
+      allowLocal,
+      proxyUrl: proxyResolved.url,
+      proxyAuthHeader,
+      signal: controller.signal,
+    });
+    if (oauthToken) {
+      headers.Authorization = `Bearer ${oauthToken}`;
+    }
+
     const initParams = {
       protocolVersion: '2025-03-26',
       capabilities: {},
@@ -4553,6 +6051,7 @@ async function startServer() {
           serverInfo: initResult.serverInfo,
           tools,
           resources,
+          oauthConnected: Boolean(oauthToken),
           latencyMs: Math.max(1, Date.now() - startedAt),
         };
       };
@@ -4591,6 +6090,7 @@ async function startServer() {
               resources: Array.isArray(resourcesRes?.result?.resources)
                 ? (resourcesRes?.result?.resources as unknown[])
                 : [],
+              oauthConnected: Boolean(oauthToken),
               latencyMs: Math.max(1, Date.now() - startedAt),
             };
           },
@@ -4622,7 +6122,24 @@ async function startServer() {
         }
       }
     } catch (err) {
+      const statusErr = err as Error & { status?: number; wwwAuthenticate?: string };
       const msg = err instanceof Error ? err.message : String(err);
+      if (statusErr.status === 401) {
+        const resourceMetadataUrl = parseWwwAuthenticateResourceMetadata(
+          statusErr.wwwAuthenticate,
+        );
+        res.status(401).json({
+          ok: false,
+          requiresOAuth: true,
+          oauthConnected: false,
+          serverUrl: target.url,
+          ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
+          tools: [],
+          resources: [],
+          error: `El servidor MCP (${target.url}) requiere autenticación OAuth 2.1 o Bearer válido (HTTP 401). Pulsa "Iniciar sesión OAuth" para autorizar tu cuenta.`,
+        });
+        return;
+      }
       res.status(400).json({
         ok: false,
         serverUrl: target.url,
@@ -4664,13 +6181,30 @@ async function startServer() {
     const allowLocal = isRequestLocal(req);
     const transportPref = body.transport || 'auto';
     const toolArgs = body.argumentsObj && typeof body.argumentsObj === 'object' ? body.argumentsObj : {};
+    const isBuiltinFrameo = isBuiltinFrameoMcpUrl(body.serverUrl);
 
     let target: { ok: true; url: string; parsed: URL } | { ok: false; error: string };
     let proxyResolved: { ok: true; url: string | null } | { ok: false; error: string };
     let headers: Record<string, string> = {};
     let proxyAuthHeader: string | undefined;
 
-    if (transportPref === 'stdio') {
+    if (isBuiltinFrameo) {
+      target = { ok: true, url: (body.serverUrl || 'builtin://frameo').trim(), parsed: new URL(FRAMEO_API_BASE) };
+      proxyResolved = resolveProxyUrl(body.proxyUrl, allowLocal, {
+        targetUrl: FRAMEO_API_BASE,
+        proxyEnabled: Boolean(body.proxyEnabled),
+      });
+      if (!proxyResolved.ok) {
+        res.status(400).json({ ok: false, toolName, textOutputs: [], assets: [], error: proxyResolved.error });
+        return;
+      }
+      const built = buildMcpAuthAndHeaders({
+        ...body,
+        secretEnvVar: body.secretEnvVar || 'FRAMEO_API_KEY',
+      });
+      headers = built.headers;
+      proxyAuthHeader = built.proxyAuthHeader;
+    } else if (transportPref === 'stdio') {
       target = { ok: true, url: (body.command || body.serverUrl || '').trim(), parsed: new URL('http://localhost') };
       proxyResolved = { ok: true, url: null };
     } else {
@@ -4695,6 +6229,19 @@ async function startServer() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 90000);
     const startedAt = Date.now();
+
+    if (!isBuiltinFrameo && transportPref !== 'stdio') {
+      const oauthToken = await getValidMcpOAuthToken({
+        serverUrl: target.url,
+        allowLocal,
+        proxyUrl: proxyResolved.url,
+        proxyAuthHeader,
+        signal: controller.signal,
+      });
+      if (oauthToken) {
+        headers.Authorization = `Bearer ${oauthToken}`;
+      }
+    }
 
     try {
       let rpcResult: McpJsonRpcResponse | null = null;
@@ -4781,7 +6328,25 @@ async function startServer() {
         });
       };
 
-      if (transportPref === 'stdio') {
+      if (isBuiltinFrameo) {
+        const resolvedHdrs = resolveDynamicHeaders(
+          body.customHeaderName,
+          body.customHeaderValue,
+          body.customHeaders,
+        );
+        const frameoRes = await executeBuiltinFrameoMcpTool({
+          toolName,
+          argumentsObj: toolArgs,
+          secretEnvVar: body.secretEnvVar || 'FRAMEO_API_KEY',
+          allowLocal,
+          proxyEnabled: Boolean(body.proxyEnabled),
+          proxyUrl: body.proxyUrl,
+          customHeaders: resolvedHdrs.requestHeaders,
+          proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
+          signal: controller.signal,
+        });
+        rpcResult = { jsonrpc: '2.0', id: 10, result: frameoRes };
+      } else if (transportPref === 'stdio') {
         rpcResult = await mcpStdioSession({
           command: target.url,
           allowLocal,
@@ -4940,7 +6505,23 @@ async function startServer() {
         latencyMs: Math.max(1, Date.now() - startedAt),
       });
     } catch (err) {
+      const statusErr = err as Error & { status?: number; wwwAuthenticate?: string };
       const msg = err instanceof Error ? err.message : String(err);
+      if (statusErr.status === 401) {
+        const resourceMetadataUrl = parseWwwAuthenticateResourceMetadata(
+          statusErr.wwwAuthenticate,
+        );
+        res.status(401).json({
+          ok: false,
+          requiresOAuth: true,
+          ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
+          toolName,
+          textOutputs: [],
+          assets: [],
+          error: `Tu sesión OAuth o token Bearer expiró en ${target.url} (HTTP 401). Vuelve a iniciar sesión OAuth para ejecutar "${toolName}".`,
+        });
+        return;
+      }
       res.status(400).json({
         ok: false,
         toolName,
@@ -4950,6 +6531,321 @@ async function startServer() {
           msg === 'AbortError' || (err as Error).name === 'AbortError'
             ? `Tiempo de espera agotado ejecutando tool MCP "${toolName}".`
             : msg,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.get('/api/mcp/oauth/status', (req, res) => {
+    const rawUrl = String(req.query.serverUrl || '').trim();
+    if (!rawUrl) {
+      res.json({ ok: true, connected: false });
+      return;
+    }
+    const key = normalizeMcpServerKey(rawUrl);
+    const stored = mcpOAuthTokens.get(key);
+    res.json({
+      ok: true,
+      connected: Boolean(stored?.accessToken),
+      expiresAt: stored?.expiresAt,
+      serverUrl: rawUrl,
+    });
+  });
+
+  app.post('/api/mcp/oauth/logout', (req, res) => {
+    const body = (req.body || {}) as { serverUrl?: string };
+    const rawUrl = (body.serverUrl || '').trim();
+    if (rawUrl) {
+      mcpOAuthTokens.delete(normalizeMcpServerKey(rawUrl));
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/mcp/oauth/start', async (req, res) => {
+    const body = (req.body || {}) as {
+      serverUrl?: string;
+      resourceMetadataUrl?: string;
+      appOrigin?: string;
+      proxyEnabled?: boolean;
+      proxyUrl?: string;
+      customHeaderName?: string;
+      customHeaderValue?: string;
+      customHeaders?: DynamicHeaderInput[];
+    };
+    const allowLocal = isRequestLocal(req);
+    const target = validateOutboundUrl(body.serverUrl, '', allowLocal);
+    if (!target.ok) {
+      res.status(400).json({ ok: false, error: target.error });
+      return;
+    }
+
+    const proxyResolved = resolveProxyUrl(body.proxyUrl, allowLocal, {
+      targetUrl: target.url,
+      proxyEnabled: Boolean(body.proxyEnabled),
+    });
+    if (!proxyResolved.ok) {
+      res.status(400).json({ ok: false, error: proxyResolved.error });
+      return;
+    }
+    const resolvedHdrs = resolveDynamicHeaders(
+      body.customHeaderName,
+      body.customHeaderValue,
+      body.customHeaders,
+    );
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const meta = await discoverMcpOAuthMetadata({
+        serverUrl: target.url,
+        resourceMetadataUrl: body.resourceMetadataUrl,
+        allowLocal,
+        proxyUrl: proxyResolved.url,
+        proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
+        signal: controller.signal,
+      });
+
+      const redirectUri = resolveMcpAppRedirectUri(req, body.appOrigin);
+      const clientCacheKey = `${meta.authServer}|${redirectUri}`;
+      let clientId = mcpRegisteredClients.get(clientCacheKey);
+
+      if (!clientId) {
+        if (!meta.registrationEndpoint) {
+          throw new Error(
+            `El servidor OAuth (${meta.authServer}) no expone registration_endpoint para registro dinámico de cliente.`,
+          );
+        }
+        const checkedReg = validateOutboundUrl(meta.registrationEndpoint, '', allowLocal);
+        if (!checkedReg.ok) {
+          throw new Error(`Endpoint de registro OAuth inválido: ${checkedReg.error}`);
+        }
+        const regRes = await outboundRequest(checkedReg.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            client_name: 'PiAgent MCP Studio',
+            redirect_uris: [redirectUri],
+            grant_types: ['authorization_code', 'refresh_token'],
+            response_types: ['code'],
+            token_endpoint_auth_method: 'none',
+          }),
+          signal: controller.signal,
+          proxyUrl: proxyResolved.url,
+          proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
+        });
+        if (!regRes.ok) {
+          const errTxt = await regRes.text().catch(() => '');
+          throw new Error(
+            `No se pudo registrar el cliente OAuth MCP (${regRes.status}): ${errTxt || 'error'}`,
+          );
+        }
+        const regJson = (await regRes.json()) as { client_id?: string };
+        if (!regJson.client_id) {
+          throw new Error('El servidor OAuth no devolvió client_id en /register.');
+        }
+        clientId = regJson.client_id;
+        mcpRegisteredClients.set(clientCacheKey, clientId);
+      }
+
+      const codeVerifier = crypto.randomBytes(32).toString('base64url');
+      const codeChallenge = crypto
+        .createHash('sha256')
+        .update(codeVerifier)
+        .digest('base64url');
+      const state = crypto.randomBytes(24).toString('base64url');
+      const scope = meta.scopes.join(' ').trim();
+
+      // Purge expired pending OAuth entries
+      const now = Date.now();
+      for (const [k, v] of pendingMcpOAuth.entries()) {
+        if (v.expiresAt < now) pendingMcpOAuth.delete(k);
+      }
+
+      pendingMcpOAuth.set(state, {
+        state,
+        serverUrl: target.url,
+        codeVerifier,
+        redirectUri,
+        tokenEndpoint: meta.tokenEndpoint,
+        clientId,
+        scope: scope || undefined,
+        expiresAt: now + 10 * 60 * 1000,
+        proxyUrl: proxyResolved.url,
+        proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
+      });
+
+      const authParams = new URLSearchParams({
+        response_type: 'code',
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+        state,
+        resource: meta.resource,
+      });
+      if (scope) {
+        authParams.set('scope', scope);
+      }
+
+      const authUrl = `${meta.authorizationEndpoint}${
+        meta.authorizationEndpoint.includes('?') ? '&' : '?'
+      }${authParams.toString()}`;
+
+      res.json({
+        ok: true,
+        authUrl,
+        redirectUri,
+        serverUrl: target.url,
+        scopes: meta.scopes,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'No se pudo iniciar OAuth MCP.',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.get(['/api/mcp/oauth/callback', '/api/mcp/oauth/callback/'], async (req, res) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
+    const oauthErrDesc =
+      typeof req.query.error_description === 'string' ? req.query.error_description : '';
+
+    const sendPopupResult = (payload: {
+      type: 'MCP_OAUTH_SUCCESS' | 'MCP_OAUTH_ERROR';
+      serverUrl?: string;
+      error?: string;
+    }) => {
+      const serialized = JSON.stringify(payload).replace(/</g, '\\u003c');
+      const statusText =
+        payload.type === 'MCP_OAUTH_SUCCESS'
+          ? 'Autenticación MCP completada. Puedes cerrar esta ventana.'
+          : `Error en autenticación MCP: ${escapeHtmlText(payload.error || 'Error desconocido')}`;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(`<!doctype html>
+<html lang="es">
+  <head><meta charset="utf-8" /><title>MCP OAuth</title></head>
+  <body style="font-family:system-ui,sans-serif;padding:24px;background:#0f172a;color:#f8fafc;">
+    <p>${statusText}</p>
+    <script>
+      (function() {
+        var msg = ${serialized};
+        try {
+          if (window.opener) {
+            window.opener.postMessage(msg, '*');
+          }
+        } catch (e) {}
+        setTimeout(function() { window.close(); }, 350);
+      })();
+    </script>
+  </body>
+</html>`);
+    };
+
+    if (oauthErr) {
+      sendPopupResult({
+        type: 'MCP_OAUTH_ERROR',
+        error: oauthErrDesc ? `${oauthErr}: ${oauthErrDesc}` : oauthErr,
+      });
+      return;
+    }
+
+    const pending = state ? pendingMcpOAuth.get(state) : undefined;
+    if (state) pendingMcpOAuth.delete(state);
+
+    if (!pending || pending.expiresAt < Date.now() || !code) {
+      sendPopupResult({
+        type: 'MCP_OAUTH_ERROR',
+        error: 'Sesión OAuth MCP inválida o expirada. Intenta conectar nuevamente.',
+      });
+      return;
+    }
+
+    const allowLocal = isRequestLocal(req);
+    const checkedTokenEp = validateOutboundUrl(pending.tokenEndpoint, '', allowLocal);
+    if (!checkedTokenEp.ok) {
+      sendPopupResult({
+        type: 'MCP_OAUTH_ERROR',
+        error: checkedTokenEp.error,
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const form = new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: pending.redirectUri,
+        client_id: pending.clientId,
+        code_verifier: pending.codeVerifier,
+        resource: pending.serverUrl,
+      });
+      const tokenRes = await outboundRequest(checkedTokenEp.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+        },
+        body: form.toString(),
+        signal: controller.signal,
+        proxyUrl: pending.proxyUrl,
+        proxyAuthHeader: pending.proxyAuthHeader,
+      });
+
+      if (!tokenRes.ok) {
+        const errTxt = await tokenRes.text().catch(() => '');
+        sendPopupResult({
+          type: 'MCP_OAUTH_ERROR',
+          error: `Error intercambiando código OAuth (${tokenRes.status}): ${errTxt || 'token_error'}`,
+        });
+        return;
+      }
+
+      const tokenJson = (await tokenRes.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        scope?: string;
+      };
+      if (!tokenJson.access_token) {
+        sendPopupResult({
+          type: 'MCP_OAUTH_ERROR',
+          error: 'El proveedor OAuth no devolvió access_token.',
+        });
+        return;
+      }
+
+      mcpOAuthTokens.set(normalizeMcpServerKey(pending.serverUrl), {
+        accessToken: tokenJson.access_token,
+        refreshToken: tokenJson.refresh_token,
+        expiresAt:
+          typeof tokenJson.expires_in === 'number'
+            ? Date.now() + tokenJson.expires_in * 1000
+            : undefined,
+        tokenEndpoint: pending.tokenEndpoint,
+        clientId: pending.clientId,
+        serverUrl: pending.serverUrl,
+        scope: tokenJson.scope || pending.scope,
+      });
+
+      sendPopupResult({
+        type: 'MCP_OAUTH_SUCCESS',
+        serverUrl: pending.serverUrl,
+      });
+    } catch (err) {
+      sendPopupResult({
+        type: 'MCP_OAUTH_ERROR',
+        error: err instanceof Error ? err.message : 'Error completando OAuth MCP.',
       });
     } finally {
       clearTimeout(timer);

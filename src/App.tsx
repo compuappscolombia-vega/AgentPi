@@ -57,7 +57,11 @@ import {
   retrieveRelevantMemories,
 } from './lib/memoryEngine';
 import {
-  ONEAI_PRESET,
+  getEffectiveChatConnector,
+  getEffectiveOllamaConfig,
+  resolveConnectorNetworkConfig,
+} from './lib/connectorIsolation';
+import {
   extractOllamaMemories,
   normalizeOllamaUrl,
   streamOllamaChat,
@@ -1244,11 +1248,16 @@ export default function App() {
       const useOllama = config.aiProvider === 'ollama';
       const useOneAi = config.aiProvider === 'oneai';
       const useWebservice = config.aiProvider === 'webservice' || useOneAi;
-      const ollamaBaseUrl = normalizeOllamaUrl(config.ollamaUrl);
-      const ollamaModel = (config.ollamaModel || 'llama3.2').trim();
-      const activeProxyUrl = config.proxyEnabled
-        ? (config.corporateProxyUrl || '').trim() || undefined
-        : undefined;
+      const effectiveChatConnector = useWebservice
+        ? getEffectiveChatConnector(config)
+        : null;
+      const effectiveChatNetwork = effectiveChatConnector
+        ? resolveConnectorNetworkConfig(config, effectiveChatConnector.profile)
+        : null;
+      const effectiveOllama = getEffectiveOllamaConfig(config);
+      const effectiveOllamaNetwork = resolveConnectorNetworkConfig(config, effectiveOllama);
+      const ollamaBaseUrl = normalizeOllamaUrl(effectiveOllama.baseUrl);
+      const ollamaModel = effectiveOllama.model;
 
       try {
         let outboundPrompt = text || 'Analiza los archivos adjuntos.';
@@ -1631,30 +1640,18 @@ export default function App() {
           }
         }
 
-        if (useWebservice) {
-          const wsPlatform = useOneAi ? 'oneai' : (config.webservicePlatform || 'openai-compat');
-          const wsBaseUrl = useOneAi
-            ? (config.webserviceUrl && config.webserviceUrl.includes('oneaiapikey.com')
-                ? config.webserviceUrl
-                : ONEAI_PRESET.baseUrl)
-            : config.webserviceUrl || 'http://localhost:1234/v1';
-          const wsModel = useOneAi
-            ? (config.webservicePlatform === 'oneai' && config.webserviceModel
-                ? config.webserviceModel
-                : ONEAI_PRESET.defaultModel)
-            : config.webserviceModel || 'gpt-4o-mini';
-
+        if (useWebservice && effectiveChatConnector && effectiveChatNetwork) {
           const result = await streamWebserviceChat({
-            baseUrl: wsBaseUrl,
-            platform: wsPlatform,
-            model: wsModel,
-            proxyEnabled: Boolean(config.proxyEnabled),
-            proxyUrl: activeProxyUrl,
-            secretEnvVar: config.webserviceSecretEnvVar,
-            customPath: config.webserviceCustomPath,
-            customHeaderName: config.webserviceHeaderName,
-            customHeaderValue: config.webserviceHeaderValue,
-            customHeaders: config.proxyAuthHeaders,
+            baseUrl: effectiveChatConnector.profile.baseUrl,
+            platform: effectiveChatConnector.profile.platform,
+            model: effectiveChatConnector.profile.model,
+            proxyEnabled: effectiveChatNetwork.proxyEnabled,
+            proxyUrl: effectiveChatNetwork.proxyUrl,
+            secretEnvVar: effectiveChatConnector.profile.secretEnvVar,
+            customPath: effectiveChatConnector.profile.customPath,
+            customHeaderName: effectiveChatNetwork.customHeaderName,
+            customHeaderValue: effectiveChatNetwork.customHeaderValue,
+            customHeaders: effectiveChatNetwork.customHeaders,
             roleConfig: {
               title: activeRole.title,
               instructions: activeRole.instructions,
@@ -1702,11 +1699,13 @@ export default function App() {
           const result = await streamOllamaChat({
             baseUrl: ollamaBaseUrl,
             model: ollamaModel,
-            connectionMode: config.ollamaConnectionMode || 'auto',
-            proxyUrl: activeProxyUrl,
-            customHeaderName: config.webserviceHeaderName,
-            customHeaderValue: config.webserviceHeaderValue,
-            customHeaders: config.proxyAuthHeaders,
+            connectionMode: effectiveOllama.connectionMode,
+            secretEnvVar: effectiveOllama.secretEnvVar,
+            proxyEnabled: effectiveOllamaNetwork.proxyEnabled,
+            proxyUrl: effectiveOllamaNetwork.proxyUrl,
+            customHeaderName: effectiveOllamaNetwork.customHeaderName,
+            customHeaderValue: effectiveOllamaNetwork.customHeaderValue,
+            customHeaders: effectiveOllamaNetwork.customHeaders,
             roleConfig: {
               title: activeRole.title,
               instructions: activeRole.instructions,
@@ -1928,11 +1927,13 @@ export default function App() {
             void extractOllamaMemories({
               baseUrl: ollamaBaseUrl,
               model: ollamaModel,
-              connectionMode: config.ollamaConnectionMode || 'auto',
-              proxyUrl: activeProxyUrl,
-              customHeaderName: config.webserviceHeaderName,
-              customHeaderValue: config.webserviceHeaderValue,
-              customHeaders: config.proxyAuthHeaders,
+              connectionMode: effectiveOllama.connectionMode,
+              secretEnvVar: effectiveOllama.secretEnvVar,
+              proxyEnabled: effectiveOllamaNetwork.proxyEnabled,
+              proxyUrl: effectiveOllamaNetwork.proxyUrl,
+              customHeaderName: effectiveOllamaNetwork.customHeaderName,
+              customHeaderValue: effectiveOllamaNetwork.customHeaderValue,
+              customHeaders: effectiveOllamaNetwork.customHeaders,
               userMessage: text,
               assistantMessage: accumulated,
               roleTitle: activeRole.title,

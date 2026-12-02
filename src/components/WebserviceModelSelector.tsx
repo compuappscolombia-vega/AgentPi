@@ -9,6 +9,12 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import {
+  getConnectorConfig,
+  getEffectiveChatConnector,
+  patchIsolatedConnector,
+  savedProfileToIsolated,
+} from '../lib/connectorIsolation';
+import {
   CONFIGURED_WEBSERVICE_MODELS,
   createConnectorProfile,
 } from '../lib/universalApiConnector';
@@ -21,11 +27,14 @@ import type {
 
 interface WebserviceModelSelectorProps {
   config: PiControlConfig;
+  targetKey?: WebservicePlatform;
+  savedConnectorId?: string;
   discoveredModels?: Array<{ name: string }>;
   probeResult?: WebserviceProbeResult | null;
   isProbing?: boolean;
   compact?: boolean;
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
+  onSelectTargetKey?: (key: WebservicePlatform) => void;
   onProbeModels?: () => void;
   onOpenFullConfig?: () => void;
 }
@@ -44,11 +53,14 @@ interface ResolvedModelChoice {
 
 export function WebserviceModelSelector({
   config,
+  targetKey,
+  savedConnectorId,
   discoveredModels = [],
   probeResult,
   isProbing = false,
   compact = false,
   onUpdateConfig,
+  onSelectTargetKey,
   onProbeModels,
   onOpenFullConfig,
 }: WebserviceModelSelectorProps) {
@@ -62,18 +74,39 @@ export function WebserviceModelSelector({
     return () => window.clearTimeout(id);
   }, [sessionSwitchNotice]);
 
-  const currentPlatform: WebservicePlatform = config.webservicePlatform || 'oneai';
-  const currentUrl = (config.webserviceUrl || 'https://api.oneaiapikey.com/v1').trim();
-  const currentModel = (
-    config.webserviceModel || 'dealignai-deepseek-v4.1-flash-uncensored-fp8:free'
-  ).trim();
   const savedConnectors = useMemo(
     () => config.savedConnectors || [],
     [config.savedConnectors],
   );
+
+  const resolvedConnector = useMemo(() => {
+    if (savedConnectorId) {
+      const saved = savedConnectors.find((c) => c.id === savedConnectorId);
+      if (saved) {
+        return {
+          key: saved.platform,
+          savedConnector: saved,
+          profile: savedProfileToIsolated(saved),
+        };
+      }
+    }
+    if (targetKey) {
+      return {
+        key: targetKey,
+        savedConnector: undefined,
+        profile: getConnectorConfig(config, targetKey),
+      };
+    }
+    return getEffectiveChatConnector(config);
+  }, [config, savedConnectorId, savedConnectors, targetKey]);
+
+  const currentPlatform = resolvedConnector.profile.platform;
+  const currentUrl = resolvedConnector.profile.baseUrl;
+  const currentModel = resolvedConnector.profile.model;
+
   const persistedDiscovered = useMemo(
-    () => config.discoveredWebserviceModels || [],
-    [config.discoveredWebserviceModels],
+    () => resolvedConnector.profile.discoveredModels || [],
+    [resolvedConnector.profile.discoveredModels],
   );
 
   const mergedDiscoveredNames = useMemo(() => {
@@ -96,6 +129,13 @@ export function WebserviceModelSelector({
     return out;
   }, [discoveredModels, persistedDiscovered]);
 
+  const modelMismatchWithLiveApi = Boolean(
+    probeResult?.ok &&
+      mergedDiscoveredNames.length > 0 &&
+      currentPlatform !== 'custom-rest' &&
+      (!currentModel || !mergedDiscoveredNames.includes(currentModel)),
+  );
+
   const choices = useMemo<ResolvedModelChoice[]>(() => {
     const list: ResolvedModelChoice[] = [];
 
@@ -108,8 +148,8 @@ export function WebserviceModelSelector({
         model: modelName,
         platform: currentPlatform,
         baseUrl: currentUrl,
-        secretEnvVar: config.webserviceSecretEnvVar,
-        customPath: config.webserviceCustomPath,
+        secretEnvVar: resolvedConnector.profile.secretEnvVar,
+        customPath: resolvedConnector.profile.customPath,
       });
     }
 
@@ -142,11 +182,11 @@ export function WebserviceModelSelector({
 
     return list;
   }, [
-    config.webserviceCustomPath,
-    config.webserviceSecretEnvVar,
     currentPlatform,
     currentUrl,
     mergedDiscoveredNames,
+    resolvedConnector.profile.customPath,
+    resolvedConnector.profile.secretEnvVar,
     savedConnectors,
   ]);
 
@@ -156,6 +196,10 @@ export function WebserviceModelSelector({
       (c) => c.group === 'discovered' && c.model === currentModel,
     );
     if (discoveredMatch) return discoveredMatch.key;
+
+    if (resolvedConnector.savedConnector) {
+      return `saved:${resolvedConnector.savedConnector.id}`;
+    }
 
     const savedMatch = choices.find(
       (c) =>
@@ -175,19 +219,68 @@ export function WebserviceModelSelector({
     if (presetMatch) return presetMatch.key;
 
     return '__current_custom__';
-  }, [choices, currentModel, currentPlatform, currentUrl]);
+  }, [choices, currentModel, currentPlatform, currentUrl, resolvedConnector.savedConnector]);
 
   const handleSelectChoice = (choiceKey: string) => {
     const chosen = choices.find((c) => c.key === choiceKey);
     if (!chosen) return;
+
+    if (chosen.group === 'discovered') {
+      const patch = patchIsolatedConnector(
+        config,
+        resolvedConnector.key,
+        { model: chosen.model },
+        {
+          savedConnectorId: resolvedConnector.savedConnector?.id,
+          syncLegacyMirrors:
+            !resolvedConnector.savedConnector && resolvedConnector.key !== 'oneai',
+        },
+      );
+      onUpdateConfig(patch);
+      setSessionSwitchNotice(`Modelo actualizado: ${chosen.model}`);
+      return;
+    }
+
+    if (chosen.group === 'saved') {
+      const id = choiceKey.slice('saved:'.length);
+      const conn = savedConnectors.find((c) => c.id === id);
+      if (!conn) return;
+      onUpdateConfig({
+        aiProvider: conn.platform === 'oneai' ? 'oneai' : 'webservice',
+        activeSavedConnectorId: conn.id,
+        ...(conn.platform !== 'oneai' ? { webservicePlatform: conn.platform } : {}),
+      });
+      onSelectTargetKey?.(conn.platform);
+      setSessionSwitchNotice(`Conector activo: ${conn.name}`);
+      return;
+    }
+
+    // Configured preset: update ONLY that preset's isolated platform slot
+    const existingSlot = getConnectorConfig(config, chosen.platform);
+    const sameUrl =
+      existingSlot.baseUrl.replace(/\/+$/, '').toLowerCase() ===
+      chosen.baseUrl.replace(/\/+$/, '').toLowerCase();
+    const patch = patchIsolatedConnector(
+      config,
+      chosen.platform,
+      {
+        baseUrl: chosen.baseUrl,
+        model: chosen.model,
+        secretEnvVar: chosen.secretEnvVar || '',
+        customPath: chosen.customPath || '',
+        discoveredModels: sameUrl ? existingSlot.discoveredModels : [],
+      },
+      {
+        syncLegacyMirrors: chosen.platform !== 'oneai',
+      },
+    );
     onUpdateConfig({
+      ...patch,
       aiProvider: chosen.platform === 'oneai' ? 'oneai' : 'webservice',
-      webservicePlatform: chosen.platform,
-      webserviceUrl: chosen.baseUrl,
-      webserviceModel: chosen.model,
-      webserviceSecretEnvVar: chosen.secretEnvVar || '',
-      webserviceCustomPath: chosen.customPath || '',
+      activeSavedConnectorId: '',
+      ...(chosen.platform !== 'oneai' ? { webservicePlatform: chosen.platform } : {}),
     });
+    onSelectTargetKey?.(chosen.platform);
     setSessionSwitchNotice(`Activo en sesión: ${chosen.model}`);
   };
 
@@ -196,6 +289,7 @@ export function WebserviceModelSelector({
     const alreadySaved = savedConnectors.some(
       (c) =>
         c.model === currentModel &&
+        c.platform === currentPlatform &&
         c.baseUrl.replace(/\/+$/, '').toLowerCase() ===
           currentUrl.replace(/\/+$/, '').toLowerCase(),
     );
@@ -205,8 +299,12 @@ export function WebserviceModelSelector({
       platform: currentPlatform,
       baseUrl: currentUrl,
       model: currentModel,
-      secretEnvVar: config.webserviceSecretEnvVar || undefined,
-      customPath: config.webserviceCustomPath || undefined,
+      secretEnvVar: resolvedConnector.profile.secretEnvVar || undefined,
+      customPath: resolvedConnector.profile.customPath || undefined,
+      discoveredModels: resolvedConnector.profile.discoveredModels,
+      proxyMode: resolvedConnector.profile.proxyMode,
+      proxyUrl: resolvedConnector.profile.proxyUrl,
+      headers: resolvedConnector.profile.headers,
     });
     onUpdateConfig({
       savedConnectors: [profile, ...savedConnectors].slice(0, 15),
@@ -242,8 +340,12 @@ export function WebserviceModelSelector({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
-          Selección rápida · API WebService / OneAI
+        <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200 truncate">
+          {resolvedConnector.savedConnector
+            ? `Perfil: ${resolvedConnector.savedConnector.name}`
+            : currentPlatform === 'oneai'
+              ? 'Modelos · One AI (aislado)'
+              : `Modelos · ${currentPlatform}`}
         </span>
         <div className="flex items-center gap-2 shrink-0">
           {onProbeModels && (
@@ -251,7 +353,7 @@ export function WebserviceModelSelector({
               type="button"
               disabled={isProbing}
               onClick={onProbeModels}
-              title="Consultar modelos disponibles en la API configurada"
+              title="Consultar modelos disponibles en esta API sin afectar otras conexiones"
               className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 disabled:opacity-50 dark:text-cyan-400 dark:hover:text-cyan-300 whitespace-nowrap"
             >
               <RefreshCw className={`h-3 w-3 ${isProbing ? 'animate-spin' : ''}`} />
@@ -262,7 +364,7 @@ export function WebserviceModelSelector({
             <button
               type="button"
               onClick={onOpenFullConfig}
-              title="Editar URL o secretos del conector"
+              title="Editar URL, cabeceras o secretos de este conector"
               className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200 whitespace-nowrap"
             >
               <SlidersHorizontal className="h-3 w-3" />
@@ -276,7 +378,7 @@ export function WebserviceModelSelector({
       <div className="flex items-center justify-between gap-2 text-[10px]">
         {isProbing ? (
           <span className="text-slate-500 dark:text-slate-400">
-            Consultando modelos disponibles en {currentPlatform}...
+            Consultando modelos en {currentPlatform}...
           </span>
         ) : probeResult?.ok ? (
           <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
@@ -293,18 +395,33 @@ export function WebserviceModelSelector({
             <AlertTriangle className="h-3 w-3 shrink-0" />
             <span className="truncate">
               {mergedDiscoveredNames.length > 0
-                ? `${mergedDiscoveredNames.length} en caché · API sin respuesta`
-                : 'Catálogo preconfigurado'}
+                ? `${mergedDiscoveredNames.length} en caché · ${probeResult.error}`
+                : probeResult.error || 'API sin respuesta'}
             </span>
           </span>
         ) : (
           <span className="text-slate-500 dark:text-slate-400 tabular-nums">
             {mergedDiscoveredNames.length > 0
               ? `${mergedDiscoveredNames.length} modelo(s) detectados`
-              : 'Cambio instantáneo sin recargar sesión'}
+              : 'Configuración independiente por conector'}
           </span>
         )}
       </div>
+
+      {modelMismatchWithLiveApi && (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-amber-300/80 bg-amber-50/80 px-2 py-1 text-[10px] text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+          <span className="truncate">
+            <strong className="font-mono">{currentModel || '(vacío)'}</strong> no aparece en este endpoint.
+          </span>
+          <button
+            type="button"
+            onClick={() => handleSelectChoice(`discovered:${mergedDiscoveredNames[0]}`)}
+            className="rounded border border-amber-400 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200 whitespace-nowrap shrink-0"
+          >
+            Usar {mergedDiscoveredNames[0]}
+          </button>
+        </div>
+      )}
 
       {/* Filter input when API returns many dynamic models */}
       {mergedDiscoveredNames.length > 6 && (
@@ -328,12 +445,12 @@ export function WebserviceModelSelector({
       >
         {selectedKey === '__current_custom__' && (
           <option value="__current_custom__">
-            {currentModel} (ruta actual)
+            {currentModel || '(sin modelo)'} (ruta actual)
           </option>
         )}
 
         {discoveredChoices.length > 0 && (
-          <optgroup label={`Disponibles en API configurada (${discoveredChoices.length})`}>
+          <optgroup label={`Disponibles en ${currentPlatform} (${discoveredChoices.length})`}>
             {discoveredChoices.map((c) => (
               <option key={c.key} value={c.key}>
                 {c.label}
@@ -343,7 +460,7 @@ export function WebserviceModelSelector({
         )}
 
         {savedChoices.length > 0 && (
-          <optgroup label="Conectores guardados">
+          <optgroup label="Conectores independientes guardados">
             {savedChoices.map((c) => (
               <option key={c.key} value={c.key}>
                 {c.label}
@@ -352,7 +469,7 @@ export function WebserviceModelSelector({
           </optgroup>
         )}
 
-        <optgroup label="Modelos WebService configurados (DeepSeek, Gemini, OpenAI, Claude)">
+        <optgroup label="Catálogo rápido por plataforma (aislado)">
           {configuredChoices.map((c) => (
             <option key={c.key} value={c.key}>
               {c.label}
@@ -391,7 +508,7 @@ export function WebserviceModelSelector({
 
       {sessionSwitchNotice && (
         <p className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 truncate">
-          {sessionSwitchNotice} (sin recargar sesión)
+          {sessionSwitchNotice} (sin afectar otros conectores)
         </p>
       )}
 
