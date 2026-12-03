@@ -19,6 +19,7 @@ import {
   MCP_SERVER_CATALOG,
   connectMcpServer,
   createMcpServerProfile,
+  isGoogleFlowMcpTarget,
   parseMcpCliCommand,
   startMcpOAuth,
   validateMcpInputClient,
@@ -127,6 +128,10 @@ export function McpServerRegistryView({
   );
 
   const trimmedName = serverName.trim();
+  const isGoogleFlowDraft = useMemo(
+    () => isGoogleFlowMcpTarget(commandOrUrl, serverName),
+    [commandOrUrl, serverName],
+  );
   const canTestConnection = Boolean(syntaxCheck.valid && !testing);
   const canSaveServer = Boolean(
     trimmedName.length > 0 && syntaxCheck.valid && isValidatedForCurrentDraft,
@@ -560,7 +565,7 @@ export function McpServerRegistryView({
               Comando / URL <span className="text-rose-600">*</span>
             </label>
             <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              {serverType === 'stdio' ? 'npx / node / uvx / python3' : 'http://, https:// o builtin://frameo'}
+              {serverType === 'stdio' ? 'gflow / uvx / npx / node / python3' : 'http://, https:// o builtin://frameo'}
             </span>
           </div>
           <input
@@ -571,10 +576,10 @@ export function McpServerRegistryView({
             onChange={(e) => handleCommandOrUrlChange(e.target.value)}
             placeholder={
               serverType === 'stdio'
-                ? 'npx -y @modelcontextprotocol/server-everything o gemini mcp add ...'
+                ? 'gflow mcp run, uvx gflow-cli mcp run o npx -y ...'
                 : serverType === 'sse'
-                  ? 'http://127.0.0.1:3001/sse'
-                  : 'https://mcp.frameo.ai/mcp, builtin://frameo o pega gemini mcp add ...'
+                  ? 'http://127.0.0.1:8000/sse'
+                  : 'http://127.0.0.1:8000/mcp, https://mcp.frameo.ai/mcp o pega gemini mcp add ...'
             }
             className={`w-full rounded-lg border bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100 ${
               commandOrUrl.trim() && !syntaxCheck.valid
@@ -655,6 +660,26 @@ export function McpServerRegistryView({
                 : ''}
             </span>
           </label>
+        )}
+
+        {isGoogleFlowDraft && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700 space-y-1 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-slate-200">
+            <p className="font-semibold text-blue-900 dark:text-cyan-300">
+              Guía de conexión · Google Flow MCP (ffroliva/gflow-cli)
+            </p>
+            <p>
+              Flow no usa API Key tradicional: requiere sesión de Chrome iniciada con{' '}
+              <code className="font-mono">uv tool install gflow-cli</code> y{' '}
+              <code className="font-mono">gflow auth login --browser chrome</code>.
+            </p>
+            <p>
+              Si ejecutas PiAgent en local (<code className="font-mono">npm run dev</code>), usa{' '}
+              <code className="font-mono">gflow mcp run</code> (Stdio) o{' '}
+              <code className="font-mono">http://127.0.0.1:8000/mcp</code>. Desde la nube, arranca{' '}
+              <code className="font-mono">gflow serve --host 0.0.0.0 --port 8000</code> con{' '}
+              <code className="font-mono">GFLOW_CLI_DAEMON_TOKEN</code>, expón <code className="font-mono">/mcp</code> vía túnel HTTPS y guarda el mismo token en Settings &gt; Secrets.
+            </p>
+          </div>
         )}
 
         {/* Validation Feedback Banner */}

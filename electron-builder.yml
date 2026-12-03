@@ -1,0 +1,51 @@
+appId: com.piagent.desktop
+productName: PiAgent
+copyright: Copyright © 2026 PiAgent
+directories:
+  output: release
+  buildResources: electron
+files:
+  - electron/main.cjs
+  - electron/preload.cjs
+  - electron/icon.png
+  - electron/icon.ico
+  - package.json
+  - "!dist-desktop/**"
+  - "!dist/**"
+  - "!src/**"
+  - "!server/**"
+  - "!server.ts"
+extraResources:
+  - from: dist
+    to: dist
+  - from: dist-desktop
+    to: dist-desktop
+win:
+  icon: electron/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: PiAgent
+  uninstallDisplayName: PiAgent
+mac:
+  icon: electron/icon.png
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+    - target: zip
+linux:
+  icon: electron/icon.png
+  category: Utility
+  target:
+    - target: AppImage
+    - target: deb

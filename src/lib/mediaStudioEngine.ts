@@ -162,6 +162,8 @@ export const MEDIA_ENGINE_CATALOG: MediaEnginePreset[] = [
 
 export const MEDIA_SECRET_SUGGESTIONS = [
   'NONE',
+  'GFLOW_CLI_DAEMON_TOKEN',
+  'GFLOW_DAEMON_TOKEN',
   'FRAMEO_API_KEY',
   'ONEAI_API_KEY',
   'HF_TOKEN',

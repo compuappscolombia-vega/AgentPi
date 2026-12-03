@@ -31,6 +31,7 @@ import {
   callMcpTool,
   connectMcpServer,
   createMcpServerProfile,
+  isGoogleFlowMcpTarget,
   logoutMcpOAuth,
   parseMcpCliCommand,
   startMcpOAuth,
@@ -3221,8 +3222,8 @@ export function MediaStudioView({
                     }}
                     placeholder={
                       mcpTransport === 'stdio'
-                        ? 'npx -y @modelcontextprotocol/server-everything o gemini mcp add ...'
-                        : 'https://mcp.frameo.ai/mcp o pega gemini mcp add --transport http ...'
+                        ? 'gflow mcp run, uvx gflow-cli mcp run o npx -y ...'
+                        : 'http://127.0.0.1:8000/mcp, https://mcp.frameo.ai/mcp o pega gemini mcp add ...'
                     }
                     className={`w-full rounded-lg border bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100 ${
                       !mcpUrlCheck.valid
@@ -3233,6 +3234,12 @@ export function MediaStudioView({
                   {!mcpUrlCheck.valid && (
                     <p className="text-[11px] text-rose-600 dark:text-rose-400">
                       {mcpUrlCheck.message}
+                    </p>
+                  )}
+                  {isGoogleFlowMcpTarget(mcpServerUrl, mcpProfileName) && (
+                    <p className="rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-700 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-slate-200">
+                      Google Flow (<code className="font-mono">gflow-cli</code>) requiere{' '}
+                      <code className="font-mono">gflow auth login --browser chrome</code> en tu máquina. En la nube usa un túnel HTTPS hacia <code className="font-mono">gflow serve</code> + <code className="font-mono">GFLOW_CLI_DAEMON_TOKEN</code>; en local (<code className="font-mono">npm run dev</code>) también funciona vía Stdio (<code className="font-mono">gflow mcp run</code>).
                     </p>
                   )}
                 </div>
@@ -3723,6 +3730,10 @@ export function MediaStudioView({
                               playsInline
                               className="max-h-[280px] w-full object-contain"
                             />
+                          ) : asset.mimeType.startsWith('audio/') ? (
+                            <div className="w-full p-4">
+                              <audio src={asset.dataUrl} controls className="w-full" />
+                            </div>
                           ) : (
                             <img
                               src={asset.dataUrl}
@@ -3742,9 +3753,13 @@ export function MediaStudioView({
                                     ? 'mp4'
                                     : asset.mimeType.includes('webm')
                                       ? 'webm'
-                                      : asset.mimeType.includes('gif')
-                                        ? 'gif'
-                                        : 'png'
+                                      : asset.mimeType.includes('mpeg')
+                                        ? 'mp3'
+                                        : asset.mimeType.includes('wav')
+                                          ? 'wav'
+                                          : asset.mimeType.includes('gif')
+                                            ? 'gif'
+                                            : 'png'
                                 }`,
                               )
                             }
@@ -3753,7 +3768,7 @@ export function MediaStudioView({
                             <Download className="h-3 w-3" />
                             <span>Descargar</span>
                           </button>
-                          {!asset.mimeType.startsWith('video/') && (
+                          {!asset.mimeType.startsWith('video/') && !asset.mimeType.startsWith('audio/') && (
                             <button
                               type="button"
                               onClick={() => {

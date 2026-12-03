@@ -68,6 +68,10 @@ import {
   streamWebserviceChat,
 } from './lib/ollamaClient';
 import { downloadConversationMarkdown } from './lib/markdownExport';
+import {
+  fetchPcWorkspaceSnapshot,
+  savePcWorkspaceSnapshot,
+} from './lib/pcVaultClient';
 import { PI_ASSETS } from './lib/pdfManualGenerator';
 import { getRoleVisualTheme } from './lib/roleTheme';
 import { detectMessageSentiment } from './lib/sentimentEngine';
@@ -226,7 +230,18 @@ export default function App() {
       }
 
       setIsLocked(false);
-      const saved = await loadPlainSnapshot(targetScopeId);
+      let saved = await loadPlainSnapshot(targetScopeId);
+      const diskBackup = await fetchPcWorkspaceSnapshot(targetScopeId);
+      if (
+        diskBackup.available &&
+        diskBackup.snapshot &&
+        (!saved ||
+          (diskBackup.snapshot.exportedAt || 0) > (saved.exportedAt || 0) + 2000)
+      ) {
+        saved = diskBackup.snapshot;
+        await savePlainSnapshot(saved, targetScopeId);
+      }
+
       if (saved) {
         const loadedRoles = saved.roles?.length ? saved.roles : DEFAULT_ROLES;
         const loadedConfig = { ...DEFAULT_CONFIG, ...saved.config };
@@ -448,20 +463,28 @@ export default function App() {
     link.href = activeLogoSrc;
   }, [activeLogoSrc]);
 
-  // Persist locally immediately via sync mirror + scoped IndexedDB, plus flush on unload
+  // Persist locally immediately via sync mirror + scoped IndexedDB + PC disk backup
   useEffect(() => {
     if (booting || isLocked || isSwitchingScope || isSwitchingScopeRef.current || !activeSessionId) {
       return;
     }
     const snap = buildSnapshot();
     savePlainSnapshotSyncMirror(snap, scopeId);
-    const timer = window.setTimeout(() => {
+    const idbTimer = window.setTimeout(() => {
       if (!isSwitchingScopeRef.current) {
         void savePlainSnapshot(snap, scopeId);
       }
     }, 80);
-    return () => window.clearTimeout(timer);
-  }, [booting, isLocked, isSwitchingScope, activeSessionId, buildSnapshot, scopeId]);
+    const diskTimer = window.setTimeout(() => {
+      if (!isSwitchingScopeRef.current && !isStreaming) {
+        void savePcWorkspaceSnapshot(scopeId, snap);
+      }
+    }, 850);
+    return () => {
+      window.clearTimeout(idbTimer);
+      window.clearTimeout(diskTimer);
+    };
+  }, [booting, isLocked, isSwitchingScope, isStreaming, activeSessionId, buildSnapshot, scopeId]);
 
   useEffect(() => {
     const flush = () => {

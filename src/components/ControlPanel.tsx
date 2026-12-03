@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  KeyRound,
   Network,
   RefreshCw,
   Server,
@@ -49,6 +50,7 @@ import { ConnectorNetworkEditor } from './ConnectorNetworkEditor';
 import { CorporateProxyAuthCard } from './CorporateProxyAuthCard';
 import { LatencyChart } from './LatencyChart';
 import { LogoIdentityWidget } from './LogoIdentityWidget';
+import { PcVaultPanel } from './PcVaultPanel';
 import { ThemePicker } from './ThemePicker';
 import { WebserviceModelSelector } from './WebserviceModelSelector';
 import type {
@@ -116,7 +118,9 @@ export function ControlPanel({
   onUpdateActiveRole,
   onCloseMobile,
 }: ControlPanelProps) {
-  const [panelView, setPanelView] = useState<'controls' | 'ollama' | 'proxy'>('controls');
+  const [panelView, setPanelView] = useState<
+    'controls' | 'ollama' | 'proxy' | 'vault'
+  >('controls');
   const [customizing, setCustomizing] = useState(false);
   const [snippetTab, setSnippetTab] = useState<'curl' | 'js' | 'python'>('curl');
   const [copiedSnippet, setCopiedSnippet] = useState(false);
@@ -1150,11 +1154,11 @@ export function ControlPanel({
 
       {/* View Switcher inside ControlPanel */}
       <div className="border-b border-slate-200 px-3 py-2 dark:border-slate-800">
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
+        <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
           <button
             type="button"
             onClick={() => setPanelView('controls')}
-            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
               panelView === 'controls'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
@@ -1168,7 +1172,7 @@ export function ControlPanel({
             type="button"
             onClick={() => setPanelView('ollama')}
             title={ollamaDotTitle}
-            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
               panelView === 'ollama'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
@@ -1185,19 +1189,48 @@ export function ControlPanel({
           <button
             type="button"
             onClick={() => setPanelView('proxy')}
-            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
               panelView === 'proxy'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
             <Network className="h-3 w-3 shrink-0" />
-            <span>Proxy/API</span>
+            <span>Proxy</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPanelView('vault')}
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+              panelView === 'vault'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            <KeyRound className="h-3 w-3 shrink-0" />
+            <span>Llaves</span>
           </button>
         </div>
       </div>
 
-      {panelView === 'proxy' ? (
+      {panelView === 'vault' ? (
+        <PcVaultPanel
+          onSecretUpdated={() => {
+            if (currentOllamaUrl.trim()) {
+              void runOllamaProbe(currentOllamaUrl, currentConnectionMode);
+            }
+            if (probeTarget.profile.baseUrl.trim()) {
+              void runWebserviceProbeForTarget({
+                key: probeTarget.key,
+                savedConnectorId: probeTarget.savedConnector?.id,
+                cacheKey: probeTargetCacheKey,
+                profile: probeTarget.profile,
+              });
+            }
+          }}
+        />
+      ) : panelView === 'proxy' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           {/* Universal API, Model & Platform Connector (Strictly Isolated Per Connector) */}
           <section className="pi-neon-subtle rounded-xl p-4 space-y-3">

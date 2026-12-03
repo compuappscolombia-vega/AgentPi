@@ -1,0 +1,461 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  HardDrive,
+  KeyRound,
+  Lock,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import {
+  KNOWN_VAULT_SECRETS,
+  deletePcVaultSecret,
+  fetchPcVaultInfo,
+  savePcVaultSecret,
+  type PcVaultInfoResponse,
+  type VaultSecretStatus,
+} from '../lib/pcVaultClient';
+
+interface PcVaultPanelProps {
+  onSecretUpdated?: () => void;
+}
+
+export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
+  const [info, setInfo] = useState<PcVaultInfoResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [filterText, setFilterText] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [revealedInputs, setRevealedInputs] = useState<Record<string, boolean>>({});
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  const [customKeyName, setCustomKeyName] = useState('');
+  const [customKeyValue, setCustomKeyValue] = useState('');
+  const [customRevealed, setCustomRevealed] = useState(false);
+
+  const loadInfo = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchPcVaultInfo();
+      setInfo(res);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo consultar la bóveda local.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadInfo();
+  }, [loadInfo]);
+
+  const statusByName = useMemo(() => {
+    const map = new Map<string, VaultSecretStatus>();
+    for (const item of info?.secrets || []) {
+      map.set(item.name, item);
+    }
+    return map;
+  }, [info?.secrets]);
+
+  const entries = useMemo(() => {
+    const knownSet = new Set(KNOWN_VAULT_SECRETS.map((k) => k.name));
+    const extras = (info?.secrets || [])
+      .filter((s) => !knownSet.has(s.name))
+      .map((s) => ({
+        name: s.name,
+        label: s.name,
+        provider: 'Variable personalizada',
+        placeholder: 'Valor secreto...',
+        helper: 'Credencial personalizada almacenada cifrada en disco.',
+      }));
+
+    const all = [...KNOWN_VAULT_SECRETS, ...extras];
+    const q = filterText.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.label.toLowerCase().includes(q) ||
+        item.provider.toLowerCase().includes(q),
+    );
+  }, [filterText, info?.secrets]);
+
+  const handleSaveSecret = async (name: string, rawValue?: string) => {
+    const value = (rawValue ?? drafts[name] ?? '').trim();
+    if (!value) {
+      setError(`Introduce primero un valor para ${name}.`);
+      return;
+    }
+    setSavingKey(name);
+    setError(null);
+    setNotice(null);
+    try {
+      await savePcVaultSecret(name, value);
+      setDrafts((prev) => ({ ...prev, [name]: '' }));
+      setRevealedInputs((prev) => ({ ...prev, [name]: false }));
+      setNotice(
+        `${name} cifrada y activada en memoria al instante (sin reiniciar).`,
+      );
+      await loadInfo();
+      onSecretUpdated?.();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : `Error al guardar ${name}.`,
+      );
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleDeleteSecret = async (name: string) => {
+    setSavingKey(name);
+    setError(null);
+    setNotice(null);
+    try {
+      await deletePcVaultSecret(name);
+      setNotice(`${name} eliminada de la bóveda local del PC.`);
+      await loadInfo();
+      onSecretUpdated?.();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : `Error al eliminar ${name}.`,
+      );
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleAddCustom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = customKeyName.trim().toUpperCase();
+    const cleanVal = customKeyValue.trim();
+    if (!cleanName || !cleanVal) {
+      setError('Indica nombre de variable y valor secreto.');
+      return;
+    }
+    setSavingKey(cleanName);
+    setError(null);
+    setNotice(null);
+    try {
+      await savePcVaultSecret(cleanName, cleanVal);
+      setCustomKeyName('');
+      setCustomKeyValue('');
+      setCustomRevealed(false);
+      setNotice(`${cleanName} guardada en la bóveda local cifrada.`);
+      await loadInfo();
+      onSecretUpdated?.();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : `Error al guardar ${cleanName}.`,
+      );
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      {/* Architecture & Security Status Card */}
+      <section className="pi-neon-subtle rounded-xl p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+              Bóveda Local Cifrada (PC)
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadInfo()}
+            disabled={loading}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10px] font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+            <span>Actualizar</span>
+          </button>
+        </div>
+
+        {info && !info.vaultWritable ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              <span>Acceso remoto detectado (Vista previa Cloud)</span>
+            </div>
+            <p>
+              Por seguridad, las API Keys de tu bóveda local solo se leen y
+              cifran cuando ejecutas PiAgent directamente en tu PC (app de
+              escritorio Windows/Mac/Linux o <code className="font-mono">localhost</code>).
+              Nunca se suben a Firestore ni se exponen al navegador.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-lg border border-slate-200/80 bg-white/70 p-2 dark:border-slate-800 dark:bg-slate-950/60">
+                <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                  Cifrado en disco
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                  {info?.encryption || 'AES-256-GCM'}
+                </span>
+              </div>
+              <div className="rounded-lg border border-slate-200/80 bg-white/70 p-2 dark:border-slate-800 dark:bg-slate-950/60">
+                <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                  Protección de llave
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                  {info?.usingOsKeychain
+                    ? 'SO Keychain / DPAPI'
+                    : 'Archivo 0600 local'}
+                </span>
+              </div>
+            </div>
+
+            {info?.dataDir && (
+              <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950/70 space-y-1">
+                <div className="flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  <FolderOpen className="h-3 w-3 shrink-0" />
+                  <span>Carpeta de datos y base local PC</span>
+                </div>
+                <p className="break-all font-mono text-[10px] text-slate-800 dark:text-slate-200">
+                  {info.dataDir}
+                </p>
+                <div className="flex items-center justify-between pt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1">
+                    <HardDrive className="h-3 w-3" />
+                    <span>DB local + {info.secretCount} llaves cifradas</span>
+                  </span>
+                  <span className="font-mono">
+                    {info.isDesktopApp ? 'App Escritorio' : 'Localhost PC'}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {error && (
+          <p className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+            {error}
+          </p>
+        )}
+
+        {notice && (
+          <p className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <span>{notice}</span>
+          </p>
+        )}
+      </section>
+
+      {/* Secrets List */}
+      {info?.vaultWritable && (
+        <>
+          <section className="pi-neon-subtle rounded-xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <KeyRound className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Credenciales de Conectores y MCP
+                </h4>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder="Filtrar por servicio o variable (ej. FRAMEO, GEMINI, GFLOW)..."
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
+
+            <div className="space-y-2">
+              {entries.map((spec) => {
+                const status = statusByName.get(spec.name);
+                const draftVal = drafts[spec.name] ?? '';
+                const isRevealed = Boolean(revealedInputs[spec.name]);
+                const isBusy = savingKey === spec.name;
+
+                return (
+                  <div
+                    key={spec.name}
+                    className="rounded-lg border border-slate-200/80 bg-white/75 p-2.5 space-y-1.5 dark:border-slate-800 dark:bg-slate-950/60"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                            {spec.label}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            {spec.name}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {spec.helper}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 font-mono text-[10px] font-medium ${
+                          status?.configured
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {status?.source === 'vault'
+                          ? `Bóveda (${status.maskedPreview})`
+                          : status?.source === 'env'
+                            ? `Env (${status.maskedPreview})`
+                            : 'Sin llave'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <input
+                          type={isRevealed ? 'text' : 'password'}
+                          value={draftVal}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [spec.name]: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            status?.configured
+                              ? 'Escribe nueva llave para rotar/reemplazar...'
+                              : spec.placeholder
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="w-full rounded-md border border-slate-200 bg-white py-1 pl-2 pr-7 font-mono text-[11px] text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          aria-label={
+                            isRevealed ? 'Ocultar llave' : 'Mostrar llave'
+                          }
+                          onClick={() =>
+                            setRevealedInputs((prev) => ({
+                              ...prev,
+                              [spec.name]: !prev[spec.name],
+                            }))
+                          }
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                        >
+                          {isRevealed ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isBusy || !draftVal.trim()}
+                        onClick={() => void handleSaveSecret(spec.name)}
+                        className="rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-40"
+                      >
+                        {isBusy ? '...' : 'Guardar'}
+                      </button>
+
+                      {status?.source === 'vault' && (
+                        <button
+                          type="button"
+                          aria-label={`Eliminar ${spec.name} de bóveda`}
+                          disabled={isBusy}
+                          onClick={() => void handleDeleteSecret(spec.name)}
+                          className="rounded-md border border-slate-200 p-1 text-slate-500 hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-400 dark:hover:border-red-900 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Add Custom Secret Variable */}
+          <section className="pi-neon-subtle rounded-xl p-3 space-y-2">
+            <div className="flex items-center gap-1.5">
+              <Plus className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Agregar Variable Secreta Personalizada
+              </h4>
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              Útil para conectores o servidores MCP nuevos (debe terminar en{' '}
+              <code className="font-mono">_API_KEY</code>,{' '}
+              <code className="font-mono">_TOKEN</code>,{' '}
+              <code className="font-mono">_KEY</code> o{' '}
+              <code className="font-mono">_SECRET</code>).
+            </p>
+            <form onSubmit={(e) => void handleAddCustom(e)} className="space-y-1.5">
+              <input
+                type="text"
+                value={customKeyName}
+                onChange={(e) => setCustomKeyName(e.target.value.toUpperCase())}
+                placeholder="MI_SERVICIO_API_KEY"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <input
+                    type={customRevealed ? 'text' : 'password'}
+                    value={customKeyValue}
+                    onChange={(e) => setCustomKeyValue(e.target.value)}
+                    placeholder="Pega el token o API key..."
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-md border border-slate-200 bg-white py-1.5 pl-2.5 pr-7 font-mono text-[11px] text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    aria-label={
+                      customRevealed ? 'Ocultar valor' : 'Mostrar valor'
+                    }
+                    onClick={() => setCustomRevealed((prev) => !prev)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {customRevealed ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={
+                    Boolean(savingKey) ||
+                    !customKeyName.trim() ||
+                    !customKeyValue.trim()
+                  }
+                  className="rounded-md bg-blue-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-40"
+                >
+                  Guardar
+                </button>
+              </div>
+            </form>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

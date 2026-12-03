@@ -7,11 +7,21 @@ import fs from 'fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'path';
 import tls from 'node:tls';
 import { fileURLToPath } from 'url';
 import zlib from 'node:zlib';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  deleteVaultSecret,
+  getVaultSummary,
+  initPcVault,
+  listVaultSecretsStatus,
+  readLocalWorkspaceSnapshot,
+  setVaultSecret,
+  writeLocalWorkspaceSnapshot,
+} from './server/pcVault.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -400,11 +410,18 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
 }
 
 async function startServer() {
+  const vaultSummary = initPcVault();
   const app = express();
   app.use(express.json({ limit: '30mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, agent: 'Agent', storage: 'local-only' });
+    res.json({
+      ok: true,
+      agent: 'Agent',
+      storage: 'local-only',
+      desktopApp: vaultSummary.isDesktopApp,
+      vaultInitialized: vaultSummary.initialized,
+    });
   });
 
   app.post('/api/pi/stream', async (req, res) => {
@@ -2807,9 +2824,20 @@ async function startServer() {
   ): { key: string; source?: string } {
     const clean = (requestedEnvVar || '').trim().toUpperCase();
     if (clean === 'NONE') return { key: '' };
-    if (clean && SAFE_SECRET_ENV_REGEX.test(clean)) {
-      const v = (process.env[clean] || '').trim();
-      if (v) return { key: v, source: clean };
+    if (clean && clean !== 'AUTO') {
+      if (SAFE_SECRET_ENV_REGEX.test(clean)) {
+        const v = (process.env[clean] || '').trim();
+        if (v) return { key: v, source: clean };
+      }
+      // Support gflow-cli's documented alias pair without leaking other providers' secrets
+      if (clean === 'GFLOW_CLI_DAEMON_TOKEN' || clean === 'GFLOW_DAEMON_TOKEN') {
+        const alias =
+          clean === 'GFLOW_CLI_DAEMON_TOKEN' ? 'GFLOW_DAEMON_TOKEN' : 'GFLOW_CLI_DAEMON_TOKEN';
+        const vAlias = (process.env[alias] || '').trim();
+        if (vAlias) return { key: vAlias, source: alias };
+      }
+      // Strict per-connector isolation: never fall back to another connector's secret
+      return { key: '' };
     }
     for (const candidate of fallbacks) {
       const v = (process.env[candidate] || '').trim();
@@ -4740,6 +4768,8 @@ async function startServer() {
     'deno',
     'bun',
     'docker',
+    'gflow',
+    'gflow-cli',
   ]);
 
   function tokenizeStdioCommand(rawCommand: string): {
@@ -4796,18 +4826,60 @@ async function startServer() {
     if (!ALLOWED_MCP_STDIO_EXECUTABLES.has(baseExe)) {
       return {
         ok: false,
-        error: `Ejecutable "${baseExe}" no permitido para MCP Stdio. Usa npx, node, uvx, uv, python3, deno, bun o docker.`,
+        error: `Ejecutable "${baseExe}" no permitido para MCP Stdio. Usa gflow, gflow-cli, uvx, uv, npx, node, python3, deno, bun o docker.`,
       };
     }
     const args = tokens.slice(1);
     return { ok: true, exe: rawExe, args };
   }
 
-  function buildSafeStdioEnv(secretEnvVar?: string): Record<string, string> {
+  function buildSafeStdioEnv(
+    secretEnvVar?: string,
+    isGflowCommand = false,
+  ): Record<string, string> {
     const safeEnv: Record<string, string> = {};
-    for (const key of ['PATH', 'HOME', 'TMPDIR', 'TEMP', 'LANG', 'LC_ALL', 'NODE_ENV']) {
+    for (const key of [
+      'PATH',
+      'HOME',
+      'TMPDIR',
+      'TEMP',
+      'LANG',
+      'LC_ALL',
+      'NODE_ENV',
+      'XDG_CONFIG_HOME',
+      'XDG_DATA_HOME',
+      'XDG_CACHE_HOME',
+      'USERPROFILE',
+      'APPDATA',
+      'LOCALAPPDATA',
+    ]) {
       const val = process.env[key];
       if (val) safeEnv[key] = val;
+    }
+    if (isGflowCommand) {
+      for (const gKey of [
+        'GFLOW_CLI_HOME',
+        'GFLOW_CLI_OUTPUT_DIR',
+        'GFLOW_CLI_PROFILE',
+        'GFLOW_CLI_PROJECT',
+        'GFLOW_CLI_BROWSER_VISIBILITY',
+        'GFLOW_CLI_BROWSER_PROXY',
+        'GFLOW_CLI_UI_MODE',
+        'GFLOW_CLI_STORAGE_URI',
+        'GFLOW_CLI_MAX_CREDITS',
+        'GFLOW_CLI_WIRE_READS',
+        'GFLOW_CLI_FLOW_HOST',
+        'GFLOW_CLI_EXIT_CODES',
+        'GFLOW_MCP_NO_SPEND',
+        'GFLOW_CLI_LLM_BASE_URL',
+        'GFLOW_CLI_LLM_API_KEY',
+        'GFLOW_CLI_GEMINI_TTS_API_KEY',
+        'GFLOW_CLI_DAEMON_TOKEN',
+        'GFLOW_DAEMON_TOKEN',
+      ]) {
+        const val = process.env[gKey];
+        if (val) safeEnv[gKey] = val;
+      }
     }
     const cleanSecret = (secretEnvVar || '').trim().toUpperCase();
     if (cleanSecret && SAFE_SECRET_ENV_REGEX.test(cleanSecret) && process.env[cleanSecret]) {
@@ -4847,10 +4919,16 @@ async function startServer() {
       }
     }
 
+    const baseExe = path.basename(parsed.exe).toLowerCase();
+    const isGflowCmd =
+      baseExe === 'gflow' ||
+      baseExe === 'gflow-cli' ||
+      parsed.args.some((a) => /(?:^|\/)gflow(?:-cli)?$/i.test(a.trim()));
+
     const child = spawn(parsed.exe, parsed.args, {
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: buildSafeStdioEnv(params.secretEnvVar),
+      env: buildSafeStdioEnv(params.secretEnvVar, isGflowCmd),
     });
 
     const pending = new Map<
@@ -4886,10 +4964,14 @@ async function startServer() {
     });
 
     child.on('error', (err) => {
-      const msg =
-        (err as NodeJS.ErrnoException).code === 'ENOENT'
-          ? `No se encontró el ejecutable "${parsed.exe}" en el entorno del servidor.`
-          : `Error iniciando proceso MCP Stdio: ${err.message}`;
+      let msg: string;
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        msg = isGflowCmd
+          ? `No se encontró "${parsed.exe}" en el entorno del servidor. Google Flow (gflow-cli) requiere Chrome autenticado ("gflow auth login --browser chrome"): ejecuta PiAgent en local ("npm run dev") con gflow/uvx instalado, o arranca "gflow serve --host 0.0.0.0 --port 8000" con GFLOW_CLI_DAEMON_TOKEN y conéctalo por HTTP mediante un túnel HTTPS.`
+          : `No se encontró el ejecutable "${parsed.exe}" en el entorno del servidor.`;
+      } else {
+        msg = `Error iniciando proceso MCP Stdio: ${err.message}`;
+      }
       failAll(new Error(msg));
     });
 
@@ -5289,14 +5371,17 @@ async function startServer() {
       }
     })());
 
+    const explicitEnv = (body.secretEnvVar || '').trim().toUpperCase();
     const secret = isFrameoHost
-      ? resolveMediaSecret(body.secretEnvVar || 'FRAMEO_API_KEY', ['FRAMEO_API_KEY'])
-      : resolveMediaSecret(body.secretEnvVar, [
-          'HF_TOKEN',
-          'WEBSERVICE_API_KEY',
-          'ONEAI_API_KEY',
-          'API_KEY',
-        ]);
+      ? resolveMediaSecret(explicitEnv || 'FRAMEO_API_KEY', ['FRAMEO_API_KEY'])
+      : explicitEnv
+        ? resolveMediaSecret(explicitEnv, [])
+        : resolveMediaSecret(undefined, [
+            'HF_TOKEN',
+            'WEBSERVICE_API_KEY',
+            'ONEAI_API_KEY',
+            'API_KEY',
+          ]);
     const headers = buildMediaAuthHeaders(
       secret.key,
       body.authMode || (secret.key ? 'bearer' : 'none'),
@@ -5891,7 +5976,7 @@ async function startServer() {
     if (transportPref === 'stdio') {
       const cmd = (body.command || body.serverUrl || '').trim();
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20000);
+      const timer = setTimeout(() => controller.abort(), 30000);
       const startedAt = Date.now();
       try {
         const result = await mcpStdioSession({
@@ -6128,15 +6213,22 @@ async function startServer() {
         const resourceMetadataUrl = parseWwwAuthenticateResourceMetadata(
           statusErr.wwwAuthenticate,
         );
+        const secretHint = (body.secretEnvVar || '').trim().toUpperCase();
+        const isGflowAuth =
+          secretHint === 'GFLOW_CLI_DAEMON_TOKEN' ||
+          secretHint === 'GFLOW_DAEMON_TOKEN' ||
+          (statusErr.wwwAuthenticate || '').toLowerCase().includes('realm="gflow"');
         res.status(401).json({
           ok: false,
-          requiresOAuth: true,
+          requiresOAuth: !isGflowAuth,
           oauthConnected: false,
           serverUrl: target.url,
           ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
           tools: [],
           resources: [],
-          error: `El servidor MCP (${target.url}) requiere autenticación OAuth 2.1 o Bearer válido (HTTP 401). Pulsa "Iniciar sesión OAuth" para autorizar tu cuenta.`,
+          error: isGflowAuth
+            ? `El daemon de Google Flow (${target.url}) rechazó la petición con HTTP 401. Configura GFLOW_CLI_DAEMON_TOKEN (o GFLOW_DAEMON_TOKEN) en Settings > Secrets con el mismo token usado al iniciar "gflow serve".`
+            : `El servidor MCP (${target.url}) requiere autenticación OAuth 2.1 o Bearer válido (HTTP 401). Pulsa "Iniciar sesión OAuth" para autorizar tu cuenta.`,
         });
         return;
       }
@@ -6382,6 +6474,7 @@ async function startServer() {
           name?: string;
           resource?: { uri?: string; mimeType?: string; blob?: string; text?: string };
         }>;
+        structuredContent?: Record<string, unknown>;
         isError?: boolean;
       };
 
@@ -6395,6 +6488,51 @@ async function startServer() {
         name?: string;
       }> = [];
 
+      const LOCAL_MEDIA_MIME_BY_EXT: Record<string, { kind: 'image' | 'video' | 'gif' | 'audio'; mime: string }> = {
+        '.png': { kind: 'image', mime: 'image/png' },
+        '.jpg': { kind: 'image', mime: 'image/jpeg' },
+        '.jpeg': { kind: 'image', mime: 'image/jpeg' },
+        '.webp': { kind: 'image', mime: 'image/webp' },
+        '.gif': { kind: 'gif', mime: 'image/gif' },
+        '.mp4': { kind: 'video', mime: 'video/mp4' },
+        '.webm': { kind: 'video', mime: 'video/webm' },
+        '.mov': { kind: 'video', mime: 'video/quicktime' },
+        '.mp3': { kind: 'audio', mime: 'audio/mpeg' },
+        '.wav': { kind: 'audio', mime: 'audio/wav' },
+      };
+
+      const tryPushConfinedLocalMedia = (candidatePath: string, label?: string) => {
+        if (!allowLocal || !candidatePath || !path.isAbsolute(candidatePath)) return;
+        try {
+          const baseCandidate = (
+            process.env.GFLOW_CLI_OUTPUT_DIR ||
+            path.join(os.homedir(), 'Downloads', 'gflow-cli')
+          ).trim();
+          const resolvedBase = fs.realpathSync(baseCandidate);
+          const resolvedFile = fs.realpathSync(candidatePath);
+          if (
+            resolvedFile !== resolvedBase &&
+            !resolvedFile.startsWith(resolvedBase + path.sep)
+          ) {
+            return;
+          }
+          const ext = path.extname(resolvedFile).toLowerCase();
+          const mediaSpec = LOCAL_MEDIA_MIME_BY_EXT[ext];
+          if (!mediaSpec) return;
+          const stat = fs.statSync(resolvedFile);
+          if (!stat.isFile() || stat.size <= 0 || stat.size > 25 * 1024 * 1024) return;
+          const buf = fs.readFileSync(resolvedFile);
+          assets.push({
+            kind: mediaSpec.kind,
+            mimeType: mediaSpec.mime,
+            dataUrl: `data:${mediaSpec.mime};base64,${buf.toString('base64')}`,
+            name: label || path.basename(resolvedFile),
+          });
+        } catch {
+          // Ignore nonexistent or out-of-scope paths safely
+        }
+      };
+
       const pushAssetFromUrlOrData = async (
         candidateUrl: string,
         hintMime?: string,
@@ -6404,7 +6542,13 @@ async function startServer() {
           const semi = candidateUrl.indexOf(';');
           const mime = semi > 5 ? candidateUrl.slice(5, semi) : hintMime || 'image/png';
           assets.push({
-            kind: mime.startsWith('video/') ? 'video' : mime === 'image/gif' ? 'gif' : 'image',
+            kind: mime.startsWith('video/')
+              ? 'video'
+              : mime.startsWith('audio/')
+                ? 'audio'
+                : mime === 'image/gif'
+                  ? 'gif'
+                  : 'image',
             mimeType: mime,
             dataUrl: candidateUrl,
             name: label,
@@ -6423,9 +6567,11 @@ async function startServer() {
           assets.push({
             kind: dl.mimeType.startsWith('video/')
               ? 'video'
-              : dl.mimeType === 'image/gif'
-                ? 'gif'
-                : 'image',
+              : dl.mimeType.startsWith('audio/')
+                ? 'audio'
+                : dl.mimeType === 'image/gif'
+                  ? 'gif'
+                  : 'image',
             mimeType: dl.mimeType,
             dataUrl: dl.dataUrl,
             sourceUrl: candidateUrl,
@@ -6434,6 +6580,30 @@ async function startServer() {
         } catch {
           // If download fails, preserve URL in textOutputs
           textOutputs.push(candidateUrl);
+        }
+      };
+
+      const inspectStructuredPayload = async (obj: unknown) => {
+        if (!obj || typeof obj !== 'object') return;
+        const sig = extractMediaSignalDeep(obj);
+        if (sig.b64) {
+          assets.push({
+            kind: 'image',
+            mimeType: 'image/png',
+            dataUrl: sig.b64.startsWith('data:') ? sig.b64 : `data:image/png;base64,${sig.b64}`,
+            name: toolName,
+          });
+        } else if (sig.mediaUrl) {
+          await pushAssetFromUrlOrData(sig.mediaUrl, undefined, toolName);
+        }
+        const rec = obj as Record<string, unknown>;
+        if (Array.isArray(rec.files)) {
+          for (const f of rec.files.slice(0, 6)) {
+            if (typeof f === 'string') tryPushConfinedLocalMedia(f, toolName);
+          }
+        }
+        if (typeof rec.path === 'string') {
+          tryPushConfinedLocalMedia(rec.path, toolName);
         }
       };
 
@@ -6447,11 +6617,28 @@ async function startServer() {
             dataUrl: item.data.startsWith('data:') ? item.data : `data:${mime};base64,${item.data}`,
             name: item.name || toolName,
           });
+        } else if (item.type === 'audio' && item.data) {
+          const mime = (item.mimeType || 'audio/mpeg').toLowerCase();
+          assets.push({
+            kind: 'audio',
+            mimeType: mime,
+            dataUrl: item.data.startsWith('data:') ? item.data : `data:${mime};base64,${item.data}`,
+            name: item.name || toolName,
+          });
         } else if (item.type === 'resource' && item.resource) {
           const rMime = (item.resource.mimeType || '').toLowerCase();
-          if (item.resource.blob && (rMime.startsWith('image/') || rMime.startsWith('video/'))) {
+          if (
+            item.resource.blob &&
+            (rMime.startsWith('image/') || rMime.startsWith('video/') || rMime.startsWith('audio/'))
+          ) {
             assets.push({
-              kind: rMime.startsWith('video/') ? 'video' : rMime === 'image/gif' ? 'gif' : 'image',
+              kind: rMime.startsWith('video/')
+                ? 'video'
+                : rMime.startsWith('audio/')
+                  ? 'audio'
+                  : rMime === 'image/gif'
+                    ? 'gif'
+                    : 'image',
               mimeType: rMime,
               dataUrl: `data:${rMime};base64,${item.resource.blob}`,
               sourceUrl: item.resource.uri,
@@ -6470,20 +6657,10 @@ async function startServer() {
           }
         } else if (item.type === 'text' && item.text) {
           textOutputs.push(item.text);
-          // Inspect text or JSON text for embedded media URLs
+          // Inspect text or JSON text for embedded media URLs or confined local Flow output paths
           try {
             const parsedText = JSON.parse(item.text) as unknown;
-            const sig = extractMediaSignalDeep(parsedText);
-            if (sig.b64) {
-              assets.push({
-                kind: 'image',
-                mimeType: 'image/png',
-                dataUrl: sig.b64.startsWith('data:') ? sig.b64 : `data:image/png;base64,${sig.b64}`,
-                name: toolName,
-              });
-            } else if (sig.mediaUrl) {
-              await pushAssetFromUrlOrData(sig.mediaUrl, undefined, toolName);
-            }
+            await inspectStructuredPayload(parsedText);
           } catch {
             const urlMatches = item.text.match(/https?:\/\/[^\s"'<>)]+/gi) || [];
             for (const u of urlMatches.slice(0, 3)) {
@@ -6492,6 +6669,15 @@ async function startServer() {
               }
             }
           }
+        }
+      }
+
+      if (resultObj.structuredContent && typeof resultObj.structuredContent === 'object') {
+        if (textOutputs.length === 0) {
+          textOutputs.push(JSON.stringify(resultObj.structuredContent, null, 2));
+        }
+        if (assets.length === 0) {
+          await inspectStructuredPayload(resultObj.structuredContent);
         }
       }
 
@@ -6511,14 +6697,21 @@ async function startServer() {
         const resourceMetadataUrl = parseWwwAuthenticateResourceMetadata(
           statusErr.wwwAuthenticate,
         );
+        const secretHint = (body.secretEnvVar || '').trim().toUpperCase();
+        const isGflowAuth =
+          secretHint === 'GFLOW_CLI_DAEMON_TOKEN' ||
+          secretHint === 'GFLOW_DAEMON_TOKEN' ||
+          (statusErr.wwwAuthenticate || '').toLowerCase().includes('realm="gflow"');
         res.status(401).json({
           ok: false,
-          requiresOAuth: true,
+          requiresOAuth: !isGflowAuth,
           ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
           toolName,
           textOutputs: [],
           assets: [],
-          error: `Tu sesión OAuth o token Bearer expiró en ${target.url} (HTTP 401). Vuelve a iniciar sesión OAuth para ejecutar "${toolName}".`,
+          error: isGflowAuth
+            ? `El daemon de Google Flow (${target.url}) rechazó la petición con HTTP 401. Configura GFLOW_CLI_DAEMON_TOKEN (o GFLOW_DAEMON_TOKEN) en Settings > Secrets.`
+            : `Tu sesión OAuth o token Bearer expiró en ${target.url} (HTTP 401). Vuelve a iniciar sesión OAuth para ejecutar "${toolName}".`,
         });
         return;
       }
@@ -7464,6 +7657,171 @@ async function startServer() {
     }
   });
 
+  const TRACKED_VAULT_SECRET_NAMES = [
+    'GEMINI_API_KEY',
+    'FRAMEO_API_KEY',
+    'GFLOW_CLI_DAEMON_TOKEN',
+    'ONEAI_API_KEY',
+    'OPENAI_API_KEY',
+    'ANTHROPIC_API_KEY',
+    'DEEPSEEK_API_KEY',
+    'OPENROUTER_API_KEY',
+    'GROQ_API_KEY',
+    'OLLAMA_API_KEY',
+    'HF_TOKEN',
+    'FAL_KEY',
+    'REPLICATE_API_TOKEN',
+    'WEBSERVICE_API_KEY',
+    'PROXY_AUTH_TOKEN',
+    'CORPORATE_PROXY_URL',
+  ];
+
+  function isVaultLocalAccess(req: express.Request): boolean {
+    if (!isRequestLocal(req)) return false;
+    if (req.headers['x-forwarded-host'] || req.headers['x-forwarded-for']) {
+      return false;
+    }
+    const remoteIp = (req.socket?.remoteAddress || '').toLowerCase();
+    if (!remoteIp) return true;
+    return (
+      remoteIp === '127.0.0.1' ||
+      remoteIp === '::1' ||
+      remoteIp === '::ffff:127.0.0.1'
+    );
+  }
+
+  app.get('/api/vault/info', (req, res) => {
+    const localAccess = isVaultLocalAccess(req);
+    const summary = getVaultSummary();
+    if (!localAccess) {
+      res.json({
+        ok: true,
+        isLocalClient: false,
+        vaultWritable: false,
+        encryption: summary.encryption,
+        usingOsKeychain: false,
+        isDesktopApp: false,
+        dataDir: null,
+        secretsFile: null,
+        workspaceFile: null,
+        secretCount: 0,
+        updatedAt: null,
+        secrets: [],
+      });
+      return;
+    }
+    const secrets = listVaultSecretsStatus(TRACKED_VAULT_SECRET_NAMES);
+    res.json({
+      ok: true,
+      isLocalClient: true,
+      vaultWritable: true,
+      encryption: summary.encryption,
+      usingOsKeychain: summary.usingOsKeychain,
+      isDesktopApp: summary.isDesktopApp,
+      dataDir: summary.dataDir,
+      secretsFile: summary.secretsFile,
+      workspaceFile: summary.workspaceFile,
+      secretCount: summary.secretCount,
+      updatedAt: summary.updatedAt,
+      secrets,
+    });
+  });
+
+  app.post('/api/vault/secrets', (req, res) => {
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error:
+          'La bóveda local de llaves solo puede modificarse desde ejecución local en tu PC (localhost / App de escritorio).',
+      });
+      return;
+    }
+    const body = (req.body || {}) as { name?: string; value?: string };
+    const result = setVaultSecret(
+      typeof body.name === 'string' ? body.name : '',
+      typeof body.value === 'string' ? body.value : '',
+    );
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+    const summary = getVaultSummary();
+    res.json({
+      ok: true,
+      status: result.status,
+      secretCount: summary.secretCount,
+      updatedAt: summary.updatedAt,
+    });
+  });
+
+  app.delete('/api/vault/secrets/:name', (req, res) => {
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error:
+          'La bóveda local de llaves solo puede modificarse desde ejecución local en tu PC.',
+      });
+      return;
+    }
+    const result = deleteVaultSecret(req.params.name || '');
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+    const summary = getVaultSummary();
+    res.json({
+      ok: true,
+      name: result.name,
+      removed: result.removed,
+      secretCount: summary.secretCount,
+      updatedAt: summary.updatedAt,
+    });
+  });
+
+  app.get('/api/vault/workspace', (req, res) => {
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error:
+          'El almacenamiento local en disco solo está disponible desde tu PC.',
+      });
+      return;
+    }
+    const scopeParam =
+      typeof req.query.scope === 'string' ? req.query.scope : 'guest';
+    const loaded = readLocalWorkspaceSnapshot(scopeParam);
+    res.json({
+      ok: true,
+      scopeKey: loaded.scopeKey,
+      snapshot: loaded.snapshot,
+      updatedAt: loaded.updatedAt,
+      workspaceFile: loaded.workspaceFile,
+    });
+  });
+
+  app.put('/api/vault/workspace', (req, res) => {
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error:
+          'El almacenamiento local en disco solo está disponible desde tu PC.',
+      });
+      return;
+    }
+    const body = (req.body || {}) as { scope?: string; snapshot?: unknown };
+    const result = writeLocalWorkspaceSnapshot(body.scope, body.snapshot);
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      scopeKey: result.scopeKey,
+      updatedAt: result.updatedAt,
+      workspaceFile: result.workspaceFile,
+    });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -7472,8 +7830,15 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distDir)) {
+    const distCandidates = [
+      process.env.PIAGENT_DIST_DIR,
+      path.resolve(__dirname, 'dist'),
+      path.resolve(__dirname, '../dist'),
+    ].filter((p): p is string => Boolean(p));
+    const distDir = distCandidates.find((p) =>
+      fs.existsSync(path.join(p, 'index.html')),
+    );
+    if (distDir) {
       app.use(express.static(distDir));
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
@@ -7481,8 +7846,9 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Agent server listening on http://0.0.0.0:${PORT}`);
+  const LISTEN_HOST = (process.env.PIAGENT_HOST || '0.0.0.0').trim() || '0.0.0.0';
+  app.listen(PORT, LISTEN_HOST, () => {
+    console.log(`Agent server listening on http://${LISTEN_HOST}:${PORT}`);
   });
 }
 

@@ -67,6 +67,39 @@ export const MCP_SERVER_CATALOG: McpServerPreset[] = [
       'Puente MCP directo contra https://api.frameo.ai/v1 usando tu FRAMEO_API_KEY de Settings > Secrets. Descubre modelos, skills y tools sin quemar valores.',
   },
   {
+    id: 'gflow-mcp-http',
+    name: 'Google Flow MCP · HTTP (gflow serve /mcp)',
+    serverUrl: 'http://127.0.0.1:8000/mcp',
+    transport: 'streamable-http',
+    authMode: 'bearer',
+    secretEnvVar: 'GFLOW_CLI_DAEMON_TOKEN',
+    category: 'local',
+    description:
+      'Servidor MCP de ffroliva/gflow-cli (Veo 3.1, Omni, Imagen y Nano Banana). Conecta a gflow serve local o vía túnel HTTPS usando GFLOW_CLI_DAEMON_TOKEN.',
+  },
+  {
+    id: 'gflow-mcp-stdio',
+    name: 'Google Flow MCP · Stdio (gflow mcp run)',
+    serverUrl: 'gflow mcp run',
+    transport: 'stdio',
+    authMode: 'none',
+    secretEnvVar: 'NONE',
+    category: 'local',
+    description:
+      'Ejecuta gflow-cli directamente por Stdio (requiere gflow-cli en el servidor y sesión previa con gflow auth login --browser chrome).',
+  },
+  {
+    id: 'gflow-mcp-stdio-uvx',
+    name: 'Google Flow MCP · Stdio (uvx gflow-cli)',
+    serverUrl: 'uvx gflow-cli mcp run',
+    transport: 'stdio',
+    authMode: 'none',
+    secretEnvVar: 'NONE',
+    category: 'local',
+    description:
+      'Lanza ffroliva/gflow-cli vía uvx sin instalación global (soporta --no-spend para herramientas sin consumo de créditos).',
+  },
+  {
     id: 'hf-mcp',
     name: 'Hugging Face MCP Oficial',
     serverUrl: 'https://huggingface.co/mcp',
@@ -86,7 +119,7 @@ export const MCP_SERVER_CATALOG: McpServerPreset[] = [
     secretEnvVar: 'NONE',
     category: 'local',
     description:
-      'Ejecuta servidores MCP locales por entrada/salida estándar (npx, uvx, node o python3) sin puerto HTTP.',
+      'Ejecuta servidores MCP locales por entrada/salida estándar (npx, uvx, node, python3 o gflow) sin puerto HTTP.',
   },
   {
     id: 'local-mcp-8080',
@@ -173,7 +206,19 @@ const ALLOWED_STDIO_EXECUTABLES = new Set([
   'deno',
   'bun',
   'docker',
+  'gflow',
+  'gflow-cli',
 ]);
+
+export function isGoogleFlowMcpTarget(rawTarget: string, serverName = ''): boolean {
+  const target = (rawTarget || '').trim().toLowerCase();
+  const label = (serverName || '').trim().toLowerCase();
+  if (!target && !label) return false;
+  if (/(?:^|\b)(?:gflow|gflow-cli)(?:\b|$)/.test(target)) return true;
+  if (/google\s*flow|gflow/.test(label)) return true;
+  if (/:8000\/(?:mcp|sse)(?:$|\?)/.test(target)) return true;
+  return false;
+}
 
 export interface ParsedMcpCliCommand {
   name: string;
@@ -187,7 +232,7 @@ export interface ParsedMcpCliCommand {
 export function parseMcpCliCommand(rawInput: string): ParsedMcpCliCommand | null {
   const trimmed = rawInput.trim();
   if (!trimmed) return null;
-  // Matches: gemini mcp add ..., claude mcp add ..., mcp add ...
+  // Matches: gemini mcp add ..., claude mcp add ..., codex mcp add ..., mcp add ...
   const prefixMatch = /^(?:(?:gemini|claude|codex|cursor|npx)\s+)?mcp\s+add\s+(.+)$/i.exec(
     trimmed,
   );
@@ -217,6 +262,7 @@ export function parseMcpCliCommand(rawInput: string): ParsedMcpCliCommand | null
   if (tokens.length < 2) return null;
 
   let transport: McpTransportType = 'auto';
+  let sawBearerHeader = false;
   const positional: string[] = [];
 
   for (let i = 0; i < tokens.length; i++) {
@@ -248,7 +294,15 @@ export function parseMcpCliCommand(rawInput: string): ParsedMcpCliCommand | null
       }
       continue;
     }
-    if (t === '--scope' || t === '-s' || t === '--header' || t === '-H' || t === '--env' || t === '-e') {
+    if (t === '--header' || t === '-H') {
+      const hdrVal = (tokens[i + 1] || '').toLowerCase();
+      if (hdrVal.includes('authorization') || hdrVal.includes('bearer')) {
+        sawBearerHeader = true;
+      }
+      i++;
+      continue;
+    }
+    if (t === '--scope' || t === '-s' || t === '--env' || t === '-e') {
       i++;
       continue;
     }
@@ -278,12 +332,17 @@ export function parseMcpCliCommand(rawInput: string): ParsedMcpCliCommand | null
         return '';
       }
     })());
+    const isGflow = !isFrameo && isGoogleFlowMcpTarget(targetJoined, name);
     return {
       name,
       transport: finalTransport,
       serverUrl: targetJoined.replace(/\/+$/, ''),
-      authMode: isFrameo ? 'bearer' : 'none',
-      secretEnvVar: isFrameo ? 'FRAMEO_API_KEY' : 'NONE',
+      authMode: isFrameo || isGflow || sawBearerHeader ? 'bearer' : 'none',
+      secretEnvVar: isFrameo
+        ? 'FRAMEO_API_KEY'
+        : isGflow
+          ? 'GFLOW_CLI_DAEMON_TOKEN'
+          : 'NONE',
     };
   }
 
@@ -311,7 +370,7 @@ export function validateMcpInputClient(
       valid: false,
       message:
         transport === 'stdio'
-          ? 'Ingresa el comando para iniciar el servidor MCP (ej. npx -y @modelcontextprotocol/server-everything).'
+          ? 'Ingresa el comando para iniciar el servidor MCP (ej. gflow mcp run, uvx gflow-cli mcp run o npx -y ...).'
           : 'Ingresa la URL del servidor MCP.',
     };
   }
@@ -329,7 +388,7 @@ export function validateMcpInputClient(
       return {
         valid: false,
         message:
-          'Parece una URL web. Cambia el Tipo a SSE o Streamable HTTP, o escribe un comando Stdio (npx, node, uvx, python3).',
+          'Parece una URL web. Cambia el Tipo a SSE o Streamable HTTP, o escribe un comando Stdio (gflow, uvx, npx, node, python3).',
       };
     }
     if (/[;&|`$><\r\n]/.test(trimmed)) {
@@ -343,7 +402,7 @@ export function validateMcpInputClient(
     if (!ALLOWED_STDIO_EXECUTABLES.has(baseName)) {
       return {
         valid: false,
-        message: `Ejecutable "${baseName || firstToken}" no permitido. Usa: npx, node, uvx, uv, python3, deno, bun o docker.`,
+        message: `Ejecutable "${baseName || firstToken}" no permitido. Usa: gflow, gflow-cli, uvx, uv, npx, node, python3, deno, bun o docker.`,
       };
     }
     return {
@@ -352,7 +411,7 @@ export function validateMcpInputClient(
     };
   }
 
-  if (/^(npx|node|uvx|uv|python3?|deno|bun|docker)\s+/i.test(trimmed)) {
+  if (/^(npx|node|uvx|uv|python3?|deno|bun|docker|gflow(?:-cli)?)\s+/i.test(trimmed)) {
     return {
       valid: false,
       message: 'Parece un comando local. Cambia el Tipo a Stdio para ejecutarlo.',
@@ -381,7 +440,7 @@ export function validateMcpInputClient(
     }
     return { valid: true };
   } catch {
-    return { valid: false, message: 'URL MCP no válida (ej. https://servidor.com/mcp o builtin://frameo).' };
+    return { valid: false, message: 'URL MCP no válida (ej. http://127.0.0.1:8000/mcp, https://servidor.com/mcp o builtin://frameo).' };
   }
 }
 

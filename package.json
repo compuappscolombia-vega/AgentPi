@@ -1,15 +1,25 @@
 {
-  "name": "react-example",
+  "name": "piagent",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "PiAgent Desktop AI Workspace with Local Encrypted Vault",
+  "author": "PiAgent",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "clean": "rm -rf dist dist-desktop release server.js",
+    "lint": "tsc --noEmit",
+    "desktop:build-server": "node electron/build-server.mjs",
+    "desktop:build": "npm run build && npm run desktop:build-server",
+    "desktop:dev": "PIAGENT_DESKTOP_MODE=dev electron .",
+    "desktop:pack:win": "npm run desktop:build && electron-builder --win",
+    "desktop:pack:mac": "npm run desktop:build && electron-builder --mac",
+    "desktop:pack:linux": "npm run desktop:build && electron-builder --linux",
+    "desktop:pack": "npm run desktop:build && electron-builder"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -32,14 +42,16 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }
