@@ -37,8 +37,12 @@ import {
   getEffectiveChatConnector,
   getEffectiveOllamaConfig,
   patchIsolatedConnector,
+  resolveConnectorNetworkConfig,
 } from '../lib/connectorIsolation';
-import { LOCAL_FREE_OLLAMA_PRESETS } from '../lib/ollamaClient';
+import {
+  LOCAL_FREE_OLLAMA_PRESETS,
+  probeWebserviceHost,
+} from '../lib/ollamaClient';
 import { CONFIGURED_WEBSERVICE_MODELS } from '../lib/universalApiConnector';
 import { APP_THEMES, getAppThemeMeta } from '../lib/themes';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
@@ -234,13 +238,87 @@ export function ChatWorkspace({
   const [savedMemId, setSavedMemId] = useState<string | null>(null);
   const [laneFilter, setLaneFilter] = useState<'active-role' | 'all'>('active-role');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [availableProviders, setAvailableProviders] = useState<Record<string, boolean>>({});
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const autoProbedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setHeroImgFailed(false);
   }, [logoSrc]);
+
+  useEffect(() => {
+    let active = true;
+    const refreshProviders = async () => {
+      try {
+        const res = await fetch('/api/connectors/available', { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          providers?: Record<string, boolean>;
+        };
+        if (active && data.ok && data.providers) {
+          setAvailableProviders(data.providers);
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    };
+    void refreshProviders();
+    const onVaultUpdated = () => {
+      autoProbedKeysRef.current.clear();
+      void refreshProviders();
+    };
+    window.addEventListener('pi:vault-updated', onVaultUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('pi:vault-updated', onVaultUpdated);
+    };
+  }, [config.aiProvider]);
+
+  useEffect(() => {
+    if (config.aiProvider !== 'webservice' && config.aiProvider !== 'oneai') return;
+    const effective = getEffectiveChatConnector(config);
+    const cleanUrl = effective.profile.baseUrl.trim().replace(/\/+$/, '');
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
+    if ((effective.profile.discoveredModels || []).length > 0) return;
+
+    const probeSignature = `${effective.key}|${effective.savedConnector?.id || ''}|${cleanUrl}|${effective.profile.secretEnvVar || ''}`;
+    if (autoProbedKeysRef.current.has(probeSignature)) return;
+    autoProbedKeysRef.current.add(probeSignature);
+
+    const net = resolveConnectorNetworkConfig(config, effective.profile);
+    void probeWebserviceHost({
+      baseUrl: cleanUrl,
+      platform: effective.profile.platform,
+      proxyEnabled: net.proxyEnabled,
+      proxyUrl: net.proxyUrl,
+      secretEnvVar: effective.profile.secretEnvVar,
+      customPath: effective.profile.customPath,
+      customHeaderName: net.customHeaderName,
+      customHeaderValue: net.customHeaderValue,
+      customHeaders: net.customHeaders,
+    }).then((result) => {
+      if (!result.ok || !result.models?.length) return;
+      const discoveredNames = Array.from(
+        new Set(result.models.map((m) => m.name.trim()).filter(Boolean)),
+      ).slice(0, 60);
+      if (discoveredNames.length === 0) return;
+      onUpdateConfig(
+        patchIsolatedConnector(
+          config,
+          effective.key,
+          { discoveredModels: discoveredNames },
+          {
+            savedConnectorId: effective.savedConnector?.id,
+            syncLegacyMirrors:
+              !effective.savedConnector && effective.key !== 'oneai',
+          },
+        ),
+      );
+    });
+  }, [config, onUpdateConfig]);
 
   const roleTheme = useMemo(() => getRoleVisualTheme(activeRole), [activeRole]);
 
@@ -1328,20 +1406,142 @@ export function ChatWorkspace({
                 <option value="ja-JP">JA</option>
               </select>
 
-              <select
-                aria-label="Proveedor de IA"
-                value={config.aiProvider || 'gemini'}
-                onChange={(e) => {
-                  const next = e.target.value as AiProvider;
-                  onUpdateConfig({ aiProvider: next });
-                }}
-                className="rounded-md bg-transparent px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200/60 focus:outline-none dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <option value="gemini">Motor: Gemini (Gratis)</option>
-                <option value="ollama">Motor: Ollama Local</option>
-                <option value="oneai">Motor: One AI (aislado)</option>
-                <option value="webservice">Motor: Webservice / API</option>
-              </select>
+              {(() => {
+                const quickExternalApis = [
+                  {
+                    id: 'groq',
+                    label: 'Motor: Groq Cloud (Conectado)',
+                    matchHost: 'api.groq.com',
+                    platform: 'openai-compat' as const,
+                    baseUrl: 'https://api.groq.com/openai/v1',
+                    defaultModel: 'llama-3.3-70b-versatile',
+                    secretEnvVar: 'GROQ_API_KEY',
+                    visible:
+                      Boolean(availableProviders.groq) ||
+                      getConnectorConfig(config, 'openai-compat')
+                        .baseUrl.toLowerCase()
+                        .includes('api.groq.com'),
+                  },
+                  {
+                    id: 'openai',
+                    label: 'Motor: OpenAI API (Conectado)',
+                    matchHost: 'api.openai.com',
+                    platform: 'openai-compat' as const,
+                    baseUrl: 'https://api.openai.com/v1',
+                    defaultModel: 'gpt-4o-mini',
+                    secretEnvVar: 'OPENAI_API_KEY',
+                    visible: Boolean(availableProviders.openai),
+                  },
+                  {
+                    id: 'anthropic',
+                    label: 'Motor: Anthropic Claude (Conectado)',
+                    matchHost: 'api.anthropic.com',
+                    platform: 'anthropic' as const,
+                    baseUrl: 'https://api.anthropic.com',
+                    defaultModel: 'claude-sonnet-4-20250514',
+                    secretEnvVar: 'ANTHROPIC_API_KEY',
+                    visible: Boolean(availableProviders.anthropic),
+                  },
+                  {
+                    id: 'deepseek',
+                    label: 'Motor: DeepSeek API (Conectado)',
+                    matchHost: 'api.deepseek.com',
+                    platform: 'openai-compat' as const,
+                    baseUrl: 'https://api.deepseek.com/v1',
+                    defaultModel: 'deepseek-chat',
+                    secretEnvVar: 'DEEPSEEK_API_KEY',
+                    visible: Boolean(availableProviders.deepseek),
+                  },
+                  {
+                    id: 'openrouter',
+                    label: 'Motor: OpenRouter API (Conectado)',
+                    matchHost: 'openrouter.ai',
+                    platform: 'openai-compat' as const,
+                    baseUrl: 'https://openrouter.ai/api/v1',
+                    defaultModel: 'openai/gpt-4o-mini',
+                    secretEnvVar: 'OPENROUTER_API_KEY',
+                    visible: Boolean(availableProviders.openrouter),
+                  },
+                ].filter((item) => item.visible);
+
+                const activeConn =
+                  config.aiProvider === 'webservice' && !config.activeSavedConnectorId
+                    ? getEffectiveChatConnector(config)
+                    : null;
+                const activeHost = activeConn
+                  ? activeConn.profile.baseUrl.toLowerCase()
+                  : '';
+                const matchedQuick = quickExternalApis.find((q) =>
+                  activeHost.includes(q.matchHost),
+                );
+                const providerSelectValue = matchedQuick
+                  ? `quick:${matchedQuick.id}`
+                  : config.aiProvider || 'gemini';
+
+                return (
+                  <select
+                    aria-label="Proveedor de IA"
+                    value={providerSelectValue}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val.startsWith('quick:')) {
+                        const qId = val.slice('quick:'.length);
+                        const chosen = quickExternalApis.find((q) => q.id === qId);
+                        if (!chosen) return;
+                        const existingSlot = getConnectorConfig(
+                          config,
+                          chosen.platform,
+                        );
+                        const sameHost = existingSlot.baseUrl
+                          .toLowerCase()
+                          .includes(chosen.matchHost);
+                        const nextModel =
+                          sameHost && existingSlot.model.trim()
+                            ? existingSlot.model.trim()
+                            : chosen.defaultModel;
+                        const patch = patchIsolatedConnector(
+                          config,
+                          chosen.platform,
+                          {
+                            baseUrl: chosen.baseUrl,
+                            model: nextModel,
+                            secretEnvVar: chosen.secretEnvVar,
+                            customPath: '',
+                            discoveredModels: sameHost
+                              ? existingSlot.discoveredModels
+                              : [],
+                          },
+                          { syncLegacyMirrors: true },
+                        );
+                        onUpdateConfig({
+                          ...patch,
+                          aiProvider: 'webservice',
+                          activeSavedConnectorId: '',
+                          webservicePlatform: chosen.platform,
+                        });
+                        return;
+                      }
+                      const next = val as AiProvider;
+                      onUpdateConfig({ aiProvider: next });
+                    }}
+                    className="rounded-md bg-transparent px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200/60 focus:outline-none dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <option value="gemini">Motor: Gemini (Gratis)</option>
+                    <option value="ollama">Motor: Ollama Local</option>
+                    <option value="oneai">
+                      {availableProviders.oneai
+                        ? 'Motor: One AI (Conectado)'
+                        : 'Motor: One AI (aislado)'}
+                    </option>
+                    {quickExternalApis.map((q) => (
+                      <option key={q.id} value={`quick:${q.id}`}>
+                        {q.label}
+                      </option>
+                    ))}
+                    <option value="webservice">Motor: Webservice / API</option>
+                  </select>
+                );
+              })()}
 
               {(config.aiProvider === 'webservice' || config.aiProvider === 'oneai') && (() => {
                 const effectiveConn = getEffectiveChatConnector(config);
@@ -1447,7 +1647,19 @@ export function ChatWorkspace({
                       <option value="__current__">{activeModel}</option>
                     )}
                     {discovered.length > 0 && (
-                      <optgroup label={`Detectados en ${activePlatform}`}>
+                      <optgroup
+                        label={`Detectados en ${
+                          activeUrl.includes('api.groq.com')
+                            ? 'Groq'
+                            : activeUrl.includes('api.openai.com')
+                              ? 'OpenAI'
+                              : activeUrl.includes('api.deepseek.com')
+                                ? 'DeepSeek'
+                                : activeUrl.includes('openrouter.ai')
+                                  ? 'OpenRouter'
+                                  : activePlatform
+                        }`}
+                      >
                         {discovered.map((m) => (
                           <option key={m} value={`discovered:${m}`}>
                             {m}

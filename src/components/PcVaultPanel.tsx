@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   FolderOpen,
@@ -9,6 +10,7 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
@@ -20,6 +22,47 @@ import {
   type PcVaultInfoResponse,
   type VaultSecretStatus,
 } from '../lib/pcVaultClient';
+
+interface DesktopUpdaterState {
+  status:
+    | 'idle'
+    | 'unsupported'
+    | 'checking'
+    | 'available'
+    | 'up-to-date'
+    | 'downloading'
+    | 'downloaded'
+    | 'error';
+  currentVersion: string;
+  availableVersion: string | null;
+  progressPercent: number;
+  feedUrl: string;
+  isPackaged: boolean;
+  message: string;
+  checkedAt: number | null;
+}
+
+interface PiDesktopBridge {
+  isDesktopApp: boolean;
+  platform: string;
+  openDataFolder?: () => Promise<{ ok: boolean; path?: string }>;
+  updates?: {
+    getState: () => Promise<DesktopUpdaterState>;
+    setFeedUrl: (
+      feedUrl: string,
+    ) => Promise<{ ok: boolean; error?: string; state: DesktopUpdaterState }>;
+    checkForUpdates: () => Promise<DesktopUpdaterState>;
+    downloadUpdate: () => Promise<{ ok: boolean; state: DesktopUpdaterState }>;
+    installAndRestart: () => Promise<{ ok: boolean }>;
+    onStatusChange: (cb: (state: DesktopUpdaterState) => void) => () => void;
+  };
+}
+
+declare global {
+  interface Window {
+    piDesktop?: PiDesktopBridge;
+  }
+}
 
 interface PcVaultPanelProps {
   onSecretUpdated?: () => void;
@@ -38,6 +81,13 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
   const [customKeyName, setCustomKeyName] = useState('');
   const [customKeyValue, setCustomKeyValue] = useState('');
   const [customRevealed, setCustomRevealed] = useState(false);
+
+  const [updaterState, setUpdaterState] = useState<DesktopUpdaterState | null>(
+    null,
+  );
+  const [feedUrlDraft, setFeedUrlDraft] = useState('');
+  const [updaterBusy, setUpdaterBusy] = useState(false);
+  const [updaterError, setUpdaterError] = useState<string | null>(null);
 
   const loadInfo = useCallback(async () => {
     setLoading(true);
@@ -59,6 +109,24 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
   useEffect(() => {
     void loadInfo();
   }, [loadInfo]);
+
+  useEffect(() => {
+    const updatesApi = window.piDesktop?.updates;
+    if (!updatesApi) return;
+    let active = true;
+    void updatesApi.getState().then((st) => {
+      if (!active) return;
+      setUpdaterState(st);
+      setFeedUrlDraft(st.feedUrl || '');
+    });
+    const unsub = updatesApi.onStatusChange((st) => {
+      setUpdaterState(st);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   const statusByName = useMemo(() => {
     const map = new Map<string, VaultSecretStatus>();
@@ -107,6 +175,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
       setNotice(
         `${name} cifrada y activada en memoria al instante (sin reiniciar).`,
       );
+      window.dispatchEvent(new CustomEvent('pi:vault-updated'));
       await loadInfo();
       onSecretUpdated?.();
     } catch (err) {
@@ -125,6 +194,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
     try {
       await deletePcVaultSecret(name);
       setNotice(`${name} eliminada de la bóveda local del PC.`);
+      window.dispatchEvent(new CustomEvent('pi:vault-updated'));
       await loadInfo();
       onSecretUpdated?.();
     } catch (err) {
@@ -153,6 +223,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
       setCustomKeyValue('');
       setCustomRevealed(false);
       setNotice(`${cleanName} guardada en la bóveda local cifrada.`);
+      window.dispatchEvent(new CustomEvent('pi:vault-updated'));
       await loadInfo();
       onSecretUpdated?.();
     } catch (err) {
@@ -456,6 +527,132 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
           </section>
         </>
       )}
+
+      {/* Desktop App Update & Lifecycle Section */}
+      <section className="pi-neon-subtle rounded-xl p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <Download className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+            <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Actualizaciones de PiAgent (PC)
+            </h4>
+          </div>
+          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+            v{updaterState?.currentVersion || '1.0.0'}
+          </span>
+        </div>
+
+        {window.piDesktop?.updates ? (
+          <div className="space-y-2 text-[11px]">
+            <div className="flex items-center gap-1.5">
+              <input
+                type="url"
+                value={feedUrlDraft}
+                onChange={(e) => setFeedUrlDraft(e.target.value)}
+                placeholder="https://tu-servidor-o-releases/piagent"
+                className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[10px] text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                disabled={updaterBusy}
+                onClick={() => {
+                  const updatesApi = window.piDesktop?.updates;
+                  if (!updatesApi) return;
+                  setUpdaterBusy(true);
+                  setUpdaterError(null);
+                  void updatesApi
+                    .setFeedUrl(feedUrlDraft)
+                    .then((res) => {
+                      if (!res.ok && res.error) setUpdaterError(res.error);
+                      setUpdaterState(res.state);
+                    })
+                    .finally(() => setUpdaterBusy(false));
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                Guardar canal
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={
+                  updaterBusy ||
+                  updaterState?.status === 'checking' ||
+                  updaterState?.status === 'downloading'
+                }
+                onClick={() => {
+                  const updatesApi = window.piDesktop?.updates;
+                  if (!updatesApi) return;
+                  setUpdaterBusy(true);
+                  setUpdaterError(null);
+                  void updatesApi
+                    .checkForUpdates()
+                    .then((st) => setUpdaterState(st))
+                    .finally(() => setUpdaterBusy(false));
+                }}
+                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-40"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${updaterState?.status === 'checking' ? 'animate-spin' : ''}`}
+                />
+                <span>Buscar actualizaciones</span>
+              </button>
+
+              {updaterState?.status === 'available' && (
+                <button
+                  type="button"
+                  onClick={() => void window.piDesktop?.updates?.downloadUpdate()}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Descargar v{updaterState.availableVersion}</span>
+                </button>
+              )}
+
+              {updaterState?.status === 'downloaded' && (
+                <button
+                  type="button"
+                  onClick={() => void window.piDesktop?.updates?.installAndRestart()}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reiniciar e instalar</span>
+                </button>
+              )}
+
+              {window.piDesktop?.openDataFolder && (
+                <button
+                  type="button"
+                  onClick={() => void window.piDesktop?.openDataFolder?.()}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  <span>Abrir carpeta</span>
+                </button>
+              )}
+            </div>
+
+            {updaterError && (
+              <p className="text-[10px] text-red-600 dark:text-red-400">
+                {updaterError}
+              </p>
+            )}
+            {updaterState?.message && (
+              <p className="text-[10px] text-slate-600 dark:text-slate-300">
+                {updaterState.message}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+            Al actualizar ejecutando un nuevo <code className="font-mono">PiAgent Setup.exe</code>, con{' '}
+            <code className="font-mono">git pull &amp;&amp; npm run desktop:pack:win</code> o mediante el actualizador automático de la app de escritorio, solo se reemplaza el programa: tus chats, memorias y llaves cifradas en{' '}
+            <code className="font-mono">%APPDATA%\PiAgent</code> permanecen intactos.
+          </p>
+        )}
+      </section>
     </div>
   );
 }

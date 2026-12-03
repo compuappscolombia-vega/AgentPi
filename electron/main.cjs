@@ -4,13 +4,21 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, safeStorage } = require('electron');
+
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch {
+  autoUpdater = null;
+}
 
 app.setName('PiAgent');
 
 let mainWindow = null;
 let serverProcess = null;
 let isQuitting = false;
+let desktopUserDataDir = '';
 
 const singleInstanceLock = app.requestSingleInstanceLock();
 if (!singleInstanceLock) {
@@ -311,9 +319,247 @@ function createMainWindow(port) {
   void mainWindow.loadURL(`http://localhost:${port}`);
 }
 
+function getUpdateConfigPath(userDataDir) {
+  return path.join(userDataDir, 'update-config.json');
+}
+
+function readUpdateConfig(userDataDir) {
+  const defaultFeed = (process.env.PIAGENT_UPDATE_URL || '').trim();
+  const cfgPath = getUpdateConfigPath(userDataDir);
+  if (!fs.existsSync(cfgPath)) {
+    return { feedUrl: defaultFeed, autoCheck: true };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    return {
+      feedUrl:
+        typeof parsed?.feedUrl === 'string' ? parsed.feedUrl.trim() : defaultFeed,
+      autoCheck: parsed?.autoCheck !== false,
+    };
+  } catch {
+    return { feedUrl: defaultFeed, autoCheck: true };
+  }
+}
+
+function writeUpdateConfig(userDataDir, feedUrl) {
+  const cfgPath = getUpdateConfigPath(userDataDir);
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.writeFileSync(
+    cfgPath,
+    JSON.stringify({ feedUrl, autoCheck: true, updatedAt: Date.now() }, null, 2),
+    { mode: 0o600 },
+  );
+}
+
+function validateUpdateFeedUrl(rawUrl) {
+  const clean = (rawUrl || '').trim();
+  if (!clean) return { ok: true, url: '' };
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return { ok: false, error: 'La URL de actualizaciones debe usar https://.' };
+    }
+    if (
+      parsed.protocol === 'http:' &&
+      parsed.hostname !== 'localhost' &&
+      parsed.hostname !== '127.0.0.1'
+    ) {
+      return {
+        ok: false,
+        error: 'Usa https:// para servidores de actualización remotos.',
+      };
+    }
+    return { ok: true, url: clean.replace(/\/+$/, '') };
+  } catch {
+    return { ok: false, error: 'URL de servidor de actualizaciones inválida.' };
+  }
+}
+
+const updaterState = {
+  status: 'idle',
+  currentVersion: app.getVersion(),
+  availableVersion: null,
+  progressPercent: 0,
+  feedUrl: '',
+  isPackaged: app.isPackaged,
+  message: '',
+  checkedAt: null,
+};
+
+function broadcastUpdaterState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('pi-updater:status', { ...updaterState });
+  }
+}
+
+function configureAutoUpdater(userDataDir) {
+  const cfg = readUpdateConfig(userDataDir);
+  updaterState.feedUrl = cfg.feedUrl;
+  updaterState.currentVersion = app.getVersion();
+  updaterState.isPackaged = app.isPackaged;
+
+  if (!autoUpdater) {
+    updaterState.status = 'unsupported';
+    updaterState.message = 'Módulo electron-updater no disponible en esta ejecución.';
+    return;
+  }
+
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => {
+    updaterState.status = 'checking';
+    updaterState.message = 'Buscando nuevas versiones de PiAgent...';
+    broadcastUpdaterState();
+  });
+
+  autoUpdater.on('update-available', (info) => {
+    updaterState.status = 'available';
+    updaterState.availableVersion = info?.version || null;
+    updaterState.checkedAt = Date.now();
+    updaterState.message = `Nueva versión v${info?.version || ''} disponible para descargar.`;
+    broadcastUpdaterState();
+  });
+
+  autoUpdater.on('update-not-available', () => {
+    updaterState.status = 'up-to-date';
+    updaterState.availableVersion = null;
+    updaterState.checkedAt = Date.now();
+    updaterState.message = `PiAgent v${app.getVersion()} está actualizado.`;
+    broadcastUpdaterState();
+  });
+
+  autoUpdater.on('download-progress', (progress) => {
+    updaterState.status = 'downloading';
+    updaterState.progressPercent = Math.round(progress?.percent || 0);
+    updaterState.message = `Descargando actualización (${updaterState.progressPercent}%)...`;
+    broadcastUpdaterState();
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    updaterState.status = 'downloaded';
+    updaterState.progressPercent = 100;
+    updaterState.availableVersion = info?.version || updaterState.availableVersion;
+    updaterState.message = `Versión v${updaterState.availableVersion || ''} lista. Reinicia para instalar sin perder tus datos ni llaves.`;
+    broadcastUpdaterState();
+  });
+
+  autoUpdater.on('error', (err) => {
+    updaterState.status = 'error';
+    updaterState.checkedAt = Date.now();
+    updaterState.message =
+      err instanceof Error ? err.message : 'Error comprobando actualizaciones.';
+    broadcastUpdaterState();
+  });
+}
+
+async function runUpdateCheck() {
+  if (!app.isPackaged) {
+    updaterState.status = 'idle';
+    updaterState.checkedAt = Date.now();
+    updaterState.message =
+      'Estás ejecutando en modo desarrollo. Para probar auto-actualizaciones, empaqueta con npm run desktop:pack:win e instala el .exe.';
+    broadcastUpdaterState();
+    return { ...updaterState };
+  }
+
+  if (!autoUpdater) {
+    updaterState.status = 'unsupported';
+    updaterState.message = 'electron-updater no está disponible.';
+    return { ...updaterState };
+  }
+
+  const hasAppUpdateYml = fs.existsSync(
+    path.join(process.resourcesPath, 'app-update.yml'),
+  );
+  if (updaterState.feedUrl) {
+    autoUpdater.setFeedURL({
+      provider: 'generic',
+      url: updaterState.feedUrl,
+    });
+  } else if (!hasAppUpdateYml) {
+    updaterState.status = 'idle';
+    updaterState.checkedAt = Date.now();
+    updaterState.message =
+      'Configura una URL de canal de actualizaciones (HTTPS / GitHub Releases) o ejecuta un nuevo PiAgent Setup.exe para actualizar.';
+    broadcastUpdaterState();
+    return { ...updaterState };
+  }
+
+  try {
+    await autoUpdater.checkForUpdates();
+  } catch (err) {
+    updaterState.status = 'error';
+    updaterState.message =
+      err instanceof Error ? err.message : 'No se pudo consultar actualizaciones.';
+    broadcastUpdaterState();
+  }
+  return { ...updaterState };
+}
+
+function registerDesktopIpcHandlers() {
+  ipcMain.handle('pi-desktop:open-data-dir', async () => {
+    if (desktopUserDataDir) {
+      await shell.openPath(desktopUserDataDir);
+      return { ok: true, path: desktopUserDataDir };
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle('pi-updater:get-state', () => ({ ...updaterState }));
+
+  ipcMain.handle('pi-updater:set-feed', (_event, rawUrl) => {
+    const validated = validateUpdateFeedUrl(
+      typeof rawUrl === 'string' ? rawUrl : '',
+    );
+    if (!validated.ok) {
+      return { ok: false, error: validated.error, state: { ...updaterState } };
+    }
+    writeUpdateConfig(desktopUserDataDir, validated.url);
+    updaterState.feedUrl = validated.url;
+    updaterState.message = validated.url
+      ? `Canal guardado: ${validated.url}`
+      : 'Canal de actualización limpiado.';
+    broadcastUpdaterState();
+    return { ok: true, state: { ...updaterState } };
+  });
+
+  ipcMain.handle('pi-updater:check', async () => runUpdateCheck());
+
+  ipcMain.handle('pi-updater:download', async () => {
+    if (!autoUpdater || !app.isPackaged) {
+      return { ok: false, state: { ...updaterState } };
+    }
+    try {
+      await autoUpdater.downloadUpdate();
+      return { ok: true, state: { ...updaterState } };
+    } catch (err) {
+      updaterState.status = 'error';
+      updaterState.message =
+        err instanceof Error ? err.message : 'Error descargando actualización.';
+      broadcastUpdaterState();
+      return { ok: false, state: { ...updaterState } };
+    }
+  });
+
+  ipcMain.handle('pi-updater:install', () => {
+    if (autoUpdater && app.isPackaged && updaterState.status === 'downloaded') {
+      isQuitting = true;
+      stopBackendServer();
+      setImmediate(() => autoUpdater.quitAndInstall(false, true));
+      return { ok: true };
+    }
+    return { ok: false };
+  });
+}
+
 app.whenReady().then(async () => {
   buildDesktopMenu();
   const userDataDir = app.getPath('userData');
+  desktopUserDataDir = userDataDir;
+  configureAutoUpdater(userDataDir);
+  registerDesktopIpcHandlers();
+
   const masterKeyB64 = getOrCreateMasterKeyBase64(userDataDir);
   const port = await resolveLoopbackPort();
   startBackendServer(port, userDataDir, masterKeyB64);
@@ -325,6 +571,12 @@ app.whenReady().then(async () => {
   }
 
   createMainWindow(port);
+
+  if (app.isPackaged && updaterState.feedUrl) {
+    setTimeout(() => {
+      void runUpdateCheck();
+    }, 3500);
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

@@ -1,4 +1,4 @@
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('piDesktop', {
   isDesktopApp: true,
@@ -8,5 +8,21 @@ contextBridge.exposeInMainWorld('piDesktop', {
     electron: process.versions.electron,
     chrome: process.versions.chrome,
     node: process.versions.node,
+  },
+  openDataFolder: () => ipcRenderer.invoke('pi-desktop:open-data-dir'),
+  updates: {
+    getState: () => ipcRenderer.invoke('pi-updater:get-state'),
+    setFeedUrl: (feedUrl) => ipcRenderer.invoke('pi-updater:set-feed', feedUrl),
+    checkForUpdates: () => ipcRenderer.invoke('pi-updater:check'),
+    downloadUpdate: () => ipcRenderer.invoke('pi-updater:download'),
+    installAndRestart: () => ipcRenderer.invoke('pi-updater:install'),
+    onStatusChange: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const handler = (_event, state) => callback(state);
+      ipcRenderer.on('pi-updater:status', handler);
+      return () => {
+        ipcRenderer.removeListener('pi-updater:status', handler);
+      };
+    },
   },
 });

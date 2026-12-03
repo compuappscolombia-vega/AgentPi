@@ -7690,6 +7690,28 @@ async function startServer() {
     );
   }
 
+  app.get('/api/connectors/available', (_req, res) => {
+    res.json({
+      ok: true,
+      providers: {
+        gemini: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+        groq: Boolean((process.env.GROQ_API_KEY || '').trim()),
+        openai: Boolean((process.env.OPENAI_API_KEY || '').trim()),
+        anthropic: Boolean((process.env.ANTHROPIC_API_KEY || '').trim()),
+        deepseek: Boolean((process.env.DEEPSEEK_API_KEY || '').trim()),
+        openrouter: Boolean((process.env.OPENROUTER_API_KEY || '').trim()),
+        oneai: Boolean(
+          (
+            process.env.ONEAI_API_KEY ||
+            process.env.ONEAIAPIKEY_API_KEY ||
+            ''
+          ).trim(),
+        ),
+        webservice: Boolean((process.env.WEBSERVICE_API_KEY || '').trim()),
+      },
+    });
+  });
+
   app.get('/api/vault/info', (req, res) => {
     const localAccess = isVaultLocalAccess(req);
     const summary = getVaultSummary();
