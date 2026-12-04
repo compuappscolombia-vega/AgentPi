@@ -152,7 +152,15 @@ export type PanelWidgetId =
   | 'voice'
   | 'notes';
 
-export type AppThemeId = 'light' | 'dark' | 'paper' | 'sage' | 'nord';
+export type AppThemeId =
+  | 'light'
+  | 'dark'
+  | 'paper'
+  | 'sage'
+  | 'nord'
+  | 'mint'
+  | 'aurora'
+  | 'sakura';
 
 export interface UserProfile {
   id: string;

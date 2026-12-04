@@ -307,7 +307,7 @@ export function WebserviceModelSelector({
       headers: resolvedConnector.profile.headers,
     });
     onUpdateConfig({
-      savedConnectors: [profile, ...savedConnectors].slice(0, 15),
+      savedConnectors: [profile, ...savedConnectors],
     });
     setQuickSaveSuccess(true);
     window.setTimeout(() => setQuickSaveSuccess(false), 1800);

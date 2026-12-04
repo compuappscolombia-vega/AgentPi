@@ -27,8 +27,48 @@
 }
 
 /* ============================================================================
-   5 Ergonomic Themes: Claro, Oscuro, Papel Cálido, Bosque Sereno, Ártico Nord
+   8 Ergonomic Themes + Unified Gradient Neon Tokens
+   (Claro, Oscuro, Papel Cálido, Bosque Sereno, Ártico Nord,
+    Glaciar Menta, Aurora Nocturna, Crepúsculo Amatista)
    ============================================================================ */
+
+/* Theme 1: Claro (Default Light) */
+:root {
+  --pi-surface-bg: #f8fafc;
+  --pi-card-bg: #ffffff;
+  --pi-subtle-bg: #ffffff;
+  --pi-field-bg: #ffffff;
+  --pi-active-tint: #eff6ff;
+  --pi-neon-1: #06b6d4;
+  --pi-neon-2: #2563eb;
+  --pi-neon-3: #10b981;
+  --pi-neon-glow-1: rgba(37, 99, 235, 0.34);
+  --pi-neon-glow-2: rgba(6, 182, 212, 0.26);
+  --pi-neon-grad: linear-gradient(
+    125deg,
+    var(--pi-neon-1),
+    var(--pi-neon-2),
+    var(--pi-neon-3),
+    var(--pi-neon-1)
+  );
+  color-scheme: light;
+}
+
+/* Theme 2: Oscuro (Default Dark) */
+.dark,
+html[data-theme="dark"].dark {
+  --pi-surface-bg: #020617;
+  --pi-card-bg: #0f172a;
+  --pi-subtle-bg: #0f172a;
+  --pi-field-bg: #080f20;
+  --pi-active-tint: #0c233a;
+  --pi-neon-1: #22d3ee;
+  --pi-neon-2: #3b82f6;
+  --pi-neon-3: #34d399;
+  --pi-neon-glow-1: rgba(34, 211, 238, 0.38);
+  --pi-neon-glow-2: rgba(59, 130, 246, 0.28);
+  color-scheme: dark;
+}
 
 /* Theme 3: Papel Cálido (Sepia low-glare reading paper, light-base) */
 html[data-theme="paper"] {
@@ -46,6 +86,17 @@ html[data-theme="paper"] {
   --color-blue-600: #b45309;
   --color-blue-700: #92400e;
   --color-blue-50: #fef3c7;
+
+  --pi-surface-bg: #f6f1e7;
+  --pi-card-bg: #fcf9f2;
+  --pi-subtle-bg: #fcf9f2;
+  --pi-field-bg: #fcf9f2;
+  --pi-active-tint: #fef3c7;
+  --pi-neon-1: #f59e0b;
+  --pi-neon-2: #0d9488;
+  --pi-neon-3: #ea580c;
+  --pi-neon-glow-1: rgba(217, 119, 6, 0.32);
+  --pi-neon-glow-2: rgba(13, 148, 136, 0.24);
   color-scheme: light;
 }
 
@@ -53,8 +104,9 @@ html[data-theme="paper"] .bg-white {
   background-color: #fcf9f2;
 }
 
-html[data-theme="paper"] .bg-white\/90 {
-  background-color: rgba(252, 249, 242, 0.92);
+html[data-theme="paper"] .bg-white\/90,
+html[data-theme="paper"] .bg-white\/95 {
+  background-color: rgba(252, 249, 242, 0.94);
 }
 
 html[data-theme="paper"] .bg-white\/80 {
@@ -78,6 +130,17 @@ html[data-theme="sage"].dark {
   --color-blue-500: #14b8a6;
   --color-cyan-400: #34d399;
   --color-cyan-300: #6ee7b7;
+
+  --pi-surface-bg: #0c1512;
+  --pi-card-bg: #13201b;
+  --pi-subtle-bg: #13201b;
+  --pi-field-bg: #0e1915;
+  --pi-active-tint: #153127;
+  --pi-neon-1: #10b981;
+  --pi-neon-2: #06b6d4;
+  --pi-neon-3: #84cc16;
+  --pi-neon-glow-1: rgba(16, 185, 129, 0.36);
+  --pi-neon-glow-2: rgba(52, 211, 153, 0.25);
   color-scheme: dark;
 }
 
@@ -98,142 +161,288 @@ html[data-theme="nord"].dark {
   --color-blue-500: #5e81ac;
   --color-cyan-400: #88c0d0;
   --color-cyan-300: #8fbcbb;
+
+  --pi-surface-bg: #191e28;
+  --pi-card-bg: #212734;
+  --pi-subtle-bg: #212734;
+  --pi-field-bg: #1b212c;
+  --pi-active-tint: #283347;
+  --pi-neon-1: #88c0d0;
+  --pi-neon-2: #5e81ac;
+  --pi-neon-3: #a3be8c;
+  --pi-neon-glow-1: rgba(136, 192, 208, 0.34);
+  --pi-neon-glow-2: rgba(94, 129, 172, 0.26);
+  color-scheme: dark;
+}
+
+/* Theme 6: Glaciar Menta (Cool botanical mint daylight, crisp contrast) */
+html[data-theme="mint"] {
+  --color-slate-50: #eefaf6;
+  --color-slate-100: #dff4ec;
+  --color-slate-200: #c5e8dc;
+  --color-slate-300: #9fd7c5;
+  --color-slate-400: #5b8779;
+  --color-slate-500: #3e695c;
+  --color-slate-600: #2b5045;
+  --color-slate-700: #1e3c33;
+  --color-slate-800: #142d26;
+  --color-slate-900: #0f2922;
+  --color-slate-950: #091d18;
+  --color-blue-600: #059669;
+  --color-blue-700: #047857;
+  --color-blue-50: #d1fae5;
+
+  --pi-surface-bg: #eefaf6;
+  --pi-card-bg: #ffffff;
+  --pi-subtle-bg: #f6fdfb;
+  --pi-field-bg: #ffffff;
+  --pi-active-tint: #d1fae5;
+  --pi-neon-1: #10b981;
+  --pi-neon-2: #06b6d4;
+  --pi-neon-3: #2563eb;
+  --pi-neon-glow-1: rgba(16, 185, 129, 0.34);
+  --pi-neon-glow-2: rgba(6, 182, 212, 0.26);
+  color-scheme: light;
+}
+
+html[data-theme="mint"] .bg-white {
+  background-color: #ffffff;
+}
+
+/* Theme 7: Aurora Nocturna (Deep indigo + electric cyan/violet/emerald neon) */
+html[data-theme="aurora"].dark {
+  --color-slate-950: #080d1a;
+  --color-slate-900: #10192e;
+  --color-slate-800: #1d2a4a;
+  --color-slate-700: #2a3b64;
+  --color-slate-600: #4c6191;
+  --color-slate-500: #7c8eb8;
+  --color-slate-400: #a2b2d6;
+  --color-slate-300: #cbd5ee;
+  --color-slate-200: #e0e7f8;
+  --color-slate-100: #eff3fc;
+  --color-slate-50: #f7f9fe;
+  --color-blue-600: #7c3aed;
+  --color-blue-500: #8b5cf6;
+  --color-cyan-400: #22d3ee;
+  --color-cyan-300: #67e8f9;
+
+  --pi-surface-bg: #080d1a;
+  --pi-card-bg: #10192e;
+  --pi-subtle-bg: #121c34;
+  --pi-field-bg: #0b1224;
+  --pi-active-tint: #1d1b44;
+  --pi-neon-1: #22d3ee;
+  --pi-neon-2: #a855f7;
+  --pi-neon-3: #34d399;
+  --pi-neon-glow-1: rgba(168, 85, 247, 0.42);
+  --pi-neon-glow-2: rgba(34, 211, 238, 0.32);
+  color-scheme: dark;
+}
+
+/* Theme 8: Crepúsculo Amatista (Warm twilight plum + neon rose/magenta/amber) */
+html[data-theme="sakura"].dark {
+  --color-slate-950: #140f1d;
+  --color-slate-900: #1e172c;
+  --color-slate-800: #332649;
+  --color-slate-700: #473663;
+  --color-slate-600: #6e5791;
+  --color-slate-500: #9681b5;
+  --color-slate-400: #b7a4d1;
+  --color-slate-300: #d8cbe8;
+  --color-slate-200: #eae1f5;
+  --color-slate-100: #f4effb;
+  --color-slate-50: #faf7fd;
+  --color-blue-600: #db2777;
+  --color-blue-500: #ec4899;
+  --color-cyan-400: #f472b6;
+  --color-cyan-300: #f9a8d4;
+
+  --pi-surface-bg: #140f1d;
+  --pi-card-bg: #1e172c;
+  --pi-subtle-bg: #221a32;
+  --pi-field-bg: #161022;
+  --pi-active-tint: #351b3a;
+  --pi-neon-1: #fb7185;
+  --pi-neon-2: #e879f9;
+  --pi-neon-3: #fbbf24;
+  --pi-neon-glow-1: rgba(232, 121, 249, 0.40);
+  --pi-neon-glow-2: rgba(251, 113, 133, 0.30);
   color-scheme: dark;
 }
 
 /* ============================================================================
-   Luminous Gradient & Neon-Pulse Border System (All 5 Themes)
+   Pulsing ("Palpitación") Neon Gradient Border System — All Borders & Themes
    ============================================================================ */
-@keyframes pi-neon-breathe {
+@keyframes pi-neon-palpitate {
   0%, 100% {
     background-position: 0% 50%;
-    box-shadow: 0 0 14px -5px rgba(37, 99, 235, 0.24), 0 0 6px -2px rgba(6, 182, 212, 0.16);
+    box-shadow:
+      0 0 10px -4px var(--pi-neon-glow-1),
+      0 0 4px -2px var(--pi-neon-glow-2);
   }
   50% {
     background-position: 100% 50%;
-    box-shadow: 0 0 22px -4px rgba(6, 182, 212, 0.36), 0 0 10px -2px rgba(59, 130, 246, 0.26);
+    box-shadow:
+      0 0 24px -2px var(--pi-neon-glow-1),
+      0 0 10px -1px var(--pi-neon-glow-2);
   }
 }
 
-@keyframes pi-neon-breathe-dark {
+@keyframes pi-neon-palpitate-soft {
   0%, 100% {
     background-position: 0% 50%;
-    box-shadow: 0 0 18px -5px rgba(34, 211, 238, 0.24), 0 0 8px -2px rgba(59, 130, 246, 0.18);
+    box-shadow: 0 0 6px -4px var(--pi-neon-glow-1);
   }
   50% {
     background-position: 100% 50%;
-    box-shadow: 0 0 26px -4px rgba(34, 211, 238, 0.38), 0 0 12px -2px rgba(16, 185, 129, 0.24);
+    box-shadow:
+      0 0 15px -3px var(--pi-neon-glow-1),
+      0 0 6px -2px var(--pi-neon-glow-2);
+  }
+}
+
+@keyframes pi-neon-line-palpitate {
+  0%, 100% {
+    filter: drop-shadow(0 0 2px var(--pi-neon-glow-2));
+  }
+  50% {
+    filter: drop-shadow(0 0 6px var(--pi-neon-glow-1));
   }
 }
 
 .pi-neon-card {
-  border: 1.5px solid transparent;
+  border: 1.5px solid transparent !important;
   background-image:
-    linear-gradient(#ffffff, #ffffff),
-    linear-gradient(125deg, #06b6d4, #2563eb, #10b981, #06b6d4);
+    linear-gradient(var(--pi-card-bg), var(--pi-card-bg)),
+    var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 220% 220%;
-  animation: pi-neon-breathe 4.5s ease-in-out infinite;
-}
-
-.dark .pi-neon-card {
-  background-image:
-    linear-gradient(#0f172a, #0f172a),
-    linear-gradient(125deg, #22d3ee, #3b82f6, #34d399, #22d3ee);
-  animation: pi-neon-breathe-dark 4.5s ease-in-out infinite;
-}
-
-html[data-theme="paper"] .pi-neon-card {
-  background-image:
-    linear-gradient(#fcf9f2, #fcf9f2),
-    linear-gradient(125deg, #d97706, #0f766e, #b45309, #d97706);
-  box-shadow: 0 4px 16px -6px rgba(120, 86, 36, 0.14);
-  animation: none;
-}
-
-html[data-theme="sage"].dark .pi-neon-card {
-  background-image:
-    linear-gradient(#13201b, #13201b),
-    linear-gradient(125deg, #10b981, #0d9488, #34d399, #10b981);
-  box-shadow: 0 6px 20px -6px rgba(16, 185, 129, 0.2);
-}
-
-html[data-theme="nord"].dark .pi-neon-card {
-  background-image:
-    linear-gradient(#212734, #212734),
-    linear-gradient(125deg, #88c0d0, #5e81ac, #8fbcbb, #88c0d0);
-  box-shadow: 0 6px 20px -6px rgba(136, 192, 208, 0.18);
+  background-size: 100% 100%, 240% 240%;
+  animation: pi-neon-palpitate 3.8s ease-in-out infinite;
 }
 
 .pi-neon-surface {
-  border: 1.5px solid transparent;
+  border: 1.5px solid transparent !important;
   background-image:
-    linear-gradient(#f8fafc, #f8fafc),
-    linear-gradient(130deg, rgba(6, 182, 212, 0.72), rgba(37, 99, 235, 0.72), rgba(16, 185, 129, 0.65));
+    linear-gradient(var(--pi-surface-bg), var(--pi-surface-bg)),
+    var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 200% 200%;
-  animation: pi-neon-breathe 5.5s ease-in-out infinite;
-}
-
-.dark .pi-neon-surface {
-  background-image:
-    linear-gradient(#020617, #020617),
-    linear-gradient(130deg, rgba(34, 211, 238, 0.78), rgba(59, 130, 246, 0.78), rgba(52, 211, 153, 0.72));
-  animation: pi-neon-breathe-dark 5.5s ease-in-out infinite;
-}
-
-html[data-theme="paper"] .pi-neon-surface {
-  background-image:
-    linear-gradient(#f6f1e7, #f6f1e7),
-    linear-gradient(130deg, rgba(217, 119, 6, 0.45), rgba(15, 118, 110, 0.4), rgba(180, 83, 9, 0.4));
-  animation: none;
-}
-
-html[data-theme="sage"].dark .pi-neon-surface {
-  background-image:
-    linear-gradient(#0c1512, #0c1512),
-    linear-gradient(130deg, rgba(16, 185, 129, 0.55), rgba(13, 148, 136, 0.55), rgba(52, 211, 153, 0.45));
-}
-
-html[data-theme="nord"].dark .pi-neon-surface {
-  background-image:
-    linear-gradient(#191e28, #191e28),
-    linear-gradient(130deg, rgba(136, 192, 208, 0.55), rgba(94, 129, 172, 0.55), rgba(143, 188, 187, 0.45));
+  background-size: 100% 100%, 240% 240%;
+  animation: pi-neon-palpitate 4.2s ease-in-out infinite;
 }
 
 .pi-neon-subtle {
-  border: 1px solid transparent;
+  border: 1.25px solid transparent !important;
   background-image:
-    linear-gradient(#ffffff, #ffffff),
-    linear-gradient(120deg, rgba(6, 182, 212, 0.45), rgba(37, 99, 235, 0.5), rgba(16, 185, 129, 0.4));
+    linear-gradient(var(--pi-subtle-bg), var(--pi-subtle-bg)),
+    var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
+  background-size: 100% 100%, 220% 220%;
+  animation: pi-neon-palpitate-soft 4.0s ease-in-out infinite;
 }
 
-.dark .pi-neon-subtle {
+/* Form controls (inputs, selects, textareas) carry theme neon gradient borders */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+select,
+textarea {
+  border: 1.25px solid transparent;
   background-image:
-    linear-gradient(#0f172a, #0f172a),
-    linear-gradient(120deg, rgba(34, 211, 238, 0.55), rgba(59, 130, 246, 0.6), rgba(52, 211, 153, 0.48));
+    linear-gradient(var(--pi-field-bg), var(--pi-field-bg)),
+    var(--pi-neon-grad);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  background-size: 100% 100%, 220% 220%;
+  animation: pi-neon-palpitate-soft 4.6s ease-in-out infinite;
 }
 
-html[data-theme="paper"] .pi-neon-subtle {
-  background-image:
-    linear-gradient(#fcf9f2, #fcf9f2),
-    linear-gradient(120deg, rgba(180, 83, 9, 0.35), rgba(15, 118, 110, 0.35), rgba(217, 119, 6, 0.3));
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
+select:focus,
+textarea:focus {
+  box-shadow:
+    0 0 18px -2px var(--pi-neon-glow-1),
+    0 0 8px -1px var(--pi-neon-glow-2);
 }
 
-html[data-theme="sage"].dark .pi-neon-subtle {
-  background-image:
-    linear-gradient(#13201b, #13201b),
-    linear-gradient(120deg, rgba(16, 185, 129, 0.42), rgba(13, 148, 136, 0.46), rgba(52, 211, 153, 0.36));
+/* Straight structural borders & dividers across header, sidebars, panels & sections */
+:where(header, nav, aside, section, div, footer, hr, li):not([class*="rounded-"])[class*="border-b"],
+:where(header, nav, aside, section, div, footer, hr, li):not([class*="rounded-"])[class*="border-t"],
+:where(header, nav, aside, section, div, footer, hr, li):not([class*="rounded-"])[class*="border-l"],
+:where(header, nav, aside, section, div, footer, hr, li):not([class*="rounded-"])[class*="border-r"],
+hr,
+.divide-y > :not(:first-child) {
+  border-image-source: var(--pi-neon-grad);
+  border-image-slice: 1;
+  animation: pi-neon-line-palpitate 3.8s ease-in-out infinite;
 }
 
-html[data-theme="nord"].dark .pi-neon-subtle {
+/* Neutral rounded cards, panels, lists & outlined buttons (works in both light and dark modes) */
+:where(div, section, article, ul, button, a, label)[class*="rounded-"]:is(
+  [class*="border-slate-"],
+  [class*="border-gray-"],
+  [class*="border-zinc-"]
+):is(
+  [class~="bg-white"],
+  [class~="bg-white/90"],
+  [class~="bg-white/95"],
+  [class~="bg-white/80"],
+  [class~="bg-slate-50"],
+  [class~="bg-slate-50/70"],
+  [class~="bg-slate-50/60"],
+  [class~="bg-slate-50/50"],
+  [class~="dark:bg-slate-900"],
+  [class~="dark:bg-slate-950"]
+):not([class*="border-dashed"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-amber-"]):not([class*="bg-red-"]):not([class*="bg-cyan-"]) {
+  border-color: transparent;
   background-image:
-    linear-gradient(#212734, #212734),
-    linear-gradient(120deg, rgba(136, 192, 208, 0.42), rgba(94, 129, 172, 0.48), rgba(143, 188, 187, 0.38));
+    linear-gradient(var(--pi-card-bg), var(--pi-card-bg)),
+    var(--pi-neon-grad);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  background-size: 100% 100%, 240% 240%;
+  animation: pi-neon-palpitate-soft 4.3s ease-in-out infinite;
+}
+
+/* Dark terminal / JSON pre viewers keep dark inner ground + neon gradient border */
+pre[class*="rounded-"].bg-slate-900,
+pre[class*="rounded-"].bg-slate-950 {
+  border: 1.25px solid transparent;
+  background-image:
+    linear-gradient(#0b1220, #0b1220),
+    var(--pi-neon-grad);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  background-size: 100% 100%, 240% 240%;
+  animation: pi-neon-palpitate-soft 4.5s ease-in-out infinite;
+}
+
+/* Dashed dropzones / empty states inherit theme neon color */
+[class*="border-dashed"] {
+  border-color: color-mix(in srgb, var(--pi-neon-2) 55%, transparent);
+  animation: pi-neon-line-palpitate 4.4s ease-in-out infinite;
+}
+
+/* Highlighted / active selection cards preserve tinted interior + glowing pulsing neon edge */
+:where(div, section, article, button)[class*="rounded-"]:is(
+  [class*="border-blue-"],
+  [class*="border-cyan-"],
+  [class*="border-emerald-"]
+):is(
+  [class*="bg-blue-50"],
+  [class*="bg-cyan-950"],
+  [class*="bg-emerald-50"],
+  [class*="bg-emerald-950"]
+):not([class*="bg-blue-600"]):not([class*="bg-emerald-600"]) {
+  border-color: transparent;
+  background-image:
+    linear-gradient(var(--pi-active-tint), var(--pi-active-tint)),
+    var(--pi-neon-grad);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  background-size: 100% 100%, 240% 240%;
+  animation: pi-neon-palpitate 3.4s ease-in-out infinite;
 }
 
 /* Playback waveform fallback cadence */
@@ -334,7 +543,7 @@ html[data-theme="nord"].dark .pi-neon-subtle {
   color: #c2410c;
 }
 
-/* Dark base themes (Oscuro, Bosque Sereno, Ártico Nord) */
+/* Dark base themes (Oscuro, Bosque Sereno, Ártico Nord, Aurora, Amatista) */
 .dark .pi-prism-code .token.comment,
 .dark .pi-prism-code .token.prolog,
 .dark .pi-prism-code .token.doctype,

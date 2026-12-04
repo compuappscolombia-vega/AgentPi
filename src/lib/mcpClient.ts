@@ -607,6 +607,11 @@ export function buildDefaultArgsFromToolSchema(
       defaults[key] = prop.enum[0];
       continue;
     }
+    const isRequired = Boolean(tool.inputSchema?.required?.includes(key));
+    if (Array.isArray(prop.type) && prop.type.includes('null') && !isRequired) {
+      defaults[key] = null;
+      continue;
+    }
     const primaryType = Array.isArray(prop.type) ? prop.type[0] : prop.type;
     if (primaryType === 'boolean') defaults[key] = false;
     else if (primaryType === 'number' || primaryType === 'integer') {
@@ -617,3 +622,117 @@ export function buildDefaultArgsFromToolSchema(
   }
   return defaults;
 }
+
+const mcpSpanishCache = new Map<string, string>();
+
+export function getCachedSpanishText(original?: string): string {
+  if (!original) return '';
+  return mcpSpanishCache.get(original) || original;
+}
+
+export async function translateMcpTextsToSpanish(
+  texts: Array<string | undefined | null>,
+): Promise<Record<string, string>> {
+  const uniqueMissing: string[] = [];
+  const result: Record<string, string> = {};
+
+  for (const raw of texts) {
+    const clean = typeof raw === 'string' ? raw.trim() : '';
+    if (!clean) continue;
+    const cached = mcpSpanishCache.get(clean);
+    if (cached) {
+      result[clean] = cached;
+      continue;
+    }
+    if (!uniqueMissing.includes(clean)) {
+      uniqueMissing.push(clean);
+    }
+  }
+
+  if (uniqueMissing.length === 0) {
+    return result;
+  }
+
+  try {
+    const batch = uniqueMissing.slice(0, 25);
+    const res = await fetch('/api/mcp/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: batch }),
+    });
+    if (!res.ok) {
+      return result;
+    }
+    const data = (await res.json()) as {
+      ok?: boolean;
+      translations?: string[];
+    };
+    if (Array.isArray(data.translations)) {
+      batch.forEach((orig, idx) => {
+        const translated = data.translations?.[idx];
+        if (typeof translated === 'string' && translated.trim()) {
+          mcpSpanishCache.set(orig, translated);
+          result[orig] = translated;
+        }
+      });
+    }
+  } catch {
+    // Graceful offline / fallback: keep originals
+  }
+
+  return result;
+}
+
+export function formatMcpResponseOutputs(outputs: string[]): {
+  formattedText: string;
+  isJson: boolean;
+  fileExtension: 'json' | 'txt';
+} {
+  const nonEmpty = outputs.map((s) => s.trim()).filter(Boolean);
+  if (nonEmpty.length === 0) {
+    return { formattedText: '', isJson: false, fileExtension: 'txt' };
+  }
+
+  if (nonEmpty.length === 1) {
+    try {
+      const parsed = JSON.parse(nonEmpty[0]) as unknown;
+      return {
+        formattedText: JSON.stringify(parsed, null, 2),
+        isJson: true,
+        fileExtension: 'json',
+      };
+    } catch {
+      return {
+        formattedText: nonEmpty[0],
+        isJson: false,
+        fileExtension: 'txt',
+      };
+    }
+  }
+
+  const parsedBlocks: unknown[] = [];
+  let allJson = true;
+  for (const block of nonEmpty) {
+    try {
+      parsedBlocks.push(JSON.parse(block));
+    } catch {
+      allJson = false;
+      break;
+    }
+  }
+
+  if (allJson) {
+    return {
+      formattedText: JSON.stringify(parsedBlocks, null, 2),
+      isJson: true,
+      fileExtension: 'json',
+    };
+  }
+
+  return {
+    formattedText: nonEmpty.join('\n\n'),
+    isJson: false,
+    fileExtension: 'txt',
+  };
+}
+

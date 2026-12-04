@@ -11,10 +11,14 @@ import {
   EyeOff,
   Globe,
   KeyRound,
+  Lock,
   Network,
+  Pencil,
+  Plus,
   RefreshCw,
   Server,
   SlidersHorizontal,
+  Unlock,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -138,6 +142,9 @@ export function ControlPanel({
   const [wsSnippetTab, setWsSnippetTab] = useState<'curl' | 'js' | 'python'>('curl');
   const [copiedWsSnippet, setCopiedWsSnippet] = useState(false);
   const [showPaidCloudModels, setShowPaidCloudModels] = useState(false);
+  const [unlockedSavedEditId, setUnlockedSavedEditId] = useState<string | null>(null);
+  const [savedConnectorsSearch, setSavedConnectorsSearch] = useState('');
+  const [savedConnectorsNotice, setSavedConnectorsNotice] = useState<string | null>(null);
 
   const effectiveOllama = getEffectiveOllamaConfig(config);
 
@@ -223,18 +230,72 @@ export function ControlPanel({
     ? ollamaModels
     : freeOllamaModels;
 
+  useEffect(() => {
+    if (!savedConnectorsNotice) return;
+    const id = window.setTimeout(() => setSavedConnectorsNotice(null), 3200);
+    return () => window.clearTimeout(id);
+  }, [savedConnectorsNotice]);
+
+  useEffect(() => {
+    if (unlockedSavedEditId && config.activeSavedConnectorId !== unlockedSavedEditId) {
+      setUnlockedSavedEditId(null);
+    }
+  }, [config.activeSavedConnectorId, unlockedSavedEditId]);
+
   const patchEditingConnector = useCallback(
     (patch: Partial<IsolatedConnectorConfig>) => {
       const cfg = latestConfigRef.current;
+      const savedConn = editingConnector.savedConnector;
+      if (savedConn) {
+        if (unlockedSavedEditId === savedConn.id) {
+          onUpdateConfig(
+            patchIsolatedConnector(cfg, editingConnector.key, patch, {
+              savedConnectorId: savedConn.id,
+              syncLegacyMirrors: false,
+            }),
+          );
+          return;
+        }
+        // Protect existing saved connections: fork edits into an independent draft
+        // so modifying parameters for a new API never alters existing saved profiles.
+        const forkedKey = (patch.platform || savedConn.platform) as ConnectorKey;
+        const baseFork = savedProfileToIsolated(savedConn);
+        const draftPatch = patchIsolatedConnector(
+          cfg,
+          forkedKey,
+          {
+            ...baseFork,
+            ...patch,
+            platform: forkedKey,
+          },
+          {
+            syncLegacyMirrors: forkedKey !== 'oneai',
+          },
+        );
+        setEditingScope(forkedKey === 'oneai' ? 'oneai' : 'webservice');
+        onUpdateConfig({
+          ...draftPatch,
+          activeSavedConnectorId: '',
+          ...(forkedKey !== 'oneai' ? { webservicePlatform: forkedKey } : {}),
+        });
+        setSavedConnectorsNotice(
+          `Editando nuevo borrador · "${savedConn.name}" permanece intacto.`,
+        );
+        return;
+      }
+
       onUpdateConfig(
         patchIsolatedConnector(cfg, editingConnector.key, patch, {
-          savedConnectorId: editingConnector.savedConnector?.id,
-          syncLegacyMirrors:
-            !editingConnector.savedConnector && editingConnector.key !== 'oneai',
+          syncLegacyMirrors: editingConnector.key !== 'oneai',
         }),
       );
     },
-    [editingConnector.key, editingConnector.savedConnector?.id, onUpdateConfig],
+    [
+      editingConnector.key,
+      editingConnector.savedConnector,
+      onUpdateConfig,
+      unlockedSavedEditId,
+    ],
   );
 
   const runOllamaProbe = useCallback(
@@ -1275,18 +1336,55 @@ export function ControlPanel({
             </div>
 
             {editingConnector.savedConnector && (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-900 dark:border-cyan-900/60 dark:bg-cyan-950/30 dark:text-cyan-200">
-                <span className="truncate">
-                  Perfil guardado: <strong>{editingConnector.savedConnector.name}</strong>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-900 dark:border-cyan-900/60 dark:bg-cyan-950/30 dark:text-cyan-200">
+                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  {unlockedSavedEditId === editingConnector.savedConnector.id ? (
+                    <Unlock className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <Lock className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  <span className="truncate">
+                    {unlockedSavedEditId === editingConnector.savedConnector.id
+                      ? 'Editando guardado:'
+                      : 'Protegido:'}{' '}
+                    <strong>{editingConnector.savedConnector.name}</strong>
+                  </span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onUpdateConfig({ activeSavedConnectorId: '' })}
-                  className="text-[10px] font-medium underline hover:opacity-80 whitespace-nowrap shrink-0"
-                >
-                  Editar base
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUnlockedSavedEditId((prev) =>
+                        prev === editingConnector.savedConnector?.id
+                          ? null
+                          : editingConnector.savedConnector?.id || null,
+                      )
+                    }
+                    className="text-[10px] font-medium underline hover:opacity-80 whitespace-nowrap"
+                  >
+                    {unlockedSavedEditId === editingConnector.savedConnector.id
+                      ? 'Bloquear'
+                      : 'Editar este'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnlockedSavedEditId(null);
+                      onUpdateConfig({ activeSavedConnectorId: '' });
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-medium underline hover:opacity-80 whitespace-nowrap"
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                    <span>Nueva API</span>
+                  </button>
+                </div>
               </div>
+            )}
+
+            {savedConnectorsNotice && (
+              <p className="rounded-md border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+                {savedConnectorsNotice}
+              </p>
             )}
 
             <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
@@ -1627,21 +1725,46 @@ export function ControlPanel({
                 : 'Usar este conector en el chat'}
             </button>
 
-            {/* Save independent reusable platform connector */}
+            {/* Save independent reusable platform connector (preserves all existing N connections) */}
             <div className="border-t border-slate-200/80 pt-2.5 space-y-2 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  Conexiones parametrizadas guardadas ({savedConnectors.length})
+                </span>
+                {editingConnector.savedConnector && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnlockedSavedEditId(null);
+                      setConnectorNameDraft('');
+                      onUpdateConfig({ activeSavedConnectorId: '' });
+                      setSavedConnectorsNotice(
+                        'Modo borrador limpio listo para parametrizar otra API.',
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 hover:underline dark:text-cyan-400 whitespace-nowrap"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Nueva parametrización</span>
+                  </button>
+                )}
+              </div>
+
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={connectorNameDraft}
                   onChange={(e) => setConnectorNameDraft(e.target.value)}
-                  placeholder="Nombre de perfil independiente (ej. Claude Prod)"
+                  placeholder="Nombre de nueva conexión (ej. Claude Prod)"
                   className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                 />
                 <button
                   type="button"
                   onClick={() => {
                     const created: ApiConnectorProfile = createConnectorProfile({
-                      name: connectorNameDraft || `${currentWsPlatform} · ${currentWsModel}`,
+                      name:
+                        connectorNameDraft.trim() ||
+                        `${currentWsPlatform} · ${currentWsModel || 'API'}`,
                       platform: currentWsPlatform,
                       baseUrl: currentWsUrl,
                       model: currentWsModel,
@@ -1652,79 +1775,145 @@ export function ControlPanel({
                       proxyUrl: editingConnector.profile.proxyUrl,
                       headers: editingConnector.profile.headers,
                     });
+                    const nextList = [created, ...savedConnectors];
+                    setUnlockedSavedEditId(null);
                     onUpdateConfig({
-                      savedConnectors: [created, ...savedConnectors].slice(0, 15),
+                      savedConnectors: nextList,
                       activeSavedConnectorId: created.id,
                       aiProvider:
                         created.platform === 'oneai' ? 'oneai' : 'webservice',
                     });
                     setEditingScope(created.platform === 'oneai' ? 'oneai' : 'webservice');
                     setConnectorNameDraft('');
+                    setSavedConnectorsNotice(
+                      `Nueva conexión "${created.name}" guardada (#${nextList.length}) sin modificar las anteriores.`,
+                    );
                   }}
-                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
-                  Guardar perfil
+                  <Plus className="h-3 w-3" />
+                  <span>Guardar nueva</span>
                 </button>
               </div>
 
+              {savedConnectors.length > 4 && (
+                <input
+                  type="search"
+                  value={savedConnectorsSearch}
+                  onChange={(e) => setSavedConnectorsSearch(e.target.value)}
+                  placeholder={`Filtrar ${savedConnectors.length} conexiones guardadas...`}
+                  className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                />
+              )}
+
               {savedConnectors.length > 0 && (
-                <div className="space-y-1 max-h-36 overflow-y-auto">
-                  {savedConnectors.map((conn) => {
-                    const isActiveSaved = config.activeSavedConnectorId === conn.id;
-                    return (
-                      <div
-                        key={conn.id}
-                        className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
-                          isActiveSaved
-                            ? 'border-blue-500 bg-blue-50/70 dark:border-cyan-500 dark:bg-cyan-950/30'
-                            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const scope =
-                              conn.platform === 'oneai' ? 'oneai' : 'webservice';
-                            setEditingScope(scope);
-                            onUpdateConfig({
-                              aiProvider: scope,
-                              activeSavedConnectorId: conn.id,
-                              ...(conn.platform !== 'oneai'
-                                ? { webservicePlatform: conn.platform }
-                                : {}),
-                            });
-                            void runWebserviceProbeForTarget({
-                              key: conn.platform,
-                              savedConnectorId: conn.id,
-                              cacheKey: `saved:${conn.id}`,
-                              profile: savedProfileToIsolated(conn),
-                            });
-                          }}
-                          className="min-w-0 flex-1 text-left truncate text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-cyan-400"
+                <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
+                  {savedConnectors
+                    .filter((conn) => {
+                      const q = savedConnectorsSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        conn.name.toLowerCase().includes(q) ||
+                        conn.model.toLowerCase().includes(q) ||
+                        conn.platform.toLowerCase().includes(q) ||
+                        conn.baseUrl.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((conn) => {
+                      const isActiveSaved = config.activeSavedConnectorId === conn.id;
+                      const isEditingThis = unlockedSavedEditId === conn.id;
+                      return (
+                        <div
+                          key={conn.id}
+                          className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+                            isActiveSaved
+                              ? 'border-blue-500 bg-blue-50/70 dark:border-cyan-500 dark:bg-cyan-950/30'
+                              : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950'
+                          }`}
                         >
-                          <span className="font-medium">{conn.name}</span>{' '}
-                          <span className="font-mono text-[10px] text-slate-400">
-                            · {conn.model}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Eliminar ${conn.name}`}
-                          onClick={() =>
-                            onUpdateConfig({
-                              savedConnectors: savedConnectors.filter((c) => c.id !== conn.id),
-                              ...(config.activeSavedConnectorId === conn.id
-                                ? { activeSavedConnectorId: '' }
-                                : {}),
-                            })
-                          }
-                          className="rounded p-0.5 text-slate-400 hover:text-rose-600"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const scope =
+                                conn.platform === 'oneai' ? 'oneai' : 'webservice';
+                              setUnlockedSavedEditId(null);
+                              setEditingScope(scope);
+                              onUpdateConfig({
+                                aiProvider: scope,
+                                activeSavedConnectorId: conn.id,
+                                ...(conn.platform !== 'oneai'
+                                  ? { webservicePlatform: conn.platform }
+                                  : {}),
+                              });
+                              void runWebserviceProbeForTarget({
+                                key: conn.platform,
+                                savedConnectorId: conn.id,
+                                cacheKey: `saved:${conn.id}`,
+                                profile: savedProfileToIsolated(conn),
+                              });
+                            }}
+                            title={`${conn.platform} · ${conn.baseUrl}`}
+                            className="min-w-0 flex-1 text-left truncate text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-cyan-400"
+                          >
+                            <span className="font-medium">{conn.name}</span>{' '}
+                            <span className="font-mono text-[10px] text-slate-400">
+                              · {conn.model}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            title={
+                              isEditingThis
+                                ? 'Bloquear edición directa'
+                                : `Editar parámetros de ${conn.name}`
+                            }
+                            aria-label={`Editar ${conn.name}`}
+                            onClick={() => {
+                              const scope =
+                                conn.platform === 'oneai' ? 'oneai' : 'webservice';
+                              setEditingScope(scope);
+                              onUpdateConfig({
+                                aiProvider: scope,
+                                activeSavedConnectorId: conn.id,
+                                ...(conn.platform !== 'oneai'
+                                  ? { webservicePlatform: conn.platform }
+                                  : {}),
+                              });
+                              setUnlockedSavedEditId((prev) =>
+                                prev === conn.id ? null : conn.id,
+                              );
+                            }}
+                            className={`rounded p-0.5 transition-colors ${
+                              isEditingThis
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-slate-400 hover:text-blue-600 dark:hover:text-cyan-400'
+                            }`}
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Eliminar ${conn.name}`}
+                            onClick={() => {
+                              if (unlockedSavedEditId === conn.id) {
+                                setUnlockedSavedEditId(null);
+                              }
+                              onUpdateConfig({
+                                savedConnectors: savedConnectors.filter(
+                                  (c) => c.id !== conn.id,
+                                ),
+                                ...(config.activeSavedConnectorId === conn.id
+                                  ? { activeSavedConnectorId: '' }
+                                  : {}),
+                              });
+                            }}
+                            className="rounded p-0.5 text-slate-400 hover:text-rose-600"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
                 </div>
               )}
             </div>

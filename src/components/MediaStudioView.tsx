@@ -31,10 +31,13 @@ import {
   callMcpTool,
   connectMcpServer,
   createMcpServerProfile,
+  formatMcpResponseOutputs,
+  getCachedSpanishText,
   isGoogleFlowMcpTarget,
   logoutMcpOAuth,
   parseMcpCliCommand,
   startMcpOAuth,
+  translateMcpTextsToSpanish,
   validateMcpInputClient,
   type McpCallResult,
   type McpConnectResult,
@@ -250,6 +253,11 @@ export function MediaStudioView({
   const [mcpCalling, setMcpCalling] = useState(false);
   const [mcpCallResult, setMcpCallResult] = useState<McpCallResult | null>(null);
   const [mcpAutoAddToGallery, setMcpAutoAddToGallery] = useState(true);
+  const [mcpTranslations, setMcpTranslations] = useState<Record<string, string>>({});
+  const [mcpTranslating, setMcpTranslating] = useState(false);
+  const [mcpShowOriginalLang, setMcpShowOriginalLang] = useState(false);
+  const [mcpCopiedResponse, setMcpCopiedResponse] = useState(false);
+  const [mcpDownloadedResponse, setMcpDownloadedResponse] = useState(false);
 
   const selectedPreset = useMemo(
     () => MEDIA_ENGINE_CATALOG.find((item) => item.engine === engine) || MEDIA_ENGINE_CATALOG[0],
@@ -310,6 +318,60 @@ export function MediaStudioView({
       pollAbortRef.current = true;
     };
   }, []);
+
+  const mcpTr = (raw?: string): string => {
+    const clean = (raw || '').trim();
+    if (!clean) return '';
+    if (mcpShowOriginalLang) return clean;
+    return mcpTranslations[clean] || getCachedSpanishText(clean) || clean;
+  };
+
+  useEffect(() => {
+    const candidates: string[] = [];
+    if (mcpConnectResult?.ok && mcpConnectResult.tools.length > 0) {
+      for (const tool of mcpConnectResult.tools.slice(0, 20)) {
+        if (tool.description?.trim()) candidates.push(tool.description.trim());
+      }
+    }
+    if (selectedMcpTool) {
+      if (selectedMcpTool.description?.trim()) {
+        candidates.push(selectedMcpTool.description.trim());
+      }
+      for (const prop of Object.values(selectedMcpTool.inputSchema?.properties || {})) {
+        if (prop.description?.trim()) {
+          candidates.push(prop.description.trim());
+        }
+      }
+    }
+    if (mcpCallResult?.textOutputs?.length) {
+      const formatted = formatMcpResponseOutputs(mcpCallResult.textOutputs).formattedText;
+      if (formatted && formatted.length <= 3800) {
+        candidates.push(formatted);
+      } else {
+        for (const t of mcpCallResult.textOutputs.slice(0, 4)) {
+          if (t.trim() && t.trim().length <= 3800) candidates.push(t.trim());
+        }
+      }
+    }
+
+    const unique = Array.from(new Set(candidates)).filter(Boolean);
+    if (unique.length === 0) return;
+
+    let cancelled = false;
+    setMcpTranslating(true);
+    void translateMcpTextsToSpanish(unique)
+      .then((map) => {
+        if (cancelled || Object.keys(map).length === 0) return;
+        setMcpTranslations((prev) => ({ ...prev, ...map }));
+      })
+      .finally(() => {
+        if (!cancelled) setMcpTranslating(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mcpCallResult, mcpConnectResult, selectedMcpTool]);
 
   const applyFrameoModelSelection = (fm: FrameoModelInfo) => {
     setModel(fm.id);
@@ -576,7 +638,9 @@ export function MediaStudioView({
             parsedInputs = activeEp.parameters.map((p, idx) => {
               if (idx === 0 || /prompt/i.test(p.name)) return cleanPrompt;
               if (/negative/i.test(p.name)) return negativePrompt.trim() || '';
-              if (p.hasDefault && p.defaultValue !== undefined) return p.defaultValue;
+              if (p.hasDefault && p.defaultValue !== undefined && p.defaultValue !== null) {
+                return p.defaultValue;
+              }
               if (p.type === 'number' || p.type === 'integer') return 0;
               if (p.type === 'boolean') return true;
               return '';
@@ -1219,7 +1283,7 @@ export function MediaStudioView({
       lastToolsCount: mcpConnectResult?.ok ? mcpConnectResult.tools.length : undefined,
     });
     onUpdateConfig({
-      savedMcpServers: [profile, ...savedMcpServers].slice(0, 20),
+      savedMcpServers: [profile, ...savedMcpServers],
     });
     setMcpProfileName('');
     setMcpSavedNotice('MCP guardado');
@@ -3074,7 +3138,7 @@ export function MediaStudioView({
                 savedServers={savedMcpServers}
                 onSaveServer={(profile) => {
                   onUpdateConfig({
-                    savedMcpServers: [profile, ...savedMcpServers].slice(0, 20),
+                    savedMcpServers: [profile, ...savedMcpServers],
                   });
                 }}
                 onUpdateServer={(id, patch) => {
@@ -3399,7 +3463,7 @@ export function MediaStudioView({
                       )}
                     </div>
                     <span className="font-mono text-[10px] tabular-nums shrink-0">
-                      {mcpConnectResult.transportUsed} · {mcpConnectResult.tools.length} tools · {mcpConnectResult.latencyMs} ms
+                      {mcpConnectResult.transportUsed} · {mcpConnectResult.tools.length} herramientas · {mcpConnectResult.latencyMs} ms
                     </span>
                   </div>
 
@@ -3431,12 +3495,12 @@ export function MediaStudioView({
                                   {tool.name}
                                 </span>
                                 <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
-                                  {Object.keys(tool.inputSchema?.properties || {}).length} params
+                                  {Object.keys(tool.inputSchema?.properties || {}).length} parámetros
                                 </span>
                               </div>
                               {tool.description && (
                                 <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
-                                  {tool.description}
+                                  {mcpTr(tool.description)}
                                 </p>
                               )}
                             </button>
@@ -3478,29 +3542,46 @@ export function MediaStudioView({
                 <div className="flex items-center gap-2 min-w-0">
                   <Terminal className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
                   <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white truncate">
-                    {selectedMcpTool ? `Tool: ${selectedMcpTool.name}` : 'Ejecutor de Herramientas MCP'}
+                    {selectedMcpTool ? `Herramienta: ${selectedMcpTool.name}` : 'Ejecutor de Herramientas MCP'}
                   </h2>
                 </div>
                 {selectedMcpTool && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!mcpRawJsonMode) {
-                        setMcpRawArgsText(JSON.stringify(mcpToolArgs, null, 2));
-                      } else {
-                        try {
-                          const parsed = JSON.parse(mcpRawArgsText || '{}') as Record<string, unknown>;
-                          setMcpToolArgs(parsed);
-                        } catch {
-                          // keep previous form state
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setMcpShowOriginalLang((v) => !v)}
+                      title="Alternar idioma entre Español y texto original del servidor MCP"
+                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      <Globe className="h-3 w-3 text-blue-600 dark:text-cyan-400" />
+                      <span>
+                        {mcpTranslating
+                          ? 'Traduciendo...'
+                          : mcpShowOriginalLang
+                            ? 'Original'
+                            : 'Español'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!mcpRawJsonMode) {
+                          setMcpRawArgsText(JSON.stringify(mcpToolArgs, null, 2));
+                        } else {
+                          try {
+                            const parsed = JSON.parse(mcpRawArgsText || '{}') as Record<string, unknown>;
+                            setMcpToolArgs(parsed);
+                          } catch {
+                            // keep previous form state
+                          }
                         }
-                      }
-                      setMcpRawJsonMode((v) => !v);
-                    }}
-                    className="rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
-                  >
-                    {mcpRawJsonMode ? 'Modo Formulario' : 'Modo JSON Raw'}
-                  </button>
+                        setMcpRawJsonMode((v) => !v);
+                      }}
+                      className="rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      {mcpRawJsonMode ? 'Modo Formulario' : 'Modo JSON'}
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -3508,14 +3589,14 @@ export function MediaStudioView({
                 <div className="space-y-4">
                   {selectedMcpTool.description && (
                     <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      {selectedMcpTool.description}
+                      {mcpTr(selectedMcpTool.description)}
                     </p>
                   )}
 
                   {mcpRawJsonMode ? (
                     <div className="space-y-1">
                       <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                        Argumentos JSON para tools/call
+                        Argumentos JSON para ejecución MCP
                       </label>
                       <textarea
                         rows={6}
@@ -3585,12 +3666,12 @@ export function MediaStudioView({
                                       }
                                       className="h-3.5 w-3.5 accent-blue-600"
                                     />
-                                    <span>{prop.description || 'Activar parámetro'}</span>
+                                    <span>{mcpTr(prop.description) || 'Activar parámetro'}</span>
                                   </label>
                                 ) : primaryType === 'number' || primaryType === 'integer' ? (
                                   <input
                                     type="number"
-                                    value={val === undefined || val === '' ? '' : Number(val)}
+                                    value={val === undefined || val === null || val === '' ? '' : Number(val)}
                                     onChange={(e) =>
                                       setMcpToolArgs((prev) => ({
                                         ...prev,
@@ -3631,7 +3712,7 @@ export function MediaStudioView({
                                         [key]: e.target.value,
                                       }))
                                     }
-                                    placeholder={prop.description || `Escribe ${key}...`}
+                                    placeholder={mcpTr(prop.description) || `Escribe ${key}...`}
                                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                                   />
                                 ) : (
@@ -3644,14 +3725,14 @@ export function MediaStudioView({
                                         [key]: e.target.value,
                                       }))
                                     }
-                                    placeholder={prop.description || ''}
+                                    placeholder={mcpTr(prop.description) || ''}
                                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                                   />
                                 )}
 
                                 {prop.description && primaryType !== 'boolean' && (
                                   <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                                    {prop.description}
+                                    {mcpTr(prop.description)}
                                   </p>
                                 )}
                               </div>
@@ -3686,7 +3767,7 @@ export function MediaStudioView({
                     ) : (
                       <>
                         <Play className="h-3.5 w-3.5" />
-                        <span>Ejecutar Tool MCP ({selectedMcpTool.name})</span>
+                        <span>Ejecutar Herramienta MCP ({selectedMcpTool.name})</span>
                       </>
                     )}
                   </button>
@@ -3807,16 +3888,147 @@ export function MediaStudioView({
                     ) : null,
                   )}
 
-                  {mcpCallResult.textOutputs.length > 0 && (
-                    <div className="space-y-1.5">
-                      <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                        Respuesta textual / JSON del servidor MCP
-                      </span>
-                      <pre className="max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-slate-100 whitespace-pre-wrap">
-                        {mcpCallResult.textOutputs.join('\n\n')}
-                      </pre>
-                    </div>
-                  )}
+                  {(() => {
+                    const formatted = formatMcpResponseOutputs(mcpCallResult.textOutputs);
+                    const rawFallback =
+                      formatted.formattedText ||
+                      JSON.stringify(
+                        {
+                          toolName: mcpCallResult.toolName,
+                          ok: mcpCallResult.ok,
+                          isError: Boolean(mcpCallResult.isError),
+                          assets: mcpCallResult.assets.map((a) => ({
+                            kind: a.kind,
+                            name: a.name,
+                            mimeType: a.mimeType,
+                            sourceUrl: a.sourceUrl,
+                          })),
+                          rawContent: mcpCallResult.rawContent || [],
+                        },
+                        null,
+                        2,
+                      );
+                    const activeDisplayText = mcpShowOriginalLang
+                      ? rawFallback
+                      : mcpTr(rawFallback) || rawFallback;
+                    const downloadExt = formatted.isJson || !formatted.formattedText ? 'json' : 'txt';
+
+                    const handleCopyMcpResponse = async () => {
+                      try {
+                        if (navigator.clipboard?.writeText) {
+                          await navigator.clipboard.writeText(activeDisplayText);
+                        } else {
+                          const helper = document.createElement('textarea');
+                          helper.value = activeDisplayText;
+                          helper.style.position = 'fixed';
+                          helper.style.opacity = '0';
+                          document.body.appendChild(helper);
+                          helper.focus();
+                          helper.select();
+                          document.execCommand('copy');
+                          document.body.removeChild(helper);
+                        }
+                        setMcpCopiedResponse(true);
+                        window.setTimeout(() => setMcpCopiedResponse(false), 1800);
+                      } catch {
+                        // ignore
+                      }
+                    };
+
+                    const handleDownloadMcpResponse = () => {
+                      const mime =
+                        downloadExt === 'json'
+                          ? 'application/json;charset=utf-8'
+                          : 'text/plain;charset=utf-8';
+                      const blob = new Blob([activeDisplayText], { type: mime });
+                      const url = URL.createObjectURL(blob);
+                      const link = document.createElement('a');
+                      link.href = url;
+                      link.download = `mcp_${mcpCallResult.toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now()}.${downloadExt}`;
+                      document.body.appendChild(link);
+                      link.click();
+                      document.body.removeChild(link);
+                      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      setMcpDownloadedResponse(true);
+                      window.setTimeout(() => setMcpDownloadedResponse(false), 1800);
+                    };
+
+                    const handleSendMcpTextToChat = () => {
+                      const textBytes = new TextEncoder().encode(activeDisplayText);
+                      onSendAttachmentToChat(
+                        {
+                          id: `att_mcp_${Date.now()}`,
+                          name: `${mcpCallResult.toolName}.${downloadExt}`,
+                          mimeType:
+                            downloadExt === 'json' ? 'application/json' : 'text/plain',
+                          sizeBytes: textBytes.byteLength,
+                          kind: 'text',
+                          textContent: activeDisplayText,
+                          previewMeta: `MCP · ${mcpCallResult.toolName}`,
+                        },
+                        `Analiza esta respuesta de la herramienta MCP "${mcpCallResult.toolName}" y dime cómo aprovechar sus datos:`,
+                      );
+                    };
+
+                    return (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            Respuesta / Datos del servidor MCP (ES)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setMcpShowOriginalLang((v) => !v)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                            >
+                              <Globe className="h-3 w-3 text-blue-600 dark:text-cyan-400" />
+                              <span>{mcpShowOriginalLang ? 'Original' : 'Español'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMcpResponse()}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                            >
+                              {mcpCopiedResponse ? (
+                                <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              <span>{mcpCopiedResponse ? 'Copiado' : 'Copiar respuesta'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleDownloadMcpResponse}
+                              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
+                            >
+                              {mcpDownloadedResponse ? (
+                                <Check className="h-3 w-3 text-emerald-300" />
+                              ) : (
+                                <Download className="h-3 w-3" />
+                              )}
+                              <span>
+                                {mcpDownloadedResponse
+                                  ? 'Descargado'
+                                  : `Descargar (.${downloadExt})`}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleSendMcpTextToChat}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                            >
+                              <Send className="h-3 w-3" />
+                              <span>Enviar al Chat</span>
+                            </button>
+                          </div>
+                        </div>
+                        <pre className="max-h-64 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-slate-100 whitespace-pre-wrap">
+                          {activeDisplayText}
+                        </pre>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>

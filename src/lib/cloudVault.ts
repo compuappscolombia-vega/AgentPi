@@ -202,7 +202,7 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
     webserviceSecretEnvVar: clampString(cfg.webserviceSecretEnvVar || '', 80),
     webserviceCustomPath: clampString(cfg.webserviceCustomPath || '', 160),
     savedConnectors: Array.isArray(cfg.savedConnectors)
-      ? cfg.savedConnectors.slice(0, 15).map((conn) => ({
+      ? cfg.savedConnectors.slice(0, 200).map((conn) => ({
           id: clampString(conn.id || '', 80),
           name: clampString(conn.name || '', 120),
           platform:

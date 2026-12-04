@@ -51,9 +51,42 @@ export const APP_THEMES: AppThemeMeta[] = [
     isDark: true,
     swatches: ['#191e28', '#212734', '#5e81ac', '#e5e9f0'],
   },
+  {
+    id: 'mint',
+    name: 'Glaciar Menta',
+    shortName: 'Menta',
+    comfortNote: 'Verde menta diurno con bordes neón esmeralda y cian de alta claridad.',
+    isDark: false,
+    swatches: ['#eefaf6', '#ffffff', '#059669', '#0f2922'],
+  },
+  {
+    id: 'aurora',
+    name: 'Aurora Nocturna',
+    shortName: 'Aurora',
+    comfortNote: 'Índigo profundo con destellos neón cian, violeta y esmeralda.',
+    isDark: true,
+    swatches: ['#080d1a', '#10192e', '#a855f7', '#e2e8f0'],
+  },
+  {
+    id: 'sakura',
+    name: 'Crepúsculo Amatista',
+    shortName: 'Amatista',
+    comfortNote: 'Ciruela crepuscular cálida con gradientes neón rosa, magenta y ámbar.',
+    isDark: true,
+    swatches: ['#140f1d', '#1e172c', '#fb7185', '#f3e8ff'],
+  },
 ];
 
-const VALID_THEME_IDS = new Set<AppThemeId>(['light', 'dark', 'paper', 'sage', 'nord']);
+const VALID_THEME_IDS = new Set<AppThemeId>([
+  'light',
+  'dark',
+  'paper',
+  'sage',
+  'nord',
+  'mint',
+  'aurora',
+  'sakura',
+]);
 
 export function isValidAppTheme(value: unknown): value is AppThemeId {
   return typeof value === 'string' && VALID_THEME_IDS.has(value as AppThemeId);

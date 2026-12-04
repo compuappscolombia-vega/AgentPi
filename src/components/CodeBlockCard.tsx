@@ -77,30 +77,42 @@ export function CodeBlockCard({
 
   const cardSurfaceClass =
     theme === 'paper'
-      ? 'border-[#d6cab3] bg-[#faf5ea] text-[#2f271e]'
-      : theme === 'sage'
-        ? 'border-[#253b32] bg-[#0b1410] text-emerald-50'
-        : theme === 'nord'
-          ? 'border-[#384357] bg-[#181e29] text-slate-100'
-          : darkSurface
-            ? 'border-slate-700/90 bg-[#070d18] text-slate-100'
-            : 'border-slate-200 bg-white text-slate-900';
+      ? 'bg-[#faf5ea] text-[#2f271e]'
+      : theme === 'mint'
+        ? 'bg-[#ffffff] text-[#0f2922]'
+        : theme === 'sage'
+          ? 'bg-[#0b1410] text-emerald-50'
+          : theme === 'nord'
+            ? 'bg-[#181e29] text-slate-100'
+            : theme === 'aurora'
+              ? 'bg-[#0b1224] text-slate-100'
+              : theme === 'sakura'
+                ? 'bg-[#161022] text-rose-50'
+                : darkSurface
+                  ? 'bg-[#070d18] text-slate-100'
+                  : 'bg-white text-slate-900';
 
   const headerSurfaceClass =
     theme === 'paper'
       ? 'border-[#dfd5c2] bg-[#f2eadb]'
-      : theme === 'sage'
-        ? 'border-[#1d3129] bg-[#11201a]'
-        : theme === 'nord'
-          ? 'border-[#2d3648] bg-[#212836]'
-          : darkSurface
-            ? 'border-slate-800 bg-[#111a2e]'
-            : 'border-slate-200 bg-slate-50';
+      : theme === 'mint'
+        ? 'border-[#ccebe0] bg-[#e6f7f1]'
+        : theme === 'sage'
+          ? 'border-[#1d3129] bg-[#11201a]'
+          : theme === 'nord'
+            ? 'border-[#2d3648] bg-[#212836]'
+            : theme === 'aurora'
+              ? 'border-[#1d2a4a] bg-[#121c36]'
+              : theme === 'sakura'
+                ? 'border-[#332447] bg-[#211833]'
+                : darkSurface
+                  ? 'border-slate-800 bg-[#111a2e]'
+                  : 'border-slate-200 bg-slate-50';
 
   return (
     <section
       aria-label={`Bloque de código ${displayLanguage} (${filename})`}
-      className={`w-full min-w-0 max-w-full overflow-hidden rounded-xl border shadow-sm transition-colors ${cardSurfaceClass}`}
+      className={`pi-neon-card w-full min-w-0 max-w-full overflow-hidden rounded-xl shadow-sm transition-colors ${cardSurfaceClass}`}
     >
       {/* Header Bar */}
       <header

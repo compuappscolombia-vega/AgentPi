@@ -19,14 +19,14 @@ export function ThemePicker({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
             <Palette className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
-            <span>Tema visual y descanso ocular (5 modos)</span>
+            <span>Tema visual y bordes neón (8 modos)</span>
           </div>
           <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
             {APP_THEMES.find((t) => t.id === value)?.name || 'Claro'}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {APP_THEMES.map((theme) => {
             const active = value === theme.id;
             return (
@@ -93,7 +93,7 @@ export function ThemePicker({
       <div
         role="radiogroup"
         aria-label="Seleccionar tema visual"
-        className="grid grid-cols-5 gap-1"
+        className="grid grid-cols-4 gap-1"
       >
         {APP_THEMES.map((theme) => {
           const active = value === theme.id;

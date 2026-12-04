@@ -4217,6 +4217,126 @@ async function startServer() {
       const cleanFn = chosenName.replace(/^\/+/, '');
       const dataArray = Array.isArray(body.inputs) ? body.inputs : [];
 
+      const extractGradioErrorText = (raw: string): string | null => {
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return null;
+        try {
+          const parsed = JSON.parse(trimmed) as unknown;
+          if (parsed === null || parsed === undefined) return null;
+          if (typeof parsed === 'string') return parsed.trim() || null;
+          if (typeof parsed === 'object') {
+            const rec = parsed as Record<string, unknown>;
+            const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+            const msg =
+              (typeof rec.error === 'string' && rec.error.trim()) ||
+              (typeof rec.message === 'string' && rec.message.trim()) ||
+              (typeof rec.detail === 'string' && rec.detail.trim()) ||
+              '';
+            if (msg && title && !msg.toLowerCase().includes(title.toLowerCase())) {
+              return `${title}: ${msg}`;
+            }
+            if (msg) return msg;
+            if (title) return title;
+          }
+        } catch {
+          // plain text error
+        }
+        return trimmed;
+      };
+
+      const formatGradioError = (detail: string | null): string => {
+        if (!detail) {
+          return 'El Space de Gradio devolvió un error interno vacío (data: null). En Spaces públicos con ZeroGPU de Hugging Face esto ocurre cuando se agota la cuota gratuita anónima de GPU o el Space rechaza la cola sin token. Configura y selecciona HF_TOKEN en "Secret Env Var", o usa otro Space / Pollinations.ai / Frameo.';
+        }
+        if (/zerogpu|gpu quota|runs limit|exceeded.*quota/i.test(detail)) {
+          return `Cuota gratuita de ZeroGPU agotada en este Space de Hugging Face (${detail}). Selecciona HF_TOKEN en "Secret Env Var" (con tu token en Settings > Secrets), espera el reinicio de cuota o cambia a Pollinations.ai / Frameo.`;
+        }
+        return `El Space de Gradio reportó un error: ${detail}`;
+      };
+
+      const tryGradioQueueFallback = async (): Promise<{
+        completePayload?: unknown;
+        errorDetail?: string | null;
+      }> => {
+        const cfgRes = await fetch(`${target.url}/config`, {
+          headers: buildMediaAuthHeaders(secret.key, secret.key ? 'bearer' : 'none', {}, false),
+          signal: controller.signal,
+        }).catch(() => null);
+        if (!cfgRes || !cfgRes.ok) return {};
+        const cfg = (await cfgRes.json().catch(() => null)) as {
+          dependencies?: Array<{ id?: number; api_name?: string | null }>;
+        } | null;
+        const deps = cfg?.dependencies || [];
+        let fnIndex = deps.findIndex(
+          (d) => typeof d.api_name === 'string' && d.api_name.replace(/^\/+/, '') === cleanFn,
+        );
+        if (fnIndex < 0) return {};
+        const depId = typeof deps[fnIndex]?.id === 'number' ? deps[fnIndex].id! : fnIndex;
+        const sessionHash = `pi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+        const joinRes = await fetch(`${target.url}${apiPrefix}/queue/join`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            data: dataArray,
+            fn_index: depId,
+            session_hash: sessionHash,
+          }),
+          signal: controller.signal,
+        }).catch(() => null);
+        if (!joinRes || !joinRes.ok) {
+          const joinErr = joinRes ? await joinRes.text().catch(() => '') : '';
+          return { errorDetail: extractGradioErrorText(joinErr) };
+        }
+
+        const queueSseRes = await fetch(
+          `${target.url}${apiPrefix}/queue/data?session_hash=${encodeURIComponent(sessionHash)}`,
+          {
+            headers: buildMediaAuthHeaders(secret.key, secret.key ? 'bearer' : 'none', {}, false),
+            signal: controller.signal,
+          },
+        ).catch(() => null);
+        if (!queueSseRes || !queueSseRes.ok) return {};
+
+        const queueText = await queueSseRes.text().catch(() => '');
+        for (const line of queueText.split(/\r?\n/)) {
+          if (!line.startsWith('data:')) continue;
+          const rawJson = line.slice(5).trim();
+          if (!rawJson) continue;
+          try {
+            const msg = JSON.parse(rawJson) as {
+              msg?: string;
+              success?: boolean;
+              title?: string;
+              output?: {
+                data?: unknown;
+                error?: string;
+                title?: string;
+              };
+            };
+            if (msg.msg === 'process_completed') {
+              if (msg.success && msg.output?.data !== undefined) {
+                return { completePayload: msg.output.data };
+              }
+              const errMsg =
+                msg.output?.error ||
+                msg.output?.title ||
+                msg.title ||
+                '';
+              const title = msg.output?.title || msg.title || '';
+              const combined =
+                errMsg && title && !errMsg.toLowerCase().includes(title.toLowerCase())
+                  ? `${title}: ${errMsg}`
+                  : errMsg || title || null;
+              return { errorDetail: combined };
+            }
+          } catch {
+            // ignore non-JSON heartbeat lines
+          }
+        }
+        return {};
+      };
+
       const callRes = await fetch(`${target.url}${apiPrefix}/call/${cleanFn}`, {
         method: 'POST',
         headers: authHeaders,
@@ -4226,7 +4346,8 @@ async function startServer() {
 
       if (!callRes.ok) {
         const errTxt = await callRes.text().catch(() => '');
-        throw new Error(errTxt || `Gradio devolvió estado ${callRes.status}.`);
+        const parsedErr = extractGradioErrorText(errTxt);
+        throw new Error(parsedErr || `Gradio devolvió estado ${callRes.status}.`);
       }
 
       const callData = (await callRes.json()) as { event_id?: string };
@@ -4248,7 +4369,8 @@ async function startServer() {
       const sseText = await sseRes.text();
       const events = sseText.split(/\r?\n\r?\n/);
       let completePayload: unknown = null;
-      let gradioError: string | null = null;
+      let hasGradioErrorEvent = false;
+      let gradioErrorDetail: string | null = null;
 
       for (const blk of events) {
         const lines = blk.split(/\r?\n/);
@@ -4257,15 +4379,26 @@ async function startServer() {
           .filter((l) => l.startsWith('data:'))
           .map((l) => l.slice(5).trim())
           .join('\n');
-        if (ev === 'error' && dt) {
-          gradioError = dt;
+        if (ev === 'error') {
+          hasGradioErrorEvent = true;
+          gradioErrorDetail = extractGradioErrorText(dt);
         } else if (ev === 'complete' && dt) {
           completePayload = JSON.parse(dt);
         }
       }
 
-      if (gradioError) {
-        throw new Error(`El Space de Gradio reportó un error: ${gradioError}`);
+      if (hasGradioErrorEvent && !gradioErrorDetail) {
+        const fallback = await tryGradioQueueFallback();
+        if (fallback.completePayload !== undefined) {
+          completePayload = fallback.completePayload;
+          hasGradioErrorEvent = false;
+        } else if (fallback.errorDetail) {
+          gradioErrorDetail = fallback.errorDetail;
+        }
+      }
+
+      if (hasGradioErrorEvent) {
+        throw new Error(formatGradioError(gradioErrorDetail));
       }
       if (!completePayload) {
         throw new Error('El Space finalizó sin emitir un resultado multimedia completo.');
@@ -6753,6 +6886,71 @@ async function startServer() {
       mcpOAuthTokens.delete(normalizeMcpServerKey(rawUrl));
     }
     res.json({ ok: true });
+  });
+
+  app.post('/api/mcp/translate', async (req, res) => {
+    const body = (req.body || {}) as { texts?: unknown };
+    const rawTexts = Array.isArray(body.texts)
+      ? body.texts
+          .filter((item): item is string => typeof item === 'string')
+          .slice(0, 30)
+          .map((s) => s.slice(0, 4000))
+      : [];
+
+    if (rawTexts.length === 0) {
+      res.json({ ok: true, translations: [] });
+      return;
+    }
+
+    try {
+      const ai = getGeminiClient();
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: JSON.stringify({ items: rawTexts }),
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction:
+            'Eres un traductor técnico especializado en MCP (Model Context Protocol) y APIs. ' +
+            'Recibes un objeto JSON {"items": string[]} con textos en inglés (descripciones de herramientas MCP, descripciones de parámetros o salidas de respuesta). ' +
+            'Devuelve un objeto JSON {"translations": string[]} con exactamente la misma cantidad de elementos y en el mismo orden, traducidos al español natural y preciso. ' +
+            'Reglas estrictas: ' +
+            '1) Conserva intactos los nombres técnicos entre comillas o snake_case (ej. project_id, module_id, list_references, generate_speech, seedance_2_0), URLs, rutas (/characters), MIME types y valores literales como true/false/null. ' +
+            '2) Si un elemento es un JSON válido con datos estructurados, conserva exactamente la estructura y las claves JSON intactas y traduce únicamente las cadenas narrativas/descriptivas legibles si aplica (manteniendo JSON válido). ' +
+            '3) Si un elemento ya está en español o es solo un código/ID, devuélvelo igual.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              translations: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: ['translations'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text || '{}').trim()) as {
+        translations?: unknown;
+      };
+      const translationsArr = Array.isArray(parsed.translations)
+        ? parsed.translations
+        : null;
+      const out = translationsArr
+        ? rawTexts.map((orig, idx) => {
+            const candidate = translationsArr[idx];
+            return typeof candidate === 'string' && candidate.trim()
+              ? candidate
+              : orig;
+          })
+        : rawTexts;
+
+      res.json({ ok: true, translations: out });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error traduciendo textos MCP.';
+      res.json({ ok: false, translations: rawTexts, error: msg });
+    }
   });
 
   app.post('/api/mcp/oauth/start', async (req, res) => {

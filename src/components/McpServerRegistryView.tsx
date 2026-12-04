@@ -19,9 +19,11 @@ import {
   MCP_SERVER_CATALOG,
   connectMcpServer,
   createMcpServerProfile,
+  getCachedSpanishText,
   isGoogleFlowMcpTarget,
   parseMcpCliCommand,
   startMcpOAuth,
+  translateMcpTextsToSpanish,
   validateMcpInputClient,
   type McpConnectResult,
   type McpToolDefinition,
@@ -98,10 +100,42 @@ export function McpServerRegistryView({
     Record<string, { serverUrl: string; resourceMetadataUrl?: string }>
   >({});
   const [startingOAuthKey, setStartingOAuthKey] = useState<string | null>(null);
+  const [mcpToolTranslations, setMcpToolTranslations] = useState<Record<string, string>>({});
   const pendingOAuthContextRef = useRef<{ kind: 'draft' } | { kind: 'saved'; serverId: string } | null>(
     null,
   );
   const autoCheckedIdsRef = useRef<Set<string>>(new Set());
+
+  const trDesc = useCallback(
+    (raw?: string) => {
+      const clean = (raw || '').trim();
+      if (!clean) return '';
+      return mcpToolTranslations[clean] || getCachedSpanishText(clean) || clean;
+    },
+    [mcpToolTranslations],
+  );
+
+  useEffect(() => {
+    const texts: string[] = [];
+    for (const srv of savedServers) {
+      if (!expandedToolsIds[srv.id]) continue;
+      const liveConn = liveConnections[srv.id];
+      const list = liveConn?.ok ? liveConn.tools : srv.lastTools || [];
+      for (const t of list.slice(0, 20)) {
+        if (t.description?.trim()) texts.push(t.description.trim());
+      }
+    }
+    if (texts.length === 0) return;
+    let cancelled = false;
+    void translateMcpTextsToSpanish(texts).then((map) => {
+      if (!cancelled && Object.keys(map).length > 0) {
+        setMcpToolTranslations((prev) => ({ ...prev, ...map }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [expandedToolsIds, liveConnections, savedServers]);
 
   const currentFingerprint = useMemo(
     () =>
@@ -722,7 +756,7 @@ export function McpServerRegistryView({
                 <span>Estado: Activo</span>
               </span>
               <span className="font-mono text-[11px] tabular-nums">
-                {validationResult.transportUsed} · {validationResult.tools.length} tool(s) ·{' '}
+                {validationResult.transportUsed} · {validationResult.tools.length} herramienta(s) ·{' '}
                 {validationResult.latencyMs} ms
               </span>
             </div>
@@ -1057,13 +1091,13 @@ export function McpServerRegistryView({
                                     </span>
                                     {typeof tool.paramCount === 'number' && (
                                       <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                                        {tool.paramCount} params
+                                        {tool.paramCount} parámetros
                                       </span>
                                     )}
                                   </div>
                                   {tool.description && (
                                     <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
-                                      {tool.description}
+                                      {trDesc(tool.description)}
                                     </p>
                                   )}
                                 </div>
