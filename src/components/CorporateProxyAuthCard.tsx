@@ -25,6 +25,7 @@ interface CorporateProxyAuthCardProps {
   ollamaProbe: OllamaProbeResult | null;
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
   onTestOllamaWithProxy: (proxyUrlOverride?: string) => void;
+  onRequireAuth?: (actionLabel: string) => boolean;
 }
 
 const SECRET_ENV_SUGGESTIONS = [
@@ -47,6 +48,7 @@ export function CorporateProxyAuthCard({
   ollamaProbe,
   onUpdateConfig,
   onTestOllamaWithProxy,
+  onRequireAuth,
 }: CorporateProxyAuthCardProps) {
   const [validatingProxy, setValidatingProxy] = useState(false);
   const [serverValidation, setServerValidation] = useState<{
@@ -108,6 +110,9 @@ export function CorporateProxyAuthCard({
   };
 
   const handleServerValidate = async () => {
+    if (onRequireAuth && !onRequireAuth('validar el proxy corporativo y las cabeceras')) {
+      return;
+    }
     if (liveUrlValidation.status === 'invalid' || hasInvalidHeader) return;
     setValidatingProxy(true);
     try {
@@ -494,6 +499,9 @@ export function CorporateProxyAuthCard({
           type="button"
           disabled={ollamaChecking || liveUrlValidation.status === 'invalid'}
           onClick={() => {
+            if (onRequireAuth && !onRequireAuth('probar la conexión con Ollama vía proxy')) {
+              return;
+            }
             onUpdateConfig({ proxyEnabled: true, ollamaProxyMode: 'inherit' });
             onTestOllamaWithProxy(proxyUrl);
           }}

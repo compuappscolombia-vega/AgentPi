@@ -41,6 +41,7 @@ interface WebAgentModalProps {
     importance?: number,
   ) => void;
   onSendSummaryToChat: (promptText: string) => void;
+  onRequireAuth?: (actionLabel: string) => boolean;
 }
 
 export function WebAgentModal({
@@ -50,6 +51,7 @@ export function WebAgentModal({
   onClose,
   onSaveMemory,
   onSendSummaryToChat,
+  onRequireAuth,
 }: WebAgentModalProps) {
   const [tab, setTab] = useState<'research' | 'integrate'>('research');
 
@@ -78,6 +80,7 @@ export function WebAgentModal({
 
   const handleWebSearch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (onRequireAuth && !onRequireAuth('buscar información en internet')) return;
     const q = searchQuery.trim();
     if (!q || searching) return;
     setSearching(true);
@@ -96,6 +99,7 @@ export function WebAgentModal({
   };
 
   const handleBrowseUrl = async (targetUrl: string) => {
+    if (onRequireAuth && !onRequireAuth('navegar y extraer documentación de una URL')) return;
     const clean = targetUrl.trim();
     if (!clean || browsing) return;
     setUrlToBrowse(clean);
@@ -127,6 +131,7 @@ export function WebAgentModal({
 
   const handleExecuteIntegrationFromDocs = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (onRequireAuth && !onRequireAuth('ejecutar una integración HTTP con documentación')) return;
     if (runningIntegration) return;
 
     const cleanDocUrl = docUrl.trim();
@@ -455,6 +460,7 @@ export function WebAgentModal({
                       <button
                         type="button"
                         onClick={() => {
+                          if (onRequireAuth && !onRequireAuth('guardar hallazgos web en memoria')) return;
                           onSaveMemory(
                             `[Web] ${browsedPage.title}: ${browsedPage.textContent.slice(0, 100)}`,
                             'conocimiento',
@@ -482,6 +488,7 @@ export function WebAgentModal({
                       <button
                         type="button"
                         onClick={() => {
+                          if (onRequireAuth && !onRequireAuth('enviar investigación web al chat')) return;
                           onSendSummaryToChat(
                             `Analiza y profundiza sobre lo investigado en ${browsedPage.finalUrl}:\n\n${browsedPage.textContent.slice(0, 2400)}`,
                           );

@@ -1,3 +1,4 @@
+import { apiFetch } from './activeUserSession';
 import type { ProxyAuthHeader } from '../types/pi';
 
 export interface ProxyUrlValidationResult {
@@ -207,7 +208,7 @@ export async function validateProxyOnServer(params: {
   unresolvedSecrets?: string[];
   message: string;
 }> {
-  const res = await fetch('/api/proxy/validate', {
+  const res = await apiFetch('/api/proxy/validate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

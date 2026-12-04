@@ -7,10 +7,15 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  KeyRound,
   Layers,
+  Lock,
   Mic,
+  Monitor,
+  Plug,
   Server,
   Shield,
+  Sparkles,
 } from 'lucide-react';
 import { generatePiManualPdf, PI_ASSETS } from '../lib/pdfManualGenerator';
 
@@ -77,15 +82,15 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
           <div className="max-w-2xl">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
               <BookOpen className="h-3.5 w-3.5" />
-              <span>Documentación oficial actualizada</span>
+              <span>Documentación oficial ilustrada</span>
               <span aria-hidden="true">·</span>
               <span>Pi Agent</span>
             </div>
             <h1 className="mt-2 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
-              Manual de instrucciones y uso de Pi Agent
+              Manual completo de configuración, privacidad y uso de Pi Agent
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-              Guía completa de la interfaz adaptativa por rol, análisis multimodal (imágenes, PDF, TXT y CSV), motores Gemini / Ollama / Proxy, exportación a Markdown, memoria de auto-aprendizaje y redundancia selectiva en Cloud Firestore.
+              Aprende paso a paso cómo registrarte, parametrizar tu bóveda privada de API keys, conectar N webservices aislados (Groq, Ollama, OpenAI-Compat, Proxy), configurar tus servidores MCP / Frameo personales y aprovechar los 8 temas neón y carriles multi-rol.
             </p>
           </div>
 
@@ -93,7 +98,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
             type="button"
             disabled={downloading}
             onClick={handleDownloadPdf}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+            className="pi-neon-subtle inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
           >
             {downloadedOnce && !downloading ? (
               <CheckCircle2 className="h-4 w-4 text-emerald-400" />
@@ -101,7 +106,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               <Download className="h-4 w-4" />
             )}
             <span>
-              {downloading ? 'Generando PDF ilustrado...' : 'Descargar manual en PDF'}
+              {downloading ? 'Generando PDF de 8 páginas...' : 'Descargar manual en PDF'}
             </span>
           </button>
         </div>
@@ -120,7 +125,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
                 Identidad Pi Agent (π)
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Emblema arquitectónico en titanio cepillado y cristal zafiro que simboliza precisión matemática y adaptabilidad continua.
+                Emblema arquitectónico con soporte para logotipo personalizado en tiempo real desde el Panel de Control.
               </p>
             </div>
           </div>
@@ -134,13 +139,152 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
             />
             <div className="mt-4">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Interfaz adaptable por rol y panel personalizable
+                Interfaz adaptable por rol y 8 temas con borde gradient neón palpitante
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Al asignar un rol, Pi transforma la retícula del lienzo, el color de acento y sus instrucciones. En el panel derecho puedes alternar entre Control, Ollama Local y Proxy/Webservices, además de reordenar u ocultar módulos.
+                Alterna entre Claro, Oscuro, Papel Cálido, Bosque Sereno, Ártico Nord, Menta Neón, Aurora Violeta y Sakura Neón. Cada panel integra bordes gradient neón animados sin alterar la ergonomía del flujo de trabajo.
               </p>
             </div>
           </div>
+        </section>
+
+        {/* Quick Setup Roadmap for New Users */}
+        <section className="pi-neon-card rounded-xl p-6 space-y-5">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-emerald-500" />
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+              Cómo parametrizar Pi Agent desde cero (guía para usuarios nuevos)
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <Lock className="h-3.5 w-3.5 text-amber-500" />
+                <span>Paso 1 · Inicia sesión o regístrate en Perfil</span>
+              </div>
+              <p>
+                Puedes navegar libremente por la plataforma como visitante, pero al intentar enviar un mensaje, probar un motor o conectar un servidor MCP el sistema te redirigirá automáticamente a <strong>Perfil</strong>. Cada usuario nuevo arranca limpio, sin heredar conexiones ni llaves de nadie más.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <KeyRound className="h-3.5 w-3.5 text-emerald-500" />
+                <span>Paso 2 · Guarda tus API keys en tu Bóveda privada</span>
+              </div>
+              <p>
+                Abre el <strong>Panel de Control → Llaves</strong> y registra tus claves (<span className="font-mono">GEMINI_API_KEY</span>, <span className="font-mono">GROQ_API_KEY</span>, <span className="font-mono">OPENAI_API_KEY</span>, <span className="font-mono">FRAMEO_API_KEY</span>, etc.). Se cifran localmente con AES-256-GCM o DPAPI/Keychain exclusivamente bajo tu <span className="font-mono">user_id</span>.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <Server className="h-3.5 w-3.5 text-sky-500" />
+                <span>Paso 3 · Parametriza N Webservices u Ollama Local</span>
+              </div>
+              <p>
+                En <strong>Panel de Control → Proxy & Webservices</strong> configura cada API y pulsa <em>Guardar como nuevo conector</em>. Todos permanecen aislados (URL, modelo, cabeceras, proxy y llave propios) sin sobrescribirse ni mezclarse.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <Plug className="h-3.5 w-3.5 text-fuchsia-500" />
+                <span>Paso 4 · Conecta Frameo y tus servidores MCP privados</span>
+              </div>
+              <p>
+                En <strong>Estudio → Servidores MCP</strong> añade Frameo, <span className="font-mono">gflow-cli</span> o cualquier servidor HTTP/SSE/STDIO. Tus servidores MCP y tokens OAuth son privados de tu sesión, con formularios traducidos al español y botones para copiar o descargar el JSON de respuesta.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Architecture Diagrams Showcase (4 Visual Diagrams) */}
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <article className="pi-neon-card rounded-xl p-5 space-y-4">
+            <ResilientPhoto
+              src={PI_ASSETS.loginVault}
+              alt="Diagrama de login obligatorio para ejecución y bóveda cifrada aislada por usuario"
+              fallbackTitle="Login y Bóveda Privada por Usuario"
+              aspectClass="aspect-video"
+            />
+            <div>
+              <div className="flex items-center gap-2 text-xs font-medium text-amber-600 dark:text-amber-400">
+                <Lock className="h-3.5 w-3.5" />
+                <span>Acceso controlado y privacidad total</span>
+              </div>
+              <h3 className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                01. Login automático al ejecutar y bóveda cifrada por cuenta
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Explorar vistas es público, pero cualquier ejecución (chat, voz, webservice, media o MCP) exige sesión iniciada y redirige a Perfil. Ningún secreto se sincroniza con Firestore ni se comparte entre cuentas registradas.
+              </p>
+            </div>
+          </article>
+
+          <article className="pi-neon-card rounded-xl p-5 space-y-4">
+            <ResilientPhoto
+              src={PI_ASSETS.webservicesApis}
+              alt="Diagrama de parametrización N-APIs independientes, Groq, Ollama y Proxy"
+              fallbackTitle="Parametrización N-APIs y Selectores"
+              aspectClass="aspect-video"
+            />
+            <div>
+              <div className="flex items-center gap-2 text-xs font-medium text-sky-600 dark:text-sky-400">
+                <Server className="h-3.5 w-3.5" />
+                <span>Conectores aislados sin mezcla</span>
+              </div>
+              <h3 className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                02. N-APIs Webservice, Groq, Ollama y Proxy Corporativo
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Guarda múltiples conectores webservice sin alterar los existentes. Cuando integras <span className="font-mono">GROQ_API_KEY</span> o cualquier proveedor OpenAI-Compat, el selector de modelos del chat lo detecta y habilita automáticamente.
+              </p>
+            </div>
+          </article>
+
+          <article className="pi-neon-card rounded-xl p-5 space-y-4">
+            <ResilientPhoto
+              src={PI_ASSETS.mcpFrameo}
+              alt="Diagrama de conexiones Frameo, gflow-cli y servidores MCP privados en español"
+              fallbackTitle="Frameo y MCP Privados en Español"
+              aspectClass="aspect-video"
+            />
+            <div>
+              <div className="flex items-center gap-2 text-xs font-medium text-fuchsia-600 dark:text-fuchsia-400">
+                <Plug className="h-3.5 w-3.5" />
+                <span>MCP privado · Español · Copiar y descargar</span>
+              </div>
+              <h3 className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                03. Frameo, gflow-cli y Servidores MCP privados
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Configura herramientas MCP en modo formulario o JSON con traducciones al español, OAuth privado por usuario y botones integrados para copiar al portapapeles o descargar la respuesta completa en <span className="font-mono">.json</span>.
+              </p>
+            </div>
+          </article>
+
+          <article className="pi-neon-card rounded-xl p-5 space-y-4">
+            <ResilientPhoto
+              src={PI_ASSETS.desktopIsolation}
+              alt="Diagrama de escritorio Windows .exe, instalador .bat y carriles multi-rol aislados"
+              fallbackTitle="App Windows (.exe) y Carriles Multi-Rol"
+              aspectClass="aspect-video"
+            />
+            <div>
+              <div className="flex items-center gap-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                <Monitor className="h-3.5 w-3.5" />
+                <span>Electron Windows + 5 carriles por sesión</span>
+              </div>
+              <h3 className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-white">
+                04. Instalador Windows (.bat / .exe) y actualización segura
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Genera el ejecutable nativo con el script <span className="font-mono">compilar_piagent_win.bat</span> en Windows, conserva tus sesiones multi-rol aisladas y actualiza Pi Agent desde el repositorio sin perder tu bóveda cifrada.
+              </p>
+            </div>
+          </article>
         </section>
 
         {/* Core Functions Visual Cards */}
@@ -158,10 +302,10 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
                 <span>Categorías y redundancia configurable</span>
               </div>
               <h3 className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-white">
-                Memoria de auto-aprendizaje
+                Memoria de auto-aprendizaje privada
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Pi clasifica automáticamente recuerdos en Preferencias, Conocimiento, Técnico, Proyectos y Adaptación, reforzando patrones repetidos. Desde Perfil puedes elegir qué categorías sincronizar siempre con Cloud Firestore.
+                Pi clasifica automáticamente recuerdos dentro de tu cuenta en Preferencias, Conocimiento, Técnico, Proyectos y Adaptación. Desde Perfil puedes elegir qué categorías sincronizar siempre con Cloud Firestore.
               </p>
             </div>
           </article>
@@ -182,13 +326,13 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
                 Comandos de voz e indicador emocional
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Pulsa Voz para dictar con latencia mínima en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés. Cada mensaje incluye además un indicador visual de tono (Positivo, Analítico, Cercano, Urgente, Crítico o Neutral).
+                Pulsa el micrófono (con sesión activa) para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés. Cada mensaje incluye además un indicador visual de tono y lectura automática opcional.
               </p>
             </div>
           </article>
         </section>
 
-        {/* Latest Capabilities Grid: Multimodal, Ollama/Proxy, Cloud Persistence, Markdown */}
+        {/* Latest Capabilities Grid */}
         <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
@@ -199,111 +343,66 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               Lectura de imágenes, PDF, TXT y CSV + Exportación Markdown
             </h3>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Adjunta o arrastra imágenes, documentos PDF, archivos de texto (.txt) y tablas CSV al compositor para que Pi los analice con vista previa interactiva. Desde la barra lateral puedes exportar cualquier sesión completa a un archivo <span className="font-mono">.md</span> con toda la metadata del rol.
-            </p>
-          </div>
-
-          <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
-              <Server className="h-4 w-4" />
-              <span>Ollama, Proxy Corporativo y Webservices</span>
-            </div>
-            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Detección de modelos, Bearer API Key y Proxy
-            </h3>
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Prueba tu servidor Ollama local, detecta modelos vía <span className="font-mono">/api/tags</span>, cámbialos dinámicamente y monitorea el punto de estado en vivo cada 10s (verde, rojo, naranja). Incluye soporte <span className="font-mono">OLLAMA_API_KEY</span>, proxy corporativo y webservices (LM Studio, OpenWebUI, OpenAI-Compat, REST).
+              Adjunta o arrastra imágenes, documentos PDF, archivos de texto (.txt) y tablas CSV al compositor para inspeccionarlos en detalle. Exporta cualquier sesión completa a <span className="font-mono">.md</span> desde la barra lateral.
             </p>
           </div>
 
           <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
               <Activity className="h-4 w-4" />
-              <span>Telemetría de Sesión</span>
+              <span>Telemetría y Latencia</span>
             </div>
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Gráfico de latencia en tiempo real (ms)
             </h3>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Visualiza en el Panel de Control la latencia promedio y la evolución por respuesta (ms) durante la sesión activa para comparar la velocidad entre Gemini, Ollama Local y servicios externos.
+              Visualiza en el Panel de Control la latencia promedio y evolución por respuesta (ms) durante la sesión activa para comparar la velocidad entre Gemini, Groq, Ollama Local y servicios externos.
             </p>
           </div>
 
           <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
               <Cloud className="h-4 w-4" />
-              <span>Perfil y Persistencia de Datos</span>
+              <span>Perfil y Redundancia Cloud</span>
             </div>
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Redundancia selectiva en Cloud Firestore y Bóveda AES-256-GCM
+              Cloud Firestore selectivo y Bóveda AES-256-GCM
             </h3>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Inicia sesión con Google para respaldar sesiones y elige en <strong className="font-medium">Persistencia de Datos</strong> qué categorías de memoria (ej. Preferencias, Conocimiento, Técnico) sincronizar siempre con Cloud Firestore, manteniendo cifrado AES-256-GCM y respaldo JSON local.
+              Inicia sesión con Google para sincronizar sesiones, roles, memoria y parámetros de interfaz en Cloud Firestore (nunca API keys ni tokens), o bloquea tu cuenta localmente con frase de paso AES-256-GCM.
+            </p>
+          </div>
+
+          <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
+              <FileText className="h-4 w-4" />
+              <span>Productividad por Comandos</span>
+            </div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Atajos rápidos en el chat
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Usa <span className="font-mono text-slate-900 dark:text-white">/rol [nombre]</span> para abrir o cambiar un carril independiente (máx. 5), <span className="font-mono text-slate-900 dark:text-white">/memoria [dato]</span> para fijar un recuerdo o <span className="font-mono text-slate-900 dark:text-white">/limpiar</span> para reiniciar la vista.
             </p>
           </div>
         </section>
 
-        {/* Step-by-Step Operational Guide */}
-        <section className="pi-neon-surface rounded-xl p-6 space-y-6">
-          <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-slate-500" />
-            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-              Guía paso a paso de operación
-            </h2>
+        {/* Footer PDF CTA */}
+        <section className="pi-neon-surface rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <Shield className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>
+              El manual PDF de 8 páginas se genera localmente en tu navegador con los 4 diagramas de arquitectura e identidad visual incluidos.
+            </span>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            <div className="space-y-2">
-              <h3 className="font-semibold text-slate-900 dark:text-white">
-                01. Asignar hasta 5 roles independientes por sesión
-              </h3>
-              <p>
-                En la barra superior del chat puedes añadir hasta 5 roles distintos (predefinidos o creados al instante). Cada rol mantiene su propio historial aislado para que Pi nunca mezcle contextos entre ellos.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <h3 className="font-semibold text-slate-900 dark:text-white">
-                02. Analizar archivos y exportar conversaciones
-              </h3>
-              <p>
-                Adjunta imágenes, PDF, TXT o CSV desde el compositor y haz clic sobre ellos para inspeccionarlos en detalle. Cuando necesites archivar una sesión, pulsa «Exportar chat (.md)» en la barra lateral.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <h3 className="font-semibold text-slate-900 dark:text-white">
-                03. Configurar Ollama, Proxy y Redundancia Cloud
-              </h3>
-              <p>
-                En modo gratuito usa <span className="font-mono">GEMINI_API_KEY</span> o Ollama Local; con API de pago amplías cuota manteniendo persistencia total. En Perfil → Persistencia de Datos define qué categorías respaldar en Cloud Firestore.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <h3 className="font-semibold text-slate-900 dark:text-white">
-                04. Comandos rápidos de productividad
-              </h3>
-              <p>
-                Escribe <span className="font-mono text-slate-900 dark:text-white">/rol [nombre]</span> para cambiar o crear un rol al instante, <span className="font-mono text-slate-900 dark:text-white">/memoria [dato]</span> para fijar un recuerdo o <span className="font-mono text-slate-900 dark:text-white">/limpiar</span> para reiniciar la vista.
-              </p>
-            </div>
-          </div>
-
-          <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-4 dark:border-slate-800">
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <Shield className="h-3.5 w-3.5 text-emerald-600" />
-              <span>El manual PDF de 6 páginas se genera localmente en tu navegador con todas las ilustraciones incluidas.</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={downloading}
-              className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-400"
-            >
-              {downloading ? 'Generando...' : 'Descargar Manual_Agent.pdf'}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={downloading}
+            className="text-xs font-semibold text-blue-700 hover:underline dark:text-blue-400"
+          >
+            {downloading ? 'Generando...' : 'Descargar Manual_Agent.pdf'}
+          </button>
         </section>
       </div>
     </div>

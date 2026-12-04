@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { BookOpen, KeyRound, Plug, Server, ShieldCheck, X } from 'lucide-react';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
 import { ManualView } from './components/ManualView';
@@ -57,10 +58,16 @@ import {
   retrieveRelevantMemories,
 } from './lib/memoryEngine';
 import {
+  createAllDefaultConnectorProfiles,
   getEffectiveChatConnector,
   getEffectiveOllamaConfig,
   resolveConnectorNetworkConfig,
 } from './lib/connectorIsolation';
+import {
+  apiFetch,
+  clearActiveUserSessionScope,
+  setActiveUserSessionScope,
+} from './lib/activeUserSession';
 import {
   extractOllamaMemories,
   normalizeOllamaUrl,
@@ -159,6 +166,21 @@ export default function App() {
   const [activeUser, setActiveUser] = useState<UserProfile | null>(() =>
     getActiveProfile(),
   );
+  const initialScopeAppliedRef = useRef(false);
+  if (!initialScopeAppliedRef.current) {
+    initialScopeAppliedRef.current = true;
+    if (activeUser?.id) {
+      void setActiveUserSessionScope(activeUser.id);
+    } else {
+      clearActiveUserSessionScope();
+    }
+  }
+
+  const [authGateReason, setAuthGateReason] = useState<string | null>(null);
+  const [authGateModalReason, setAuthGateModalReason] = useState<string | null>(
+    null,
+  );
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(false);
 
   const [activeView, setActiveView] = useState<WorkspaceView>('chat');
   const [roles, setRoles] = useState<AgentRole[]>(DEFAULT_ROLES);
@@ -217,6 +239,62 @@ export default function App() {
     attachments?: ChatAttachment[];
   } | null>(null);
   const scopeId = activeUser?.id ?? null;
+
+  const requireAuthForAction = useCallback(
+    (actionLabel: string): boolean => {
+      if (activeUser) return true;
+      const reason = `Debes iniciar sesión o registrarte para ${actionLabel}. Tus conexiones, API keys y servidores MCP son estrictamente privados.`;
+      setAuthGateReason(reason);
+      setAuthGateModalReason(reason);
+      setActiveView('profile');
+      setMobilePanelOpen(false);
+      setWebAgentModalOpen(false);
+      return false;
+    },
+    [activeUser],
+  );
+
+  useEffect(() => {
+    const onAuthRequired = (event: Event) => {
+      if (activeUser) return;
+      const custom = event as CustomEvent<{ message?: string }>;
+      const reason =
+        custom.detail?.message ||
+        'Debes iniciar sesión o registrarte para ejecutar acciones o conectar servicios en PiAgent.';
+      setAuthGateReason(reason);
+      setAuthGateModalReason(reason);
+      setActiveView('profile');
+      setMobilePanelOpen(false);
+      setWebAgentModalOpen(false);
+    };
+    window.addEventListener('pi:auth-required', onAuthRequired);
+    return () => window.removeEventListener('pi:auth-required', onAuthRequired);
+  }, [activeUser]);
+
+  useEffect(() => {
+    if (!activeUser?.id) {
+      setOnboardingDismissed(false);
+      return;
+    }
+    try {
+      setOnboardingDismissed(
+        localStorage.getItem(`pi_onboarding_dismissed_${activeUser.id}`) === '1',
+      );
+    } catch {
+      setOnboardingDismissed(false);
+    }
+  }, [activeUser?.id]);
+
+  const handleDismissOnboarding = useCallback(() => {
+    setOnboardingDismissed(true);
+    if (activeUser?.id) {
+      try {
+        localStorage.setItem(`pi_onboarding_dismissed_${activeUser.id}`, '1');
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  }, [activeUser?.id]);
 
   const hydrateVaultForScope = useCallback(
     async (
@@ -342,6 +420,7 @@ export default function App() {
         setCloudSyncStatus('syncing');
         setCloudSyncError(null);
         try {
+          await setActiveUserSessionScope(firebaseUser.uid);
           const cloudReady = await ensureFirestoreNetworkReady();
           if (!cloudReady) {
             throw new Error('the client is offline');
@@ -379,6 +458,8 @@ export default function App() {
           seedCloudTrack(profile, finalSnap);
           setIsLocked(false);
           setActiveUser(profile);
+          setAuthGateReason(null);
+          setAuthGateModalReason(null);
           setRoles(loadedRoles);
           setActiveRoleId(finalSnap.activeRoleId);
           setMemories(finalSnap.memories || []);
@@ -390,6 +471,7 @@ export default function App() {
           setStreamError(null);
           setCloudSyncStatus('synced');
           await savePlainSnapshot(finalSnap, profile.id);
+          window.dispatchEvent(new CustomEvent('pi:auth-changed'));
         } catch (err) {
           if (!active) return;
           setCloudSyncStatus('error');
@@ -401,10 +483,12 @@ export default function App() {
           );
           if (firstAuthResolution) {
             const initialUser = getActiveProfile();
+            await setActiveUserSessionScope(initialUser?.id ?? null);
             await hydrateVaultForScope(
               initialUser?.id ?? null,
               initialUser?.preferredTheme,
             );
+            window.dispatchEvent(new CustomEvent('pi:auth-changed'));
           }
         } finally {
           firstAuthResolution = false;
@@ -423,11 +507,13 @@ export default function App() {
         try {
           const initialUser = getActiveProfile();
           if (active) {
+            await setActiveUserSessionScope(initialUser?.id ?? null);
             setActiveUser(initialUser);
             await hydrateVaultForScope(
               initialUser?.id ?? null,
               initialUser?.preferredTheme,
             );
+            window.dispatchEvent(new CustomEvent('pi:auth-changed'));
           }
         } finally {
           if (active) setBooting(false);
@@ -779,8 +865,12 @@ export default function App() {
           await savePlainSnapshot(buildSnapshot(), scopeId);
         }
         const profile = await loginLocalAccount(input);
+        await setActiveUserSessionScope(profile.id);
         await hydrateVaultForScope(profile.id, profile.preferredTheme);
         setActiveUser(profile);
+        setAuthGateReason(null);
+        setAuthGateModalReason(null);
+        window.dispatchEvent(new CustomEvent('pi:auth-changed'));
       } finally {
         isSwitchingScopeRef.current = false;
         setIsSwitchingScope(false);
@@ -814,19 +904,35 @@ export default function App() {
         });
 
         if (input.migrateGuestData) {
+          // Only copy conversation text and custom roles; never carry over connectors, MCP servers, headers or keys
           const migrated: PiLocalSnapshot = {
             ...currentSnapshot,
             exportedAt: Date.now(),
+            memories: [],
             config: {
-              ...currentSnapshot.config,
+              ...DEFAULT_CONFIG,
               theme: input.preferredTheme,
+              responseStyle: currentSnapshot.config.responseStyle,
+              reasoningMode: currentSnapshot.config.reasoningMode,
+              voiceLanguage: currentSnapshot.config.voiceLanguage,
+              voiceRate: currentSnapshot.config.voiceRate,
+              autoSpeakReplies: currentSnapshot.config.autoSpeakReplies,
+              continuousVoiceMode: currentSnapshot.config.continuousVoiceMode,
+              controlPanelOpen: currentSnapshot.config.controlPanelOpen,
+              widgetOrder: currentSnapshot.config.widgetOrder,
+              visibleWidgets: currentSnapshot.config.visibleWidgets,
+              connectorProfilesByKey: createAllDefaultConnectorProfiles(),
             },
           };
           await savePlainSnapshot(migrated, profile.id);
         }
 
+        await setActiveUserSessionScope(profile.id);
         await hydrateVaultForScope(profile.id, input.preferredTheme);
         setActiveUser(profile);
+        setAuthGateReason(null);
+        setAuthGateModalReason(null);
+        window.dispatchEvent(new CustomEvent('pi:auth-changed'));
       } finally {
         isSwitchingScopeRef.current = false;
         setIsSwitchingScope(false);
@@ -870,8 +976,18 @@ export default function App() {
       } else {
         logoutLocalAccount();
       }
+      clearActiveUserSessionScope();
       await hydrateVaultForScope(null);
       setActiveUser(null);
+      setMediaGallery([]);
+      setWebSteps([]);
+      setStudioChatAttachment(null);
+      setLastUsedMemories([]);
+      setStreamError(null);
+      lastFailedPromptRef.current = null;
+      setAuthGateReason(null);
+      setAuthGateModalReason(null);
+      window.dispatchEvent(new CustomEvent('pi:auth-changed'));
     } finally {
       isSwitchingScopeRef.current = false;
       setIsSwitchingScope(false);
@@ -1124,6 +1240,9 @@ export default function App() {
       const text = rawText.trim();
       const hasAttachments = Boolean(attachments && attachments.length > 0);
       if ((!text && !hasAttachments) || isStreaming) return;
+      if (!requireAuthForAction('enviar mensajes o ejecutar trabajos con PiAgent')) {
+        return;
+      }
 
       // Check instant local commands first (zero latency, zero API cost)
       const localCmd = !hasAttachments ? parseLocalCommand(text) : null;
@@ -1773,7 +1892,7 @@ export default function App() {
           });
           modelUsed = result.model;
         } else {
-          const response = await fetch('/api/pi/stream', {
+          const response = await apiFetch('/api/pi/stream', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
@@ -1962,7 +2081,7 @@ export default function App() {
               roleTitle: activeRole.title,
             }).then(applyLearnedMemories);
           } else if (!useWebservice) {
-            void fetch('/api/pi/extract-memory', {
+            void apiFetch('/api/pi/extract-memory', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -2019,6 +2138,7 @@ export default function App() {
       config,
       isStreaming,
       memories,
+      requireAuthForAction,
       voice,
     ],
   );
@@ -2028,6 +2148,7 @@ export default function App() {
   }, [handleSendMessage]);
 
   const handleRetryLastMessage = useCallback(() => {
+    if (!requireAuthForAction('reintentar el envío en el chat')) return;
     const failed = lastFailedPromptRef.current;
     if (!failed || isStreaming) return;
     lastFailedPromptRef.current = null;
@@ -2044,7 +2165,7 @@ export default function App() {
     window.setTimeout(() => {
       void handleSendMessage(failed.text, failed.mode, failed.attachments);
     }, 20);
-  }, [handleSendMessage, isStreaming]);
+  }, [handleSendMessage, isStreaming, requireAuthForAction]);
 
   const handleExportActiveMarkdown = useCallback(() => {
     if (!activeSession) return;
@@ -2201,53 +2322,147 @@ export default function App() {
         <main className="flex min-w-0 flex-1 overflow-hidden">
           {activeView === 'chat' && (
             <>
-              <ChatWorkspace
-                messages={activeSession.messages}
-                activeRole={activeRole}
-                sessionRoleIds={activeSession.roleIds || [activeSession.roleId]}
-                allRoles={roles}
-                config={config}
-                isStreaming={isStreaming}
-                streamError={streamError}
-                roleLimitNotice={roleLimitNotice}
-                learnedNotice={learnedNotice}
-                isListening={voice.isListening}
-                isTranscribingFallback={voice.isTranscribingFallback}
-                interimTranscript={voice.interimTranscript}
-                isSpeaking={voice.isSpeaking}
-                speakingMessageId={voice.speakingMessageId}
-                voiceError={voice.voiceError}
-                audioLevels={voice.audioLevels}
-                voiceDraft={voiceDraft}
-                onSendMessage={handleSendMessage}
-                onRetryLastMessage={handleRetryLastMessage}
-                onStopStreaming={handleStopStreaming}
-                onAssignQuickRole={assignQuickRole}
-                onSelectRoleId={selectOrAddSessionRole}
-                onRemoveSessionRole={removeSessionRole}
-                onReplaceEmptySessionRole={replaceEmptySessionRole}
-                onStartNewSessionWithRole={(roleId) => handleNewSession(roleId)}
-                onSaveMessageToMemory={(content) =>
-                  addManualMemory(content.slice(0, 180), 'conocimiento', 4)
-                }
-                onToggleListening={voice.toggleListening}
-                onSpeakMessage={voice.speakText}
-                onStopSpeaking={voice.stopSpeaking}
-                onUpdateConfig={updateConfig}
-                onToggleControlPanel={() => {
-                  if (window.innerWidth < 1024) {
-                    setMobilePanelOpen((v) => !v);
-                  } else {
-                    updateConfig({ controlPanelOpen: !config.controlPanelOpen });
-                  }
-                }}
-                onOpenMobileSessions={() => setMobileSessionsOpen(true)}
-                injectedAttachment={studioChatAttachment}
-                onOpenMediaStudio={() => setActiveView('media')}
-                logoSrc={activeLogoSrc}
-                webSteps={webSteps}
-                onOpenWebAgentModal={() => setWebAgentModalOpen(true)}
-              />
+              <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                {activeUser &&
+                  !onboardingDismissed &&
+                  (config.savedMcpServers?.length || 0) === 0 &&
+                  (config.savedConnectors?.length || 0) === 0 &&
+                  (config.savedMediaConnectors?.length || 0) === 0 && (
+                    <div className="shrink-0 border-b border-slate-200 bg-slate-50/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/70">
+                      <div className="pi-neon-card mx-auto max-w-4xl rounded-xl px-4 py-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                              ¡Bienvenido a tu espacio privado, {activeUser.name}! Parametriza PiAgent en 4 pasos:
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                              Tus llaves, conectores webservice, servidores MCP y Frameo son 100% privados y aislados para tu usuario.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleDismissOnboarding}
+                            title="Ocultar guía rápida"
+                            className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateConfig({ controlPanelOpen: true });
+                              if (window.innerWidth < 1024) setMobilePanelOpen(true);
+                            }}
+                            className="pi-neon-subtle flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] transition-opacity hover:opacity-90"
+                          >
+                            <KeyRound className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                            <span className="min-w-0">
+                              <strong className="block truncate text-slate-900 dark:text-white">1. Bóveda de Llaves</strong>
+                              <span className="block truncate text-slate-500 dark:text-slate-400">Registra API keys privadas</span>
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateConfig({ controlPanelOpen: true });
+                              if (window.innerWidth < 1024) setMobilePanelOpen(true);
+                            }}
+                            className="pi-neon-subtle flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] transition-opacity hover:opacity-90"
+                          >
+                            <Server className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                            <span className="min-w-0">
+                              <strong className="block truncate text-slate-900 dark:text-white">2. Webservices / Ollama</strong>
+                              <span className="block truncate text-slate-500 dark:text-slate-400">Agrega N conectores aislados</span>
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveView('media')}
+                            className="pi-neon-subtle flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] transition-opacity hover:opacity-90"
+                          >
+                            <Plug className="h-3.5 w-3.5 shrink-0 text-fuchsia-500" />
+                            <span className="min-w-0">
+                              <strong className="block truncate text-slate-900 dark:text-white">3. Frameo & MCP privados</strong>
+                              <span className="block truncate text-slate-500 dark:text-slate-400">Configura MCP y OAuth</span>
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveView('manual')}
+                            className="pi-neon-subtle flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] transition-opacity hover:opacity-90"
+                          >
+                            <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                            <span className="min-w-0">
+                              <strong className="block truncate text-slate-900 dark:text-white">4. Manual ilustrado</strong>
+                              <span className="block truncate text-slate-500 dark:text-slate-400">Guía visual y PDF completo</span>
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  <ChatWorkspace
+                    messages={activeSession.messages}
+                    activeRole={activeRole}
+                    sessionRoleIds={activeSession.roleIds || [activeSession.roleId]}
+                    allRoles={roles}
+                    config={config}
+                    isStreaming={isStreaming}
+                    streamError={streamError}
+                    roleLimitNotice={roleLimitNotice}
+                    learnedNotice={learnedNotice}
+                    isListening={voice.isListening}
+                    isTranscribingFallback={voice.isTranscribingFallback}
+                    interimTranscript={voice.interimTranscript}
+                    isSpeaking={voice.isSpeaking}
+                    speakingMessageId={voice.speakingMessageId}
+                    voiceError={voice.voiceError}
+                    audioLevels={voice.audioLevels}
+                    voiceDraft={voiceDraft}
+                    onSendMessage={handleSendMessage}
+                    onRetryLastMessage={handleRetryLastMessage}
+                    onStopStreaming={handleStopStreaming}
+                    onAssignQuickRole={assignQuickRole}
+                    onSelectRoleId={selectOrAddSessionRole}
+                    onRemoveSessionRole={removeSessionRole}
+                    onReplaceEmptySessionRole={replaceEmptySessionRole}
+                    onStartNewSessionWithRole={(roleId) => handleNewSession(roleId)}
+                    onSaveMessageToMemory={(content) =>
+                      addManualMemory(content.slice(0, 180), 'conocimiento', 4)
+                    }
+                    onToggleListening={() => {
+                      if (!requireAuthForAction('usar el micrófono y transcripción de voz')) {
+                        return;
+                      }
+                      voice.toggleListening();
+                    }}
+                    onSpeakMessage={voice.speakText}
+                    onStopSpeaking={voice.stopSpeaking}
+                    onUpdateConfig={updateConfig}
+                    onToggleControlPanel={() => {
+                      if (window.innerWidth < 1024) {
+                        setMobilePanelOpen((v) => !v);
+                      } else {
+                        updateConfig({ controlPanelOpen: !config.controlPanelOpen });
+                      }
+                    }}
+                    onOpenMobileSessions={() => setMobileSessionsOpen(true)}
+                    injectedAttachment={studioChatAttachment}
+                    onOpenMediaStudio={() => setActiveView('media')}
+                    logoSrc={activeLogoSrc}
+                    webSteps={webSteps}
+                    onOpenWebAgentModal={() => setWebAgentModalOpen(true)}
+                  />
+                </div>
+              </div>
 
               {config.controlPanelOpen && (
                 <div className="hidden lg:block w-80 xl:w-[340px] shrink-0 border-l border-slate-200 dark:border-slate-800">
@@ -2257,6 +2472,9 @@ export default function App() {
                     lastUsedMemories={lastUsedMemories}
                     sessionMessages={activeSession.messages}
                     isStreaming={isStreaming}
+                    isAuthenticated={Boolean(activeUser)}
+                    activeUserName={activeUser?.name}
+                    onRequireAuth={requireAuthForAction}
                     onUpdateConfig={updateConfig}
                     onUpdateActiveRole={updateActiveRole}
                   />
@@ -2272,6 +2490,9 @@ export default function App() {
                       lastUsedMemories={lastUsedMemories}
                       sessionMessages={activeSession.messages}
                       isStreaming={isStreaming}
+                      isAuthenticated={Boolean(activeUser)}
+                      activeUserName={activeUser?.name}
+                      onRequireAuth={requireAuthForAction}
                       onUpdateConfig={updateConfig}
                       onUpdateActiveRole={updateActiveRole}
                       onCloseMobile={() => setMobilePanelOpen(false)}
@@ -2369,6 +2590,8 @@ export default function App() {
             <MediaStudioView
               config={config}
               gallery={mediaGallery}
+              isAuthenticated={Boolean(activeUser)}
+              onRequireAuth={requireAuthForAction}
               onAddToGallery={(item) =>
                 setMediaGallery((prev) => [item, ...prev.filter((g) => g.id !== item.id)])
               }
@@ -2406,6 +2629,7 @@ export default function App() {
               onForceCloudSync={handleForceCloudSync}
               cloudSyncStatus={cloudSyncStatus}
               cloudSyncError={cloudSyncError}
+              authGateReason={authGateReason}
               onCloudGoogleLogin={handleCloudGoogleLogin}
               onLogin={handleLogin}
               onRegister={handleRegister}
@@ -2454,12 +2678,57 @@ export default function App() {
         config={config}
         activeRole={activeRole}
         onClose={() => setWebAgentModalOpen(false)}
+        onRequireAuth={requireAuthForAction}
         onSaveMemory={addManualMemory}
         onSendSummaryToChat={(promptText) => {
+          if (!requireAuthForAction('enviar resultados al chat')) return;
           setActiveView('chat');
           void handleSendMessage(promptText, 'text');
         }}
       />
+
+      {authGateModalReason && !activeUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <div className="pi-neon-card w-full max-w-md rounded-2xl p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  Inicio de sesión requerido para ejecutar
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  {authGateModalReason}
+                </p>
+                <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  Puedes seguir explorando las vistas y el Manual libremente, pero para ejecutar tareas, guardar llaves o conectar MCP debes ingresar con tu cuenta.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAuthGateModalReason(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Seguir explorando
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthGateModalReason(null);
+                  setActiveView('profile');
+                }}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold ${roleTheme.primaryButton}`}
+              >
+                Ir a Iniciar sesión / Registro
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

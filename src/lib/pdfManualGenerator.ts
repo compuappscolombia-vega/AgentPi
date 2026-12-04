@@ -7,6 +7,10 @@ export const PI_ASSETS = {
   workspace: '/src/assets/images/pi_workspace_preview_1795728794094.jpg',
   memory: '/src/assets/images/pi_memory_crystal_1795728794112.jpg',
   voice: '/src/assets/images/pi_voice_wave_1795728795383.jpg',
+  loginVault: '/src/assets/images/manual_login_vault_1796377138950.jpg',
+  webservicesApis: '/src/assets/images/manual_webservices_apis_1796377139258.jpg',
+  mcpFrameo: '/src/assets/images/manual_mcp_frameo_1796377140840.jpg',
+  desktopIsolation: '/src/assets/images/manual_desktop_isolation_1796377140355.jpg',
 };
 
 async function loadImageAsDataUrl(url: string): Promise<string | null> {
@@ -36,7 +40,7 @@ function addPageHeader(doc: jsPDF, pageTitle: string, pageNumber: number) {
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.text('PI AGENT  ·  MANUAL OFICIAL DE USO (EDICIÓN ACTUALIZADA)', 14, 9);
+  doc.text('PI AGENT  ·  MANUAL OFICIAL DE USO Y ARQUITECTURA', 14, 9);
   doc.setFont('helvetica', 'normal');
   doc.text(`${pageTitle}  |  Pág. ${pageNumber}`, 196, 9, { align: 'right' });
 }
@@ -69,106 +73,121 @@ function writeBullet(
 
 export async function generatePiManualPdf(customLogoSrc?: string): Promise<void> {
   const activeLogo = customLogoSrc?.trim() || PI_ASSETS.wordmarkLogo;
-  const [logoData, workspaceData, memoryData, voiceData] = await Promise.all([
+  const [
+    logoData,
+    workspaceData,
+    memoryData,
+    voiceData,
+    loginVaultData,
+    webservicesData,
+    mcpFrameoData,
+    desktopIsolationData,
+  ] = await Promise.all([
     loadImageAsDataUrl(activeLogo),
     loadImageAsDataUrl(PI_ASSETS.workspace),
     loadImageAsDataUrl(PI_ASSETS.memory),
     loadImageAsDataUrl(PI_ASSETS.voice),
+    loadImageAsDataUrl(PI_ASSETS.loginVault),
+    loadImageAsDataUrl(PI_ASSETS.webservicesApis),
+    loadImageAsDataUrl(PI_ASSETS.mcpFrameo),
+    loadImageAsDataUrl(PI_ASSETS.desktopIsolation),
   ]);
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
   // ==================== PAGE 1: COVER ====================
   doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, 210, 102, 'F');
+  doc.rect(0, 0, 210, 98, 'F');
 
   if (logoData) {
-    doc.addImage(logoData, 'JPEG', 14, 22, 46, 46);
+    doc.addImage(logoData, 'JPEG', 14, 20, 44, 44);
   } else {
     doc.setFillColor(37, 99, 235);
-    doc.roundedRect(14, 22, 46, 46, 4, 4, 'F');
+    doc.roundedRect(14, 20, 44, 44, 4, 4, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(28);
-    doc.text('π', 37, 50, { align: 'center' });
+    doc.text('π', 36, 48, { align: 'center' });
   }
 
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(25);
-  doc.text('Pi Agent', 70, 37);
+  doc.text('Pi Agent', 68, 35);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(11.5);
   doc.setTextColor(148, 163, 184);
-  doc.text('Manual Oficial de Instrucciones, Interfaz y Funciones', 70, 47);
-  doc.setFontSize(9.5);
+  doc.text('Manual Oficial de Instrucciones, Seguridad y Parametrización', 68, 45);
+  doc.setFontSize(9.2);
   doc.text(
-    'Multi-Rol · Multimodal (Imágenes/PDF/CSV) · Ollama & Proxy · Cloud Firestore Selectivo',
-    70,
-    57,
+    'Login + Bóvedas Privadas · N-APIs Webservices · Frameo & MCP · Multi-Rol · App Windows (.exe)',
+    68,
+    55,
   );
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('1. Arquitectura Híbrida y Capacidades del Sistema', 14, 118);
+  doc.text('1. Arquitectura Privada por Usuario y Capacidades', 14, 112);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   let y = writeParagraph(
     doc,
-    'Pi Agent es un sistema agéntico adaptable diseñado para asumir múltiples roles especializados con precisión técnica, baja latencia y máxima privacidad. Opera bajo una arquitectura híbrida local-first: tus sesiones, roles, recuerdos y archivos adjuntos se guardan al instante en tu navegador (IndexedDB + espejo síncrono) y, si inicias sesión con Google, puedes sincronizar con Cloud Firestore eligiendo qué categorías de memoria mantener con redundancia en la nube.',
+    'Pi Agent es una plataforma agéntica multi-rol diseñada para operar con privacidad estricta por cuenta. Cualquier visitante puede explorar las vistas, temas y este manual, pero al intentar ejecutar tareas, probar conectores o guardar llaves el sistema redirige automáticamente al inicio de sesión. Cada cuenta nueva inicia limpia y parametriza sus propias API keys, N conectores Webservice, Ollama y servidores MCP (como Frameo o gflow-cli) sin compartir ni heredar credenciales de otros usuarios.',
     14,
-    126,
+    120,
     182,
   );
 
-  y += 5;
+  y += 4;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12.5);
+  doc.setFontSize(12);
   doc.text('Índice de Contenidos', 14, y);
-  y += 7;
+  y += 6.5;
 
   const toc = [
-    'Página 1 · Arquitectura híbrida e identidad Pi Agent (π)',
-    'Página 2 · Anatomía de la interfaz adaptativa por rol y estilos visuales',
-    'Página 3 · Multi-rol (máx. 5), análisis multimodal (Imágenes/PDF/TXT/CSV) y exportación .md',
-    'Página 4 · Motores IA, Ollama Local, Proxy Corporativo, Webservices y Latencia en Vivo',
-    'Página 5 · Memoria de auto-aprendizaje por categorías y comandos de voz multilingües',
-    'Página 6 · Estudio Multimedia Universal, Persistencia Cloud Firestore y comandos',
+    'Página 1 · Arquitectura privada, login obligatorio y visión general de Pi Agent',
+    'Página 2 · Anatomía de la interfaz, 8 temas neón palpitantes y logo personalizable',
+    'Página 3 · Registro, Bóveda cifrada por usuario (PC DPAPI / AES-256-GCM) y arranque limpio',
+    'Página 4 · N-APIs Webservices independientes, Groq, Ollama Local y Proxy Corporativo',
+    'Página 5 · Frameo, gflow-cli y Servidores MCP privados (OAuth, español y exportar JSON)',
+    'Página 6 · Carriles Multi-Rol aislados (máx. 5), multimodalidad y exportación Markdown',
+    'Página 7 · Memoria de auto-aprendizaje por categorías y voz multilingüe',
+    'Página 8 · App de Escritorio Windows (.bat / .exe), Cloud Firestore y comandos rápidos',
   ];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
+  doc.setFontSize(9.4);
   for (const item of toc) {
     doc.text(item, 18, y);
-    y += 6.2;
+    y += 5.7;
   }
 
   if (workspaceData) {
-    doc.addImage(workspaceData, 'JPEG', 14, y + 3, 182, 74);
+    doc.addImage(workspaceData, 'JPEG', 14, y + 3, 182, 68);
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      'Figura 1.1 — Consola adaptativa de Pi Agent con paneles modulares y métricas en tiempo real.',
+      'Figura 1.1 — Consola adaptativa de Pi Agent con paneles modulares y bordes neón según tema activo.',
       14,
-      y + 82,
+      y + 76,
     );
   }
 
-  // ==================== PAGE 2: INTERFACE ANATOMY ====================
+  // ==================== PAGE 2: INTERFACE ANATOMY & NEON THEMES ====================
   doc.addPage();
-  addPageHeader(doc, 'Interfaz y Navegación', 2);
+  addPageHeader(doc, 'Interfaz y 8 Temas Neón', 2);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('2. Anatomía de la Interfaz y Diseño Adaptativo por Rol', 14, 25);
+  doc.text('2. Anatomía de la Interfaz, Bordes Neón y Temas', 14, 25);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'La interfaz adapta su color de acento, retícula de lienzo y cabecera según el rol activo, e integra barra lateral de sesiones con exportación Markdown, compositor multimodal y un panel derecho con pestañas para Control, Ollama Local y Proxy/Webservices.',
+    'La interfaz adapta su color de acento, retícula de lienzo y cabecera según el rol activo, mientras que las tarjetas y botones principales aplican bordes gradient neón con efecto de palpitación suave coherente con los 8 temas visuales disponibles.',
     14,
     33,
     182,
@@ -178,34 +197,32 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   const diagY = y + 4;
   doc.setDrawColor(203, 213, 225);
   doc.setFillColor(248, 250, 252);
-  doc.roundedRect(14, diagY, 182, 96, 2, 2, 'FD');
+  doc.roundedRect(14, diagY, 182, 94, 2, 2, 'FD');
 
   doc.setFillColor(15, 23, 42);
   doc.rect(14, diagY, 182, 10, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(7.5);
   doc.text(
-    'Logo Pi  |  Conversación · Roles · Memoria · Manual · Perfil  |  [Nueva sesión]',
+    'Logo Pi  |  Conversación · Roles · Memoria · Manual · Estudio · Perfil  |  [Nueva sesión]',
     18,
     diagY + 6.5,
   );
 
-  // Left sidebar
   doc.setFillColor(241, 245, 249);
-  doc.rect(14, diagY + 10, 40, 86, 'FD');
+  doc.rect(14, diagY + 10, 40, 84, 'FD');
   doc.setTextColor(51, 65, 85);
   doc.setFont('helvetica', 'bold');
   doc.text('Barra Lateral', 17, diagY + 17);
   doc.setFont('helvetica', 'normal');
-  doc.text('- Rol activo', 17, diagY + 24);
-  doc.text('- Buscar sesiones', 17, diagY + 30);
-  doc.text('- Exportar chat (.md)', 17, diagY + 36);
-  doc.text('- Historial local/nube', 17, diagY + 42);
-  doc.text('- Tema Claro / Oscuro', 17, diagY + 48);
+  doc.text('- Rol y sesión activa', 17, diagY + 24);
+  doc.text('- Exportar chat (.md)', 17, diagY + 30);
+  doc.text('- Historial aislado', 17, diagY + 36);
+  doc.text('- Selector 8 Temas', 17, diagY + 42);
+  doc.text('- Acceso a Perfil', 17, diagY + 48);
 
-  // Center chat
   doc.setFillColor(255, 255, 255);
-  doc.rect(54, diagY + 10, 92, 86, 'FD');
+  doc.rect(54, diagY + 10, 92, 84, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(37, 99, 235);
   doc.text('Roles (1/5 - 5/5) | Solo rol / Toda sesión', 57, diagY + 17);
@@ -214,64 +231,165 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'normal');
   doc.text('Mensaje + Adjuntos (IMG/PDF/CSV/TXT)', 60, diagY + 30);
-  doc.text('+ Indicador emocional', 60, diagY + 36);
+  doc.text('+ Selector rápido de Motor / Modelo', 60, diagY + 36);
   doc.roundedRect(58, diagY + 44, 84, 21, 1.5, 1.5, 'D');
   doc.text('Respuesta Pi + Latencia (ms) + Modelo', 60, diagY + 52);
-  doc.text('+ Leer en voz alta / Guardar recuerdo', 60, diagY + 58);
+  doc.text('+ Voz / Guardar en memoria', 60, diagY + 58);
   doc.setFillColor(241, 245, 249);
-  doc.roundedRect(58, diagY + 71, 84, 18, 1.5, 1.5, 'FD');
-  doc.text('Compositor: Adjuntar archivo · Voz · Enviar', 60, diagY + 78);
-  doc.text('Soporte drag & drop y pegado de imágenes', 60, diagY + 84);
+  doc.roundedRect(58, diagY + 70, 84, 18, 1.5, 1.5, 'FD');
+  doc.text('Compositor: Adjuntar · Voz · Web · Enviar', 60, diagY + 77);
+  doc.text('Exige sesión iniciada para ejecutar', 60, diagY + 83);
 
-  // Right control panel
   doc.setFillColor(248, 250, 252);
-  doc.rect(146, diagY + 10, 50, 86, 'FD');
+  doc.rect(146, diagY + 10, 50, 84, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(15, 23, 42);
   doc.text('Panel de Control', 149, diagY + 17);
   doc.setFont('helvetica', 'normal');
-  doc.text('Tabs: Control | Ollama | Proxy', 149, diagY + 24);
-  doc.text('• Estado en vivo (10s)', 149, diagY + 32);
-  doc.text('• Selector modelo /api/tags', 149, diagY + 38);
-  doc.text('• Gráfico latencia (ms)', 149, diagY + 44);
-  doc.text('• Razonamiento y memoria', 149, diagY + 50);
-  doc.text('• Voz, idioma y notas', 149, diagY + 56);
-  doc.text('• Personalizar widgets', 149, diagY + 63);
+  doc.text('Control | Ollama | Proxy | Llaves', 149, diagY + 24);
+  doc.text('• Bóveda privada por usuario', 149, diagY + 32);
+  doc.text('• N-APIs aisladas (sin mezcla)', 149, diagY + 38);
+  doc.text('• Sonda Ollama /api/tags', 149, diagY + 44);
+  doc.text('• Gráfico latencia (ms)', 149, diagY + 50);
+  doc.text('• Voz, idioma y logotipo', 149, diagY + 56);
+  doc.text('• Widgets reordenables', 149, diagY + 62);
 
-  y = diagY + 105;
+  y = diagY + 103;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(15, 23, 42);
-  doc.text('Estilos Visuales por Rol Asignado', 14, y);
-  y += 7;
+  doc.text('8 Temas Visuales con Borde Gradient Neón Palpitante', 14, y);
+  y += 6.5;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  const stylesList = [
-    'Zafiro Universal: Entorno equilibrado limpio para tareas multidisciplinarias.',
-    'Plano Técnico (Arquitecto): Retícula de puntos técnicos y acento azul cielo.',
-    'Estrategia Ejecutiva (Finanzas): Paleta esmeralda de alta legibilidad tabular.',
-    'Taller Políglota (Idiomas): Acento cálido ámbar orientado a conversación natural.',
-    'Observatorio Científico (Ciencia): Grilla cartesiana sutil en tono verde azulado.',
-    'Estudio Editorial (Redacción): Contraste editorial carmesí enfocado en lectura.',
+  doc.setFontSize(9.4);
+  const themesList = [
+    'Claro (Cyan Neón) · Oscuro (Azul/Cian Eléctrico) · Papel Cálido (Ámbar Neón) · Bosque Sereno (Esmeralda).',
+    'Ártico Nord (Zafiro Glacial) · Menta Neón (Turquesa Vibrante) · Aurora Violeta (Púrpura/Fucsia) · Sakura Neón (Rosa/Coral).',
+    'Identidad Dinámica: Puedes cargar tu propio logotipo PNG/SVG/JPG desde el Panel de Control para actualizar cabecera y favicon en vivo.',
   ];
-  for (const s of stylesList) {
-    y = writeBullet(doc, s, 14, y, 182, 4.8);
+  for (const t of themesList) {
+    y = writeBullet(doc, t, 14, y, 182, 4.8);
   }
 
-  // ==================== PAGE 3: MULTI-ROLE, MULTIMODAL & MARKDOWN EXPORT ====================
+  // ==================== PAGE 3: LOGIN GATE & PRIVATE USER VAULTS ====================
   doc.addPage();
-  addPageHeader(doc, 'Multi-Rol, Multimodal y Exportación', 3);
+  addPageHeader(doc, 'Login y Bóveda Privada', 3);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('3. Sistema Multi-Rol (Máximo 5 Roles) y Sentimiento', 14, 25);
+  doc.text('3. Registro, Login Obligatorio y Bóveda Cifrada por Usuario', 14, 25);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.7);
+  y = writeParagraph(
+    doc,
+    'Pi Agent separa completamente la navegación de la ejecución: sin iniciar sesión puedes recorrer todas las pantallas, cambiar temas y consultar el manual, pero al intentar enviar mensajes, dictar por voz, probar webservices, generar media o ejecutar herramientas MCP, el sistema muestra un aviso y te redirige automáticamente a Perfil.',
+    14,
+    33,
+    182,
+  );
+
+  if (loginVaultData) {
+    doc.addImage(loginVaultData, 'JPEG', 14, y + 3, 182, 86);
+    y += 94;
+  } else {
+    y += 6;
+  }
+
+  const vaultSteps = [
+    'Paso 1 — Crea tu cuenta (Local PBKDF2-SHA-256 o Google Cloud): Cada cuenta nueva recibe un identificador aislado (user_<id>) con sesiones, roles, memoria, conectores y MCP vacíos desde cero.',
+    'Paso 2 — Abre Panel de Control -> Bóveda de Llaves: Registra tus API keys privadas (GEMINI_API_KEY, GROQ_API_KEY, OPENAI_API_KEY, FRAMEO_API_KEY, etc.). Se cifran con AES-256-GCM en navegador o mediante la bóveda nativa del sistema (DPAPI/Keychain) en escritorio.',
+    'Paso 3 — Privacidad estricta: Ninguna llave, token OAuth de MCP ni conector configurado por un usuario se guarda en Firestore ni se expone a otras cuentas o invitados.',
+  ];
+  for (const step of vaultSteps) {
+    y = writeBullet(doc, step, 14, y, 182);
+  }
+
+  // ==================== PAGE 4: WEBSERVICES N-APIS, GROQ, OLLAMA & PROXY ====================
+  doc.addPage();
+  addPageHeader(doc, 'N-APIs, Ollama y Proxy', 4);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('4. Parametrización N-APIs, Groq, Ollama Local y Proxy', 14, 25);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.7);
+  y = writeParagraph(
+    doc,
+    'En la pestaña Proxy & Webservices del Panel de Control puedes parametrizar tantas APIs externas como necesites (OpenAI, Groq, Anthropic, xAI, DeepSeek, Mistral, OpenRouter, LM Studio, OpenWebUI, OneAI o endpoints REST propios). Cada conector guardado conserva su propia URL, modelo, variable de secreto, proxy y cabeceras HTTP sin sobrescribir jamás a los demás.',
+    14,
+    33,
+    182,
+  );
+
+  if (webservicesData) {
+    doc.addImage(webservicesData, 'JPEG', 14, y + 3, 182, 84);
+    y += 92;
+  } else {
+    y += 6;
+  }
+
+  const apiSteps = [
+    'Botón «+ Guardar como nuevo conector»: Guarda cada API parametrizada como perfil independiente y cámbiala desde el selector superior del chat sin perder tus configuraciones anteriores.',
+    'Selector automático para Groq y OpenAI-Compat: Cuando configuras GROQ_API_KEY o seleccionas Groq en el chat o Panel, Pi consulta el endpoint de modelos y los muestra inmediatamente en el desplegable.',
+    'Ollama Local y Proxy Corporativo: Sondea http://localhost:11434/api/tags en tiempo real con indicador de estado y soporta proxies HTTP/HTTPS por conector y cabeceras Bearer personalizadas.',
+  ];
+  for (const step of apiSteps) {
+    y = writeBullet(doc, step, 14, y, 182);
+  }
+
+  // ==================== PAGE 5: STUDIO, FRAMEO & PRIVATE MCP SERVERS ====================
+  doc.addPage();
+  addPageHeader(doc, 'Frameo y Servidores MCP Privados', 5);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('5. Estudio Multimedia, Frameo, gflow-cli y MCP Privados', 14, 25);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.7);
+  y = writeParagraph(
+    doc,
+    'La pestaña Estudio integra generación de imágenes, stickers PNG con recorte, GIFs animados, videos y un Registro MCP completo compatible con Frameo, gflow-cli (Google Flow CLI), servidores HTTP/SSE, Streamable HTTP y STDIO locales. Todas las conexiones MCP y sus sesiones OAuth pertenecen exclusivamente al usuario autenticado que las crea.',
+    14,
+    33,
+    182,
+  );
+
+  if (mcpFrameoData) {
+    doc.addImage(mcpFrameoData, 'JPEG', 14, y + 3, 182, 84);
+    y += 92;
+  } else {
+    y += 6;
+  }
+
+  const mcpItems = [
+    'Conexión Frameo y MCP en tu cuenta: Elige una plantilla (o pega un comando/JSON/URL MCP), guarda el servidor en tu perfil privado y autoriza su token OAuth individual si lo requiere.',
+    'Modo Formulario y Descripciones en Español: Al seleccionar cualquier herramienta MCP (como list_references o herramientas de gflow-cli), PiAgent traduce las descripciones de la herramienta y parámetros al español y genera un formulario automático junto al editor JSON.',
+    'Copiar o Descargar Respuesta JSON: Toda ejecución MCP ofrece botones directos para copiar el resultado al portapapeles o descargarlo en .json, además de importar imágenes/videos a tu Galería.',
+  ];
+  for (const item of mcpItems) {
+    y = writeBullet(doc, item, 14, y, 182);
+  }
+
+  // ==================== PAGE 6: MULTI-ROLE, MULTIMODAL & MARKDOWN EXPORT ====================
+  doc.addPage();
+  addPageHeader(doc, 'Multi-Rol, Multimodal y Exportación', 6);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('6. Sistema Multi-Rol (Máx. 5 Carriles) y Sentimiento', 14, 25);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'Cada sesión admite hasta 5 roles independientes con su propio carril e historial aislado. Alterna entre pestañas sin mezclar contexto y revisa la vista "Solo rol activo" o "Toda la sesión". Cada mensaje incluye un indicador emocional (Positivo, Analítico, Cercano, Urgente, Crítico o Neutral).',
+    'Cada sesión admite hasta 5 roles independientes con historial estrictamente aislado por rol. Alterna entre pestañas sin mezclar contexto entre especialistas y filtra la vista entre «Solo rol activo» o «Toda la sesión». Cada mensaje incluye un indicador emocional (Positivo, Analítico, Cercano, Urgente, Crítico o Neutral).',
     14,
     33,
     182,
@@ -280,14 +398,14 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   y += 6;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('4. Visión Multimodal y Análisis de Documentos', 14, y);
+  doc.text('7. Visión Multimodal y Análisis de Documentos', 14, y);
   y += 7;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'Pi Agent puede leer, inspeccionar e interpretar archivos adjuntos directamente desde el compositor del chat (botón de clip, arrastrar y soltar o pegar capturas):',
+    'Pi Agent inspecciona archivos adjuntos directamente desde el compositor (clip, arrastrar y soltar o pegar capturas):',
     14,
     y,
     182,
@@ -295,11 +413,11 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   y += 3;
 
   const multimodalItems = [
-    'Imágenes (PNG, JPEG, WebP, GIF): Visión multimodal directa con vista previa ampliable al hacer clic.',
+    'Imágenes (PNG, JPEG, WebP, GIF): Visión multimodal directa con vista previa ampliable.',
     'Documentos PDF (.pdf): Lectura integral de contenido, tablas y resúmenes técnicos.',
-    'Archivos de texto plano (.txt, .md, logs): Inspección completa de fragmentos, notas o código.',
-    'Hojas de datos (.csv): Detección de columnas, conteo de filas y análisis tabular inmediato.',
-    'Compatibilidad de motores: Soporte multimodal nativo en Gemini y envío adaptativo a modelos Ollama/Webservice compatibles.',
+    'Archivos de texto (.txt, .md, logs): Inspección de código, configuraciones o notas.',
+    'Hojas CSV (.csv): Detección automática de columnas, conteo de filas y análisis tabular.',
+    'Web & Integrar: Navegación web autónoma e integraciones HTTP/REST basadas exclusivamente en documentación proporcionada.',
   ];
   for (const item of multimodalItems) {
     y = writeBullet(doc, item, 14, y, 182);
@@ -308,84 +426,27 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   y += 5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('5. Exportación de Conversación a Markdown (.md)', 14, y);
+  doc.text('8. Exportación de Conversación a Markdown (.md)', 14, y);
   y += 7;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'En la barra lateral izquierda encontrarás el botón «Exportar chat (.md)» (también disponible en el menú móvil). Genera automáticamente un archivo Markdown estructurado de la conversación activa que incluye:',
+    'Desde la barra lateral izquierda («Exportar chat (.md)») puedes descargar cualquier sesión en un documento Markdown estructurado con fecha, rol asignado, historial completo, modelo usado y latencia en milisegundos.',
     14,
     y,
     182,
   );
-  y += 3;
 
-  const exportItems = [
-    'Encabezado con título de la sesión, fecha de exportación y metadata del rol asignado (nombre, dominio, tono e instrucciones).',
-    'Historial completo de mensajes con marca temporal, autor (Usuario / Pi Agent), modelo utilizado y latencia en milisegundos.',
-    'Referencias de archivos adjuntos y formato limpio listo para Obsidian, Notion, GitHub o documentación técnica.',
-  ];
-  for (const item of exportItems) {
-    y = writeBullet(doc, item, 14, y, 182);
-  }
-
-  // ==================== PAGE 4: AI ENGINES, OLLAMA, PROXY & LATENCY ====================
+  // ==================== PAGE 7: MEMORY & VOICE ====================
   doc.addPage();
-  addPageHeader(doc, 'Motores IA, Ollama y Proxy', 4);
+  addPageHeader(doc, 'Auto-Aprendizaje y Voz', 7);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('6. Motores de IA: Gemini, Ollama Local y Webservices', 14, 25);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
-  y = writeParagraph(
-    doc,
-    'Desde el Panel de Control puedes alternar en cualquier momento entre Gemini (nube), Ollama Local (gratis en tu equipo) o Webservices externos compatibles:',
-    14,
-    33,
-    182,
-  );
-  y += 3;
-
-  const engineItems = [
-    'Modo Gratuito vs. API de Pago: En modo gratuito solicita GEMINI_API_KEY o utiliza Ollama Local descargando tu modelo. Con API de pago dispones de mayor cuota conservando toda la persistencia de Pi Agent.',
-    'Pestaña Ollama Local: Introduce la URL del endpoint (por defecto http://localhost:11434), prueba la conexión y detecta automáticamente tus modelos locales consultando /api/tags.',
-    'Selector Dinámico de Modelos e Indicador en Vivo: El punto de estado junto al motor verifica Ollama cada 10 segundos (verde si responde, rojo si falla, naranja mientras verifica) y te permite cambiar de modelo desde el desplegable.',
-    'Autenticación Bearer y Ejemplos: El cliente envía Authorization: Bearer <OLLAMA_API_KEY> cuando defines la variable de entorno, e incluye fragmentos listos en cURL, JavaScript y Python.',
-  ];
-  for (const item of engineItems) {
-    y = writeBullet(doc, item, 14, y, 182);
-  }
-
-  y += 4;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  doc.text('7. Proxy Corporativo, Webservices y Latencia en Vivo', 14, y);
-  y += 7;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
-  const proxyItems = [
-    'Proxy Corporativo / Entornos Restringidos: Activa un servidor proxy HTTP/HTTPS desde la pestaña Proxy & Webservices para enrutar las peticiones de Ollama y plataformas externas dentro de redes empresariales.',
-    'Plataformas Webservice Externas: Conecta LM Studio, OpenWebUI, endpoints OpenAI-Compatible o APIs REST personalizadas con cabeceras de autenticación propias.',
-    'Gráfico de Latencia en Tiempo Real (ms): El módulo Motor y Latencia dibuja la curva de latencia promedio de las respuestas del modelo durante tu sesión actual para monitorear rendimiento al instante.',
-  ];
-  for (const item of proxyItems) {
-    y = writeBullet(doc, item, 14, y, 182);
-  }
-
-  // ==================== PAGE 5: MEMORY & VOICE ====================
-  doc.addPage();
-  addPageHeader(doc, 'Auto-Aprendizaje y Voz', 5);
-
-  doc.setTextColor(15, 23, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  doc.text('8. Memoria de Auto-Aprendizaje por Categorías', 14, 25);
+  doc.text('9. Memoria de Auto-Aprendizaje por Categorías', 14, 25);
 
   if (memoryData) {
     doc.addImage(memoryData, 'JPEG', 14, 31, 84, 63);
@@ -394,14 +455,14 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFontSize(9.8);
   writeParagraph(
     doc,
-    'Pi analiza tus intercambios para extraer preferencias, hechos técnicos, proyectos y adaptaciones, clasificándolos en cinco categorías: Preferencias, Conocimiento, Técnico, Proyectos y Adaptación. Cuando detecta un hábito recurrente, refuerza automáticamente ese recuerdo.',
+    'Pi extrae preferencias, hechos técnicos, proyectos y adaptaciones de tus intercambios dentro de tu cuenta privada, clasificándolos en 5 categorías: Preferencias, Conocimiento, Técnico, Proyectos y Adaptación.',
     104,
     35,
     92,
   );
   writeParagraph(
     doc,
-    'En la vista Memoria puedes crear recuerdos manuales, fijarlos con chincheta, filtrarlos por categoría o usar el buscador instantáneo.',
+    'En la vista Memoria puedes crear recuerdos manuales, fijarlos con chincheta, filtrarlos por categoría o elegir cuáles respaldar en Cloud Firestore.',
     104,
     74,
     92,
@@ -409,7 +470,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('9. Interacción por Voz y Texto Multilingüe', 14, 110);
+  doc.text('10. Interacción por Voz Multilingüe', 14, 110);
 
   if (voiceData) {
     doc.addImage(voiceData, 'JPEG', 112, 116, 84, 63);
@@ -418,54 +479,49 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'Pulsa "Voz" en el compositor para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción en tiempo real. Pi detecta el idioma y responde en la misma lengua.',
+    'Pulsa el micrófono (con sesión iniciada) para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción en vivo. Pi responde en el idioma detectado.',
     14,
     120,
     92,
   );
   writeParagraph(
     doc,
-    'Desde el Panel de Control puedes activar la lectura automática en voz alta, ajustar la velocidad de voz (0.8x a 1.45x) y elegir entre envío continuo automático o revisión previa en texto.',
+    'Desde el Panel de Control puedes activar lectura automática en voz alta, ajustar velocidad (0.8x a 1.45x) y alternar entre envío continuo o revisión previa.',
     14,
     y + 4,
     92,
   );
 
-  // ==================== PAGE 6: PROFILE, DATA PERSISTENCE & COMMANDS ====================
+  // ==================== PAGE 8: DESKTOP INSTALLER, CLOUD & COMMANDS ====================
   doc.addPage();
-  addPageHeader(doc, 'Persistencia, Privacidad y Comandos', 6);
+  addPageHeader(doc, 'Escritorio Windows y Comandos', 8);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('10. Perfil, Persistencia de Datos y Redundancia Cloud', 14, 25);
+  doc.text('11. App de Escritorio Windows (.bat / .exe) y Actualización', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
+  doc.setFontSize(9.6);
   y = writeParagraph(
     doc,
-    'En la pestaña Perfil puedes trabajar como invitado local, crear perfiles locales cifrados con PBKDF2-SHA-256 o iniciar sesión con Google para activar sincronización automática en Cloud Firestore.',
+    'En PC puedes ejecutar Pi Agent como aplicación nativa de Electron o compilar el instalador Windows .exe mediante el script automático en PowerShell/CMD (`compilar_piagent_win.bat`). Además, el sistema permite actualizar el código desde tu repositorio preservando la bóveda local cifrada.',
     14,
     33,
     182,
   );
-  y += 3;
 
-  const persistenceItems = [
-    'Estudio Multimedia Universal (pestaña Estudio) y MCP: Genera imágenes, stickers PNG con recorte manual, GIFs animados reales y videos desde cualquier API o servidores MCP locales/remotos.',
-    'Navegación Web e Integraciones Autónomas (Web & Integrar): PiAgent busca en internet, aprende en su memoria y ejecuta llamadas HTTP/REST reales únicamente cuando proporcionas la documentación del sistema.',
-    'Resaltado de Sintaxis Prism.js, 5 Temas Ergonómicos y Logo en Vivo: Bloques de código coloreados adaptados a los 5 temas (Claro, Oscuro, Papel Cálido, Bosque Sereno, Ártico Nord) y cambio inmediato de logotipo desde el Panel de Control.',
-    'Sección Persistencia de Datos y Bóveda AES-256-GCM: Elige qué categorías sincronizar con Cloud Firestore o bloquea tu espacio localmente con contraseña criptográfica y respaldo JSON.',
-  ];
-  for (const item of persistenceItems) {
-    y = writeBullet(doc, item, 14, y, 182);
+  if (desktopIsolationData) {
+    doc.addImage(desktopIsolationData, 'JPEG', 14, y + 3, 182, 74);
+    y += 81;
+  } else {
+    y += 5;
   }
 
-  y += 6;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.text('11. Referencia Rápida de Comandos y Atajos', 14, y);
-  y += 8;
+  doc.setFontSize(12.5);
+  doc.text('12. Referencia Rápida de Comandos y Atajos', 14, y);
+  y += 7;
 
   const commands = [
     ['/rol <nombre>', 'Asigna o crea al vuelo un rol independiente en la sesión (máx. 5).'],
@@ -475,15 +531,15 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     ['Exportar chat (.md)', 'Descarga la sesión activa en Markdown con metadata del rol.'],
   ];
 
-  doc.setFontSize(9.3);
+  doc.setFontSize(9.2);
   for (const [cmd, desc] of commands) {
     doc.setFillColor(241, 245, 249);
-    doc.rect(14, y - 4.5, 182, 10, 'F');
+    doc.rect(14, y - 4.2, 182, 9.5, 'F');
     doc.setFont('helvetica', 'bold');
     doc.text(cmd, 17, y + 1.5);
     doc.setFont('helvetica', 'normal');
     doc.text(desc, 64, y + 1.5);
-    y += 12;
+    y += 11;
   }
 
   doc.save('Manual_Agent.pdf');

@@ -1,0 +1,95 @@
+@echo off
+chcp 65001 >nul
+setlocal EnableExtensions
+cd /d "%~dp0"
+
+title PiAgent - Compilar y Crear Instalador .EXE
+echo ============================================================
+echo   PiAgent - Compilador e Instalador Windows (.EXE)
+echo ============================================================
+echo.
+
+where node >nul 2>nul
+if errorlevel 1 (
+  echo [ERROR] Node.js no esta instalado o no esta en el PATH.
+  echo Descarga Node.js LTS desde: https://nodejs.org/
+  goto :fail
+)
+
+where npm >nul 2>nul
+if errorlevel 1 (
+  echo [ERROR] npm no esta disponible en el sistema.
+  goto :fail
+)
+
+if not exist ".env.local" (
+  if exist ".env.example" (
+    copy /Y ".env.example" ".env.local" >nul
+    echo [INFO] Se creo .env.local a partir de .env.example.
+  )
+)
+
+echo [1/4] Verificando icono y logo de PiAgent...
+if not exist "electron\icon.ico" (
+  echo [ERROR] No se encontro electron\icon.ico
+  goto :fail
+)
+if not exist "electron\icon.png" (
+  echo [ERROR] No se encontro electron\icon.png
+  goto :fail
+)
+echo [OK] Icono y logo listos: electron\icon.ico y electron\icon.png
+echo.
+
+echo [2/4] Instalando dependencias del proyecto (npm install)...
+echo       (Las advertencias amarillas "npm warn deprecated" son normales, no son errores.)
+call npm install
+if errorlevel 1 (
+  echo.
+  echo [AVISO] Reintentando instalacion con --legacy-peer-deps...
+  call npm install --legacy-peer-deps
+  if errorlevel 1 (
+    echo [ERROR] Fallo npm install. Revisa tu conexion a internet o el log arriba.
+    goto :fail
+  )
+)
+echo [OK] Dependencias instaladas.
+echo.
+
+echo [3/4] Compilando interfaz web y servidor backend...
+call npm run desktop:build
+if errorlevel 1 (
+  echo [ERROR] Fallo la compilacion de PiAgent.
+  goto :fail
+)
+echo [OK] Compilacion completada.
+echo.
+
+echo [4/4] Empaquetando instalador .EXE y version portable con icono y logo...
+set "CSC_IDENTITY_AUTO_DISCOVERY=false"
+call npx electron-builder --win
+if errorlevel 1 (
+  echo.
+  echo [ERROR] Fallo la creacion del instalador .EXE.
+  echo Consejo: Si ves un error de "symbolic link" o permisos en Windows 10,
+  echo haz clic derecho en este archivo .bat y elige "Ejecutar como administrador".
+  goto :fail
+)
+
+echo.
+echo ============================================================
+echo   LISTO! Instalador .EXE generado en la carpeta: release\
+echo ============================================================
+dir /b "release\*.exe" 2>nul
+echo.
+if exist "release" (
+  start "" explorer "%~dp0release"
+)
+pause
+exit /b 0
+
+:fail
+echo.
+echo Proceso detenido por un error. Revisa el mensaje anterior.
+pause
+exit /b 1

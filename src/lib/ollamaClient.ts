@@ -1,3 +1,4 @@
+import { apiFetch } from './activeUserSession';
 import type {
   ChatAttachment,
   OllamaConnectionMode,
@@ -255,7 +256,7 @@ export async function probeOllamaHost(
     const startedAt = performance.now();
 
     try {
-      const res = await fetch('/api/ollama/probe', {
+      const res = await apiFetch('/api/ollama/probe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -485,7 +486,7 @@ export async function streamOllamaChat(params: {
   );
 
   if (useProxy) {
-    const response = await fetch('/api/ollama/chat', {
+    const response = await apiFetch('/api/ollama/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: params.signal,
@@ -722,7 +723,7 @@ export async function extractOllamaMemories(params: {
 
   if (useProxy) {
     try {
-      const res = await fetch('/api/ollama/extract-memory', {
+      const res = await apiFetch('/api/ollama/extract-memory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -825,7 +826,7 @@ export async function probeWebserviceHost(params: {
   const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
   const startedAt = performance.now();
   try {
-    const res = await fetch('/api/connector/probe', {
+    const res = await apiFetch('/api/connector/probe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -882,7 +883,7 @@ export async function streamWebserviceChat(params: {
   const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
   const model = (params.model || '').trim();
 
-  const response = await fetch('/api/connector/chat', {
+  const response = await apiFetch('/api/connector/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: params.signal,

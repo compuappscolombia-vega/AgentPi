@@ -40,6 +40,8 @@ import type {
 interface McpServerRegistryViewProps {
   config: PiControlConfig;
   savedServers: McpServerProfile[];
+  isAuthenticated?: boolean;
+  onRequireAuth?: (actionLabel: string) => boolean;
   onSaveServer: (profile: McpServerProfile) => void;
   onUpdateServer: (id: string, patch: Partial<McpServerProfile>) => void;
   onDeleteServer: (id: string) => void;
@@ -68,6 +70,8 @@ function toToolsSummary(tools: McpToolDefinition[]): McpToolSummary[] {
 export function McpServerRegistryView({
   config,
   savedServers,
+  isAuthenticated,
+  onRequireAuth,
   onSaveServer,
   onUpdateServer,
   onDeleteServer,
@@ -262,8 +266,9 @@ export function McpServerRegistryView({
     [buildProxyPayload, onUpdateServer],
   );
 
-  // Auto-check registered servers once per mount if they haven't been checked yet
+  // Auto-check registered servers once per mount if authenticated & not checked yet
   useEffect(() => {
+    if (isAuthenticated === false) return;
     const unchecked = savedServers.filter(
       (srv) => !autoCheckedIdsRef.current.has(srv.id) && !srv.lastCheckedAt,
     );
@@ -272,9 +277,12 @@ export function McpServerRegistryView({
       autoCheckedIdsRef.current.add(srv.id);
       void checkSavedServerStatus(srv);
     }
-  }, [checkSavedServerStatus, savedServers]);
+  }, [checkSavedServerStatus, isAuthenticated, savedServers]);
 
   const handleCheckAllServers = async () => {
+    if (onRequireAuth && !onRequireAuth('validar el estado de tus servidores MCP')) {
+      return;
+    }
     if (savedServers.length === 0 || batchChecking) return;
     setBatchChecking(true);
     try {
@@ -285,6 +293,9 @@ export function McpServerRegistryView({
   };
 
   const handleTestConnection = useCallback(async () => {
+    if (onRequireAuth && !onRequireAuth('probar la conexión con el servidor MCP')) {
+      return;
+    }
     if (!canTestConnection) return;
     setTesting(true);
     setValidationError(null);
@@ -335,6 +346,7 @@ export function McpServerRegistryView({
     canTestConnection,
     commandOrUrl,
     currentFingerprint,
+    onRequireAuth,
     secretEnvVar,
     serverName,
     serverType,
@@ -393,6 +405,9 @@ export function McpServerRegistryView({
     inheritProxy: boolean;
     savedServerId?: string;
   }) => {
+    if (onRequireAuth && !onRequireAuth('autorizar OAuth en este servidor MCP')) {
+      return;
+    }
     setStartingOAuthKey(opts.key);
     try {
       const res = await startMcpOAuth({
@@ -446,6 +461,9 @@ export function McpServerRegistryView({
 
   const handleSaveValidatedServer = (e: React.FormEvent) => {
     e.preventDefault();
+    if (onRequireAuth && !onRequireAuth('guardar este servidor MCP en tu cuenta privada')) {
+      return;
+    }
     if (!canSaveServer || !validationResult?.ok) return;
 
     const now = Date.now();
@@ -500,6 +518,9 @@ export function McpServerRegistryView({
     srv: McpServerProfile,
     preselectedToolName?: string,
   ) => {
+    if (onRequireAuth && !onRequireAuth(`abrir y ejecutar herramientas de ${srv.name}`)) {
+      return;
+    }
     let conn = liveConnections[srv.id];
     if (!conn || !conn.ok) {
       const checked = await checkSavedServerStatus(srv);
@@ -1015,7 +1036,15 @@ export function McpServerRegistryView({
                       <button
                         type="button"
                         disabled={isChecking}
-                        onClick={() => void checkSavedServerStatus(srv)}
+                        onClick={() => {
+                          if (
+                            onRequireAuth &&
+                            !onRequireAuth(`comprobar el estado de ${srv.name}`)
+                          ) {
+                            return;
+                          }
+                          void checkSavedServerStatus(srv);
+                        }}
                         className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                       >
                         <RefreshCw className={`h-3 w-3 ${isChecking ? 'animate-spin' : ''}`} />

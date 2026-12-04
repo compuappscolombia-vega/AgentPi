@@ -1,15 +1,23 @@
 import type { PiLocalSnapshot } from '../types/pi';
+import {
+  apiFetch,
+  deleteBrowserUserSecret,
+  getActiveUserScope,
+  setBrowserUserSecret,
+} from './activeUserSession';
 
 export interface VaultSecretStatus {
   name: string;
   configured: boolean;
-  source: 'vault' | 'env' | 'none';
+  source: 'vault' | 'browser' | 'env' | 'none';
   maskedPreview: string;
   updatedAt: number | null;
 }
 
 export interface PcVaultInfoResponse {
   ok: boolean;
+  authenticated?: boolean;
+  userScope?: string | null;
   isLocalClient: boolean;
   vaultWritable: boolean;
   encryption: 'AES-256-GCM';
@@ -21,6 +29,7 @@ export interface PcVaultInfoResponse {
   secretCount: number;
   updatedAt: number | null;
   secrets: VaultSecretStatus[];
+  localEnvImportCandidates?: string[];
 }
 
 export interface KnownVaultSecretSpec {
@@ -147,7 +156,7 @@ export const KNOWN_VAULT_SECRETS: KnownVaultSecretSpec[] = [
 ];
 
 export async function fetchPcVaultInfo(): Promise<PcVaultInfoResponse> {
-  const res = await fetch('/api/vault/info', { cache: 'no-store' });
+  const res = await apiFetch('/api/vault/info', { cache: 'no-store' });
   const data = (await res.json()) as PcVaultInfoResponse & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `HTTP ${res.status}`);
@@ -158,8 +167,31 @@ export async function fetchPcVaultInfo(): Promise<PcVaultInfoResponse> {
 export async function savePcVaultSecret(
   name: string,
   value: string,
+  options?: { isLocalVaultWritable?: boolean },
 ): Promise<{ ok: boolean; status: VaultSecretStatus; secretCount?: number }> {
-  const res = await fetch('/api/vault/secrets', {
+  const browserSaved = await setBrowserUserSecret(name, value);
+  if (!browserSaved.ok) {
+    throw new Error(browserSaved.error);
+  }
+
+  // In Cloud/remote mode, secrets stay encrypted inside the user's own browser vault (AES-256-GCM)
+  if (options?.isLocalVaultWritable === false) {
+    return {
+      ok: true,
+      status: {
+        name: browserSaved.name,
+        configured: true,
+        source: 'browser',
+        maskedPreview:
+          browserSaved.name === 'CORPORATE_PROXY_URL'
+            ? value.trim()
+            : `${value.trim().slice(0, 3)}••••${value.trim().slice(-4)}`,
+        updatedAt: Date.now(),
+      },
+    };
+  }
+
+  const res = await apiFetch('/api/vault/secrets', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, value }),
@@ -170,6 +202,21 @@ export async function savePcVaultSecret(
     secretCount?: number;
     error?: string;
   };
+  if (res.status === 403) {
+    return {
+      ok: true,
+      status: {
+        name: browserSaved.name,
+        configured: true,
+        source: 'browser',
+        maskedPreview:
+          browserSaved.name === 'CORPORATE_PROXY_URL'
+            ? value.trim()
+            : `${value.trim().slice(0, 3)}••••${value.trim().slice(-4)}`,
+        updatedAt: Date.now(),
+      },
+    };
+  }
   if (!res.ok || !data.ok || !data.status) {
     throw new Error(data.error || `No se pudo guardar ${name} (HTTP ${res.status})`);
   }
@@ -180,14 +227,40 @@ export async function savePcVaultSecret(
   };
 }
 
-export async function deletePcVaultSecret(name: string): Promise<void> {
-  const res = await fetch(`/api/vault/secrets/${encodeURIComponent(name)}`, {
+export async function deletePcVaultSecret(
+  name: string,
+  options?: { isLocalVaultWritable?: boolean },
+): Promise<void> {
+  await deleteBrowserUserSecret(name);
+  if (options?.isLocalVaultWritable === false) {
+    return;
+  }
+  const res = await apiFetch(`/api/vault/secrets/${encodeURIComponent(name)}`, {
     method: 'DELETE',
   });
+  if (res.status === 403) {
+    return;
+  }
   const data = (await res.json()) as { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) {
     throw new Error(data.error || `No se pudo eliminar ${name} (HTTP ${res.status})`);
   }
+}
+
+export async function importLocalEnvSecretsToUserVault(): Promise<string[]> {
+  const res = await apiFetch('/api/vault/import-env', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    importedNames?: string[];
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'No se pudieron importar las variables locales.');
+  }
+  return data.importedNames || [];
 }
 
 export async function fetchPcWorkspaceSnapshot(
@@ -197,9 +270,12 @@ export async function fetchPcWorkspaceSnapshot(
   snapshot: PiLocalSnapshot | null;
   updatedAt: number | null;
 }> {
-  const scope = scopeId ? `user_${scopeId}` : 'guest';
+  if (!scopeId || !getActiveUserScope()) {
+    return { available: false, snapshot: null, updatedAt: null };
+  }
+  const scope = `user_${scopeId}`;
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/vault/workspace?scope=${encodeURIComponent(scope)}`,
       { cache: 'no-store' },
     );
@@ -225,9 +301,12 @@ export async function savePcWorkspaceSnapshot(
   scopeId: string | null | undefined,
   snapshot: PiLocalSnapshot,
 ): Promise<boolean> {
-  const scope = scopeId ? `user_${scopeId}` : 'guest';
+  if (!scopeId || !getActiveUserScope()) {
+    return false;
+  }
+  const scope = `user_${scopeId}`;
   try {
-    const res = await fetch('/api/vault/workspace', {
+    const res = await apiFetch('/api/vault/workspace', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ scope, snapshot }),

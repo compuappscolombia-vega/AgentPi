@@ -18,6 +18,7 @@ import {
   KNOWN_VAULT_SECRETS,
   deletePcVaultSecret,
   fetchPcVaultInfo,
+  importLocalEnvSecretsToUserVault,
   savePcVaultSecret,
   type PcVaultInfoResponse,
   type VaultSecretStatus,
@@ -65,10 +66,18 @@ declare global {
 }
 
 interface PcVaultPanelProps {
+  isAuthenticated?: boolean;
+  activeUserName?: string;
+  onRequireAuth?: (actionLabel: string) => boolean;
   onSecretUpdated?: () => void;
 }
 
-export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
+export function PcVaultPanel({
+  isAuthenticated,
+  activeUserName,
+  onRequireAuth,
+  onSecretUpdated,
+}: PcVaultPanelProps) {
   const [info, setInfo] = useState<PcVaultInfoResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +97,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
   const [feedUrlDraft, setFeedUrlDraft] = useState('');
   const [updaterBusy, setUpdaterBusy] = useState(false);
   const [updaterError, setUpdaterError] = useState<string | null>(null);
+  const [importingEnv, setImportingEnv] = useState(false);
 
   const loadInfo = useCallback(async () => {
     setLoading(true);
@@ -108,6 +118,14 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
 
   useEffect(() => {
     void loadInfo();
+  }, [loadInfo, isAuthenticated]);
+
+  useEffect(() => {
+    const onAuthChanged = () => {
+      void loadInfo();
+    };
+    window.addEventListener('pi:auth-changed', onAuthChanged);
+    return () => window.removeEventListener('pi:auth-changed', onAuthChanged);
   }, [loadInfo]);
 
   useEffect(() => {
@@ -159,7 +177,13 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
     );
   }, [filterText, info?.secrets]);
 
+  const isVaultLocked = isAuthenticated === false || info?.authenticated === false;
+  const isLocalVaultWritable = Boolean(info?.vaultWritable);
+
   const handleSaveSecret = async (name: string, rawValue?: string) => {
+    if (onRequireAuth && !onRequireAuth(`guardar ${name} en tu bóveda privada`)) {
+      return;
+    }
     const value = (rawValue ?? drafts[name] ?? '').trim();
     if (!value) {
       setError(`Introduce primero un valor para ${name}.`);
@@ -169,11 +193,13 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
     setError(null);
     setNotice(null);
     try {
-      await savePcVaultSecret(name, value);
+      await savePcVaultSecret(name, value, { isLocalVaultWritable });
       setDrafts((prev) => ({ ...prev, [name]: '' }));
       setRevealedInputs((prev) => ({ ...prev, [name]: false }));
       setNotice(
-        `${name} cifrada y activada en memoria al instante (sin reiniciar).`,
+        isLocalVaultWritable
+          ? `${name} cifrada en tu bóveda privada del PC y activada al instante.`
+          : `${name} cifrada en la bóveda privada de tu navegador para esta cuenta.`,
       );
       window.dispatchEvent(new CustomEvent('pi:vault-updated'));
       await loadInfo();
@@ -188,12 +214,15 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
   };
 
   const handleDeleteSecret = async (name: string) => {
+    if (onRequireAuth && !onRequireAuth(`eliminar ${name} de tu bóveda privada`)) {
+      return;
+    }
     setSavingKey(name);
     setError(null);
     setNotice(null);
     try {
-      await deletePcVaultSecret(name);
-      setNotice(`${name} eliminada de la bóveda local del PC.`);
+      await deletePcVaultSecret(name, { isLocalVaultWritable });
+      setNotice(`${name} eliminada de tu bóveda privada.`);
       window.dispatchEvent(new CustomEvent('pi:vault-updated'));
       await loadInfo();
       onSecretUpdated?.();
@@ -208,6 +237,9 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
 
   const handleAddCustom = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (onRequireAuth && !onRequireAuth('agregar una variable secreta privada')) {
+      return;
+    }
     const cleanName = customKeyName.trim().toUpperCase();
     const cleanVal = customKeyValue.trim();
     if (!cleanName || !cleanVal) {
@@ -218,11 +250,11 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
     setError(null);
     setNotice(null);
     try {
-      await savePcVaultSecret(cleanName, cleanVal);
+      await savePcVaultSecret(cleanName, cleanVal, { isLocalVaultWritable });
       setCustomKeyName('');
       setCustomKeyValue('');
       setCustomRevealed(false);
-      setNotice(`${cleanName} guardada en la bóveda local cifrada.`);
+      setNotice(`${cleanName} guardada en tu bóveda privada cifrada.`);
       window.dispatchEvent(new CustomEvent('pi:vault-updated'));
       await loadInfo();
       onSecretUpdated?.();
@@ -232,6 +264,34 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
       );
     } finally {
       setSavingKey(null);
+    }
+  };
+
+  const handleImportLocalEnv = async () => {
+    if (onRequireAuth && !onRequireAuth('importar credenciales desde .env.local')) {
+      return;
+    }
+    setImportingEnv(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const imported = await importLocalEnvSecretsToUserVault();
+      setNotice(
+        imported.length > 0
+          ? `Importadas ${imported.length} llave(s) a tu bóveda privada: ${imported.join(', ')}.`
+          : 'Todas las variables detectadas ya estaban guardadas en tu bóveda privada.',
+      );
+      window.dispatchEvent(new CustomEvent('pi:vault-updated'));
+      await loadInfo();
+      onSecretUpdated?.();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudieron importar las variables locales.',
+      );
+    } finally {
+      setImportingEnv(false);
     }
   };
 
@@ -257,17 +317,39 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
           </button>
         </div>
 
-        {info && !info.vaultWritable ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 space-y-1.5">
+        {isVaultLocked ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 space-y-2">
             <div className="flex items-center gap-1.5 font-semibold">
               <Lock className="h-3.5 w-3.5 shrink-0" />
-              <span>Acceso remoto detectado (Vista previa Cloud)</span>
+              <span>Bóveda privada bloqueada (sesión requerida)</span>
             </div>
             <p>
-              Por seguridad, las API Keys de tu bóveda local solo se leen y
-              cifran cuando ejecutas PiAgent directamente en tu PC (app de
-              escritorio Windows/Mac/Linux o <code className="font-mono">localhost</code>).
-              Nunca se suben a Firestore ni se exponen al navegador.
+              Cada usuario registrado en PiAgent posee su propia bóveda cifrada independiente para guardar Gemini, Frameo, Groq, Ollama o tokens MCP sin mezclarse ni quedar expuesta a terceros.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                onRequireAuth?.('configurar tu bóveda privada de API Keys')
+              }
+              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Iniciar sesión o registrarse para configurar llaves</span>
+            </button>
+          </div>
+        ) : info && !info.vaultWritable ? (
+          <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-2.5 text-[11px] leading-relaxed text-blue-900 dark:border-cyan-900/60 dark:bg-cyan-950/30 dark:text-cyan-100 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 font-semibold">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Bóveda privada en navegador ({activeUserName || 'tu cuenta'})
+                </span>
+              </span>
+              <span className="font-mono text-[10px] opacity-80">AES-256-GCM</span>
+            </div>
+            <p>
+              En modo remoto/nube tus llaves se cifran localmente en tu navegador solo para esta cuenta y se inyectan de forma aislada al servidor al ejecutar trabajos. Nunca se comparten con otros usuarios ni se suben a Firestore.
             </p>
           </div>
         ) : (
@@ -275,7 +357,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-slate-200/80 bg-white/70 p-2 dark:border-slate-800 dark:bg-slate-950/60">
                 <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                  Cifrado en disco
+                  Cifrado en disco ({activeUserName || 'Usuario'})
                 </span>
                 <span className="font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100">
                   {info?.encryption || 'AES-256-GCM'}
@@ -297,7 +379,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
               <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950/70 space-y-1">
                 <div className="flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
                   <FolderOpen className="h-3 w-3 shrink-0" />
-                  <span>Carpeta de datos y base local PC</span>
+                  <span>Carpeta de datos aislada en tu PC</span>
                 </div>
                 <p className="break-all font-mono text-[10px] text-slate-800 dark:text-slate-200">
                   {info.dataDir}
@@ -305,7 +387,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
                 <div className="flex items-center justify-between pt-1 text-[10px] text-slate-500 dark:text-slate-400">
                   <span className="inline-flex items-center gap-1">
                     <HardDrive className="h-3 w-3" />
-                    <span>DB local + {info.secretCount} llaves cifradas</span>
+                    <span>DB local + {info.secretCount} llaves privadas</span>
                   </span>
                   <span className="font-mono">
                     {info.isDesktopApp ? 'App Escritorio' : 'Localhost PC'}
@@ -313,6 +395,30 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
                 </div>
               </div>
             )}
+
+            {info?.isLocalClient &&
+              Array.isArray(info.localEnvImportCandidates) &&
+              info.localEnvImportCandidates.length > 0 && (
+                <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/70 p-2.5 dark:border-emerald-900/60 dark:bg-emerald-950/30 space-y-1.5">
+                  <p className="text-[11px] font-medium text-emerald-900 dark:text-emerald-200">
+                    Detectamos {info.localEnvImportCandidates.length} variable(s) en tu{' '}
+                    <code className="font-mono">.env.local</code> ({info.localEnvImportCandidates.join(', ')}). No se activan automáticamente por privacidad entre cuentas.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={importingEnv}
+                    onClick={() => void handleImportLocalEnv()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>
+                      {importingEnv
+                        ? 'Importando a mi bóveda...'
+                        : 'Importar .env.local a mi cuenta privada'}
+                    </span>
+                  </button>
+                </div>
+              )}
           </div>
         )}
 
@@ -331,7 +437,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
       </section>
 
       {/* Secrets List */}
-      {info?.vaultWritable && (
+      {!isVaultLocked && (
         <>
           <section className="pi-neon-subtle rounded-xl p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -385,10 +491,12 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
                         }`}
                       >
                         {status?.source === 'vault'
-                          ? `Bóveda (${status.maskedPreview})`
-                          : status?.source === 'env'
-                            ? `Env (${status.maskedPreview})`
-                            : 'Sin llave'}
+                          ? `Bóveda PC (${status.maskedPreview})`
+                          : status?.source === 'browser'
+                            ? `Navegador (${status.maskedPreview})`
+                            : status?.source === 'env'
+                              ? `Env (${status.maskedPreview})`
+                              : 'Sin llave'}
                       </span>
                     </div>
 
@@ -442,7 +550,7 @@ export function PcVaultPanel({ onSecretUpdated }: PcVaultPanelProps) {
                         {isBusy ? '...' : 'Guardar'}
                       </button>
 
-                      {status?.source === 'vault' && (
+                      {(status?.source === 'vault' || status?.source === 'browser') && (
                         <button
                           type="button"
                           aria-label={`Eliminar ${spec.name} de bóveda`}

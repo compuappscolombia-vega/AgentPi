@@ -80,6 +80,8 @@ import type {
 interface MediaStudioViewProps {
   config: PiControlConfig;
   gallery: GeneratedMediaItem[];
+  isAuthenticated?: boolean;
+  onRequireAuth?: (actionLabel: string) => boolean;
   onAddToGallery: (item: GeneratedMediaItem) => void;
   onRemoveFromGallery: (id: string) => void;
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
@@ -119,11 +121,15 @@ function fileToDataUrl(file: File): Promise<string> {
 export function MediaStudioView({
   config,
   gallery,
+  isAuthenticated,
+  onRequireAuth,
   onAddToGallery,
   onRemoveFromGallery,
   onUpdateConfig,
   onSendAttachmentToChat,
 }: MediaStudioViewProps) {
+  const guardAuth = (actionLabel: string) =>
+    !onRequireAuth || onRequireAuth(actionLabel);
   const [studioTab, setStudioTab] = useState<StudioTab>('generate');
 
   // --- Mode A: Universal Generator ---
@@ -469,6 +475,7 @@ export function MediaStudioView({
   };
 
   const handleInspectGradio = async () => {
+    if (!guardAuth('inspeccionar un Space de Gradio')) return;
     if (!endpointUrl.trim()) return;
     setIsInspectingGradio(true);
     setGenError(null);
@@ -493,6 +500,7 @@ export function MediaStudioView({
   };
 
   const handleFetchFrameoModels = async (silent = false) => {
+    if (!silent && !guardAuth('consultar los modelos en vivo de Frameo')) return;
     setLoadingFrameoModels(true);
     if (!silent) {
       setGenError(null);
@@ -539,12 +547,13 @@ export function MediaStudioView({
   };
 
   useEffect(() => {
+    if (isAuthenticated === false) return;
     if (engine === 'frameo' && frameoModels.length === 0 && !frameoAutoAttemptedRef.current) {
       frameoAutoAttemptedRef.current = true;
       void handleFetchFrameoModels(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine]);
+  }, [engine, isAuthenticated]);
 
   const finalizeGeneratedAsset = async (raw: {
     dataUrl: string;
@@ -618,6 +627,7 @@ export function MediaStudioView({
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!guardAuth('generar contenido multimedia en Estudio')) return;
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt || isGenerating) return;
 
@@ -809,6 +819,7 @@ export function MediaStudioView({
   };
 
   const handleRunManualSticker = async () => {
+    if (!guardAuth('procesar un sticker en el taller manual')) return;
     if (!manualSourceUrl || manualSourceMime.startsWith('video/')) {
       setManualError('Selecciona o sube una imagen para convertirla en Sticker.');
       return;
@@ -847,6 +858,7 @@ export function MediaStudioView({
   };
 
   const handleRunManualGif = async () => {
+    if (!guardAuth('codificar un GIF animado')) return;
     setManualProcessing(true);
     setManualError(null);
     try {
@@ -894,6 +906,7 @@ export function MediaStudioView({
   };
 
   const handleRunManualVideo = async () => {
+    if (!guardAuth('renderizar un video storyboard')) return;
     const slidesSource =
       multiFrameUrls.length > 0
         ? multiFrameUrls
@@ -936,6 +949,7 @@ export function MediaStudioView({
 
   // --- Mode C handlers ---
   const handleInspectWeb = async (targetUrl: string, label?: string) => {
+    if (!guardAuth('inspeccionar una plataforma web externa')) return;
     const clean = targetUrl.trim();
     if (!clean) return;
     setWebUrl(clean);
@@ -966,6 +980,7 @@ export function MediaStudioView({
   };
 
   const handleImportWebAssetUrl = async () => {
+    if (!guardAuth('importar un recurso multimedia desde URL')) return;
     const clean = webCaptureUrl.trim();
     if (!clean) return;
     setWebImporting(true);
@@ -1086,6 +1101,7 @@ export function MediaStudioView({
 
   const handleConnectMcp = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (!guardAuth('conectar e inspeccionar este servidor MCP')) return;
     if (!mcpUrlCheck.valid || mcpConnecting) return;
     setMcpConnecting(true);
     setMcpError(null);
@@ -1154,6 +1170,7 @@ export function MediaStudioView({
   }, [mcpServerUrl, mcpTransport, mcpAuthMode, mcpSecretEnvVar]);
 
   const handleStartExplorerOAuth = async () => {
+    if (!guardAuth('iniciar sesión OAuth con el servidor MCP')) return;
     const targetUrl = (mcpOAuthChallenge?.serverUrl || mcpServerUrl).trim();
     if (!targetUrl || mcpStartingOAuth) return;
     setMcpStartingOAuth(true);
@@ -1179,6 +1196,7 @@ export function MediaStudioView({
   };
 
   const handleCallMcpTool = async () => {
+    if (!guardAuth('ejecutar una herramienta del servidor MCP')) return;
     if (!selectedMcpTool || mcpCalling) return;
     setMcpCalling(true);
     setMcpError(null);
@@ -2974,6 +2992,7 @@ export function MediaStudioView({
                     <button
                       type="button"
                       onClick={() => {
+                        if (!guardAuth('conectar el puente ligero de Gradio')) return;
                         setEngine('gradio');
                         setEndpointUrl(webStatus.finalUrl || webUrl);
                         setStudioTab('generate');
@@ -3136,6 +3155,8 @@ export function MediaStudioView({
               <McpServerRegistryView
                 config={config}
                 savedServers={savedMcpServers}
+                isAuthenticated={isAuthenticated}
+                onRequireAuth={onRequireAuth}
                 onSaveServer={(profile) => {
                   onUpdateConfig({
                     savedMcpServers: [profile, ...savedMcpServers],
@@ -3453,6 +3474,7 @@ export function MediaStudioView({
                         <button
                           type="button"
                           onClick={async () => {
+                            if (!guardAuth('cerrar la sesión OAuth MCP')) return;
                             await logoutMcpOAuth(mcpConnectResult.serverUrl);
                             setMcpConnectResult(null);
                           }}

@@ -14,6 +14,7 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { DEFAULT_CONFIG, DEFAULT_ROLES } from '../data/presetRoles';
+import { createAllDefaultConnectorProfiles } from './connectorIsolation';
 import { normalizeAppTheme } from './themes';
 import type {
   AgentRole,
@@ -459,31 +460,50 @@ export async function loadOrCreateCloudWorkspace(
   const email = clampString(user.email || `${uid}@cloud.local`, 254);
 
   if (!userSnap.exists()) {
-    // Register brand new Cloud account and migrate local seed snapshot
-    const rolesToSeed = seedSnapshot.roles?.length ? seedSnapshot.roles : DEFAULT_ROLES;
-    const activeRoleId = sanitizeFirestoreId(
-      seedSnapshot.activeRoleId || rolesToSeed[0].id,
-      'role',
-    );
-    const sessionsToSeed = seedSnapshot.sessions?.length
-      ? seedSnapshot.sessions
-      : [
-          {
-            id: `sess_${Date.now()}`,
-            title: 'Nueva conversación',
-            roleId: activeRoleId,
-            roleTitle: rolesToSeed[0].title,
-            roleIds: [activeRoleId],
-            messages: [],
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-          },
-        ];
-    const activeSessionId = sanitizeFirestoreId(
-      seedSnapshot.activeSessionId || sessionsToSeed[0].id,
-      'sess',
-    );
+    // Brand-new Cloud account starts strictly clean & isolated per user:
+    // never inherit another user's or guest's APIs, MCP servers, connectors, or memories.
+    const rolesToSeed = DEFAULT_ROLES;
+    const activeRoleId = sanitizeFirestoreId(rolesToSeed[0].id, 'role');
+    const cleanSession: ConversationSession = {
+      id: `sess_${Date.now()}`,
+      title: 'Nueva conversación',
+      roleId: activeRoleId,
+      roleTitle: rolesToSeed[0].title,
+      roleIds: [activeRoleId],
+      messages: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const sessionsToSeed: ConversationSession[] = [cleanSession];
+    const activeSessionId = sanitizeFirestoreId(cleanSession.id, 'sess');
     const preferredTheme = normalizeAppTheme(seedSnapshot.config?.theme);
+    const cleanConfig: PiControlConfig = {
+      ...DEFAULT_CONFIG,
+      aiProvider: 'gemini',
+      theme: preferredTheme,
+      reasoningMode: seedSnapshot.config?.reasoningMode || DEFAULT_CONFIG.reasoningMode,
+      responseStyle: seedSnapshot.config?.responseStyle || DEFAULT_CONFIG.responseStyle,
+      voiceLanguage: seedSnapshot.config?.voiceLanguage || DEFAULT_CONFIG.voiceLanguage,
+      controlPanelOpen:
+        seedSnapshot.config?.controlPanelOpen ?? DEFAULT_CONFIG.controlPanelOpen,
+      cloudMemoryCategories:
+        Array.isArray(seedSnapshot.config?.cloudMemoryCategories) &&
+        seedSnapshot.config.cloudMemoryCategories.length > 0
+          ? seedSnapshot.config.cloudMemoryCategories
+          : [...DEFAULT_CLOUD_MEMORY_CATEGORIES],
+      savedConnectors: [],
+      activeSavedConnectorId: '',
+      savedMediaConnectors: [],
+      savedMcpServers: [],
+      proxyAuthHeaders: [],
+      ollamaHeaders: [],
+      ollamaDiscoveredModels: [],
+      discoveredWebserviceModels: [],
+      webserviceHeaderName: '',
+      webserviceHeaderValue: '',
+      userNotes: '',
+      connectorProfilesByKey: createAllDefaultConnectorProfiles(),
+    };
 
     try {
       await setDoc(userRef, {
@@ -493,7 +513,7 @@ export async function loadOrCreateCloudWorkspace(
         preferredTheme,
         activeRoleId,
         activeSessionId,
-        config: sanitizeConfigForCloud(seedSnapshot.config || DEFAULT_CONFIG),
+        config: sanitizeConfigForCloud(cleanConfig),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -512,7 +532,7 @@ export async function loadOrCreateCloudWorkspace(
       handleFirestoreError(err, OperationType.CREATE, privatePath);
     }
 
-    // Seed roles, memories, sessions and messages cleanly in batches
+    // Seed clean default roles and an empty starter session
     const operations: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
     for (const r of rolesToSeed) {
       const rid = sanitizeFirestoreId(r.id, 'role');
@@ -521,32 +541,12 @@ export async function loadOrCreateCloudWorkspace(
         data: buildRolePayload(uid, r, true),
       });
     }
-    const selectedCloudCats = new Set<MemoryCategory>(
-      Array.isArray(seedSnapshot.config?.cloudMemoryCategories)
-        ? seedSnapshot.config.cloudMemoryCategories
-        : DEFAULT_CLOUD_MEMORY_CATEGORIES,
-    );
-    for (const m of seedSnapshot.memories || []) {
-      if (!selectedCloudCats.has(m.category)) continue;
-      const mid = sanitizeFirestoreId(m.id, 'mem');
-      operations.push({
-        ref: doc(db, 'users', uid, 'memories', mid),
-        data: buildMemoryPayload(uid, m, true),
-      });
-    }
     for (const s of sessionsToSeed) {
       const sid = sanitizeFirestoreId(s.id, 'sess');
       operations.push({
         ref: doc(db, 'users', uid, 'sessions', sid),
         data: buildSessionPayload(uid, s, true),
       });
-      for (const msg of s.messages || []) {
-        const msgid = sanitizeFirestoreId(msg.id, 'msg');
-        operations.push({
-          ref: doc(db, 'users', uid, 'sessions', sid, 'messages', msgid),
-          data: buildMessagePayload(uid, sid, msg, true),
-        });
-      }
     }
 
     try {
@@ -577,11 +577,14 @@ export async function loadOrCreateCloudWorkspace(
         photoURL: user.photoURL || undefined,
       },
       snapshot: {
-        ...seedSnapshot,
+        version: 1,
+        exportedAt: now,
         activeRoleId,
         activeSessionId,
         roles: rolesToSeed,
+        memories: [],
         sessions: sessionsToSeed,
+        config: cleanConfig,
       },
     };
   }
@@ -734,9 +737,14 @@ export async function loadOrCreateCloudWorkspace(
 
   const finalRoles = roles.length > 0 ? roles : DEFAULT_ROLES;
   const preferredTheme = normalizeAppTheme(userData.preferredTheme);
+  const rawCloudConfig = (userData.config as Partial<PiControlConfig>) || {};
   const mergedConfig: PiControlConfig = {
     ...DEFAULT_CONFIG,
-    ...((userData.config as Partial<PiControlConfig>) || {}),
+    ...rawCloudConfig,
+    connectorProfilesByKey: {
+      ...createAllDefaultConnectorProfiles(),
+      ...(rawCloudConfig.connectorProfilesByKey || {}),
+    },
   };
 
   const finalSessions =

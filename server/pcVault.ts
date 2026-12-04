@@ -8,9 +8,15 @@ export interface VaultSecretEntry {
   updatedAt: number;
 }
 
-interface VaultDecryptedPayload {
+interface VaultDecryptedPayloadV1 {
   version: 1;
   secrets: Record<string, VaultSecretEntry>;
+}
+
+interface VaultDecryptedPayloadV2 {
+  version: 2;
+  scopedSecrets: Record<string, Record<string, VaultSecretEntry>>;
+  legacyUnscoped?: Record<string, VaultSecretEntry>;
 }
 
 interface EncryptedVaultEnvelope {
@@ -25,7 +31,7 @@ interface EncryptedVaultEnvelope {
 export interface VaultSecretStatus {
   name: string;
   configured: boolean;
-  source: 'vault' | 'env' | 'none';
+  source: 'vault' | 'browser' | 'env' | 'none';
   maskedPreview: string;
   updatedAt: number | null;
 }
@@ -43,17 +49,38 @@ export interface PcVaultSummary {
 }
 
 const VAULT_AAD = Buffer.from('piagent-pc-vault-v1', 'utf8');
-const SAFE_SCOPE_REGEX = /^(guest|user_[a-zA-Z0-9_-]{1,80})$/;
+const SAFE_AUTH_SCOPE_REGEX = /^user_[a-zA-Z0-9_-]{1,80}$/;
+const SAFE_WORKSPACE_SCOPE_REGEX = /^(guest|user_[a-zA-Z0-9_-]{1,80})$/;
 
 export const SAFE_VAULT_KEY_REGEX =
   /^(API_KEY|GEMINI_API_KEY|FRAMEO_API_KEY|GFLOW_CLI_DAEMON_TOKEN|GFLOW_DAEMON_TOKEN|OLLAMA_API_KEY|WEBSERVICE_API_KEY|ONEAI_API_KEY|ONEAIAPIKEY_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY|GROQ_API_KEY|HF_TOKEN|HUGGINGFACE_API_KEY|FAL_KEY|REPLICATE_API_TOKEN|RUNWAY_API_KEY|LUMA_API_KEY|STABILITY_API_KEY|POLLINATIONS_API_KEY|PROXY_AUTH_TOKEN|CORPORATE_PROXY_AUTH|CORPORATE_PROXY_URL|[A-Z][A-Z0-9_]{1,48}_(API_KEY|TOKEN|KEY|SECRET))$/;
 
 let cachedDataDir: string | null = null;
 let cachedMasterKey: Buffer | null = null;
-let cachedVaultPayload: VaultDecryptedPayload = { version: 1, secrets: {} };
+let cachedVaultPayload: VaultDecryptedPayloadV2 = {
+  version: 2,
+  scopedSecrets: Object.create(null) as Record<string, Record<string, VaultSecretEntry>>,
+  legacyUnscoped: Object.create(null) as Record<string, VaultSecretEntry>,
+};
 let cachedVaultUpdatedAt: number | null = null;
 let vaultInitialized = false;
 const bootEnvSnapshot = new Map<string, string>();
+
+export function normalizeAuthenticatedUserScope(rawScope?: string | null): string | null {
+  if (!rawScope || typeof rawScope !== 'string') return null;
+  const trimmed = rawScope.trim();
+  if (!trimmed) return null;
+  const candidate = trimmed.startsWith('user_') ? trimmed : `user_${trimmed}`;
+  if (!SAFE_AUTH_SCOPE_REGEX.test(candidate)) return null;
+  if (
+    candidate === '__proto__' ||
+    candidate === 'constructor' ||
+    candidate === 'prototype'
+  ) {
+    return null;
+  }
+  return candidate;
+}
 
 export function resolvePiAgentDataDir(): string {
   if (cachedDataDir) return cachedDataDir;
@@ -145,7 +172,24 @@ function resolveMasterKey(): Buffer {
   return cachedMasterKey;
 }
 
-function encryptPayload(payload: VaultDecryptedPayload): EncryptedVaultEnvelope {
+function sanitizeSecretMap(rawMap: unknown): Record<string, VaultSecretEntry> {
+  const out = Object.create(null) as Record<string, VaultSecretEntry>;
+  if (!rawMap || typeof rawMap !== 'object') return out;
+  for (const [k, v] of Object.entries(rawMap as Record<string, unknown>)) {
+    const upper = k.trim().toUpperCase();
+    if (!SAFE_VAULT_KEY_REGEX.test(upper)) continue;
+    if (!v || typeof v !== 'object') continue;
+    const rec = v as Partial<VaultSecretEntry>;
+    if (typeof rec.value !== 'string' || !rec.value.trim()) continue;
+    out[upper] = {
+      value: rec.value.trim(),
+      updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : Date.now(),
+    };
+  }
+  return out;
+}
+
+function encryptPayload(payload: VaultDecryptedPayloadV2): EncryptedVaultEnvelope {
   const key = resolveMasterKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -164,7 +208,7 @@ function encryptPayload(payload: VaultDecryptedPayload): EncryptedVaultEnvelope 
 }
 
 function decryptEnvelope(rawJson: string): {
-  payload: VaultDecryptedPayload;
+  payload: VaultDecryptedPayloadV2;
   updatedAt: number | null;
 } {
   const parsed = JSON.parse(rawJson) as Partial<EncryptedVaultEnvelope>;
@@ -189,14 +233,48 @@ function decryptEnvelope(rawJson: string): {
     decipher.update(ciphertext),
     decipher.final(),
   ]);
-  const payload = JSON.parse(decrypted.toString('utf8')) as VaultDecryptedPayload;
-  if (!payload || payload.version !== 1 || typeof payload.secrets !== 'object') {
+  const rawPayload = JSON.parse(decrypted.toString('utf8')) as
+    | Partial<VaultDecryptedPayloadV1>
+    | Partial<VaultDecryptedPayloadV2>;
+
+  if (!rawPayload || (rawPayload.version !== 1 && rawPayload.version !== 2)) {
     throw new Error('Contenido descifrado de bóveda corrupto.');
   }
+
+  if (rawPayload.version === 1) {
+    return {
+      payload: {
+        version: 2,
+        scopedSecrets: Object.create(null) as Record<
+          string,
+          Record<string, VaultSecretEntry>
+        >,
+        legacyUnscoped: sanitizeSecretMap(
+          (rawPayload as Partial<VaultDecryptedPayloadV1>).secrets,
+        ),
+      },
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : null,
+    };
+  }
+
+  const v2 = rawPayload as Partial<VaultDecryptedPayloadV2>;
+  const safeScoped = Object.create(null) as Record<
+    string,
+    Record<string, VaultSecretEntry>
+  >;
+  if (v2.scopedSecrets && typeof v2.scopedSecrets === 'object') {
+    for (const [scopeKey, secretMap] of Object.entries(v2.scopedSecrets)) {
+      const normalized = normalizeAuthenticatedUserScope(scopeKey);
+      if (!normalized) continue;
+      safeScoped[normalized] = sanitizeSecretMap(secretMap);
+    }
+  }
+
   return {
     payload: {
-      version: 1,
-      secrets: payload.secrets || {},
+      version: 2,
+      scopedSecrets: safeScoped,
+      legacyUnscoped: sanitizeSecretMap(v2.legacyUnscoped),
     },
     updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : null,
   };
@@ -260,7 +338,8 @@ export function validateVaultSecretInput(
     } catch {
       return {
         ok: false,
-        error: 'CORPORATE_PROXY_URL debe ser una URL válida (ej. http://proxy.empresa.local:8080).',
+        error:
+          'CORPORATE_PROXY_URL debe ser una URL válida (ej. http://proxy.empresa.local:8080).',
       };
     }
   }
@@ -271,8 +350,8 @@ export function validateVaultSecretInput(
 export function initPcVault(): PcVaultSummary {
   if (!vaultInitialized) {
     for (const [k, v] of Object.entries(process.env)) {
-      if (typeof v === 'string' && SAFE_VAULT_KEY_REGEX.test(k)) {
-        bootEnvSnapshot.set(k, v);
+      if (typeof v === 'string' && v.trim() && SAFE_VAULT_KEY_REGEX.test(k)) {
+        bootEnvSnapshot.set(k, v.trim());
       }
     }
   }
@@ -287,25 +366,23 @@ export function initPcVault(): PcVaultSummary {
       const { payload, updatedAt } = decryptEnvelope(raw);
       cachedVaultPayload = payload;
       cachedVaultUpdatedAt = updatedAt;
-      for (const [key, entry] of Object.entries(payload.secrets)) {
-        if (
-          SAFE_VAULT_KEY_REGEX.test(key) &&
-          entry &&
-          typeof entry.value === 'string' &&
-          entry.value.trim()
-        ) {
-          process.env[key] = entry.value.trim();
-        }
-      }
     } catch (err) {
       console.error(
         '[pcVault] No se pudo descifrar secrets.vault.enc:',
         err instanceof Error ? err.message : String(err),
       );
-      cachedVaultPayload = { version: 1, secrets: {} };
+      cachedVaultPayload = {
+        version: 2,
+        scopedSecrets: Object.create(null),
+        legacyUnscoped: Object.create(null),
+      };
     }
   } else {
-    cachedVaultPayload = { version: 1, secrets: {} };
+    cachedVaultPayload = {
+      version: 2,
+      scopedSecrets: Object.create(null),
+      legacyUnscoped: Object.create(null),
+    };
     cachedVaultUpdatedAt = null;
   }
 
@@ -313,7 +390,13 @@ export function initPcVault(): PcVaultSummary {
   return getVaultSummary();
 }
 
-export function getVaultSummary(): PcVaultSummary {
+export function getVaultSummary(userScope?: string | null): PcVaultSummary {
+  const safeScope = normalizeAuthenticatedUserScope(userScope);
+  const scopeEntries =
+    safeScope && cachedVaultPayload.scopedSecrets[safeScope]
+      ? cachedVaultPayload.scopedSecrets[safeScope]
+      : null;
+
   return {
     initialized: vaultInitialized,
     encryption: 'AES-256-GCM',
@@ -322,12 +405,57 @@ export function getVaultSummary(): PcVaultSummary {
     dataDir: resolvePiAgentDataDir(),
     secretsFile: getSecretsFilePath(),
     workspaceFile: getWorkspaceFilePath(),
-    secretCount: Object.keys(cachedVaultPayload.secrets).length,
+    secretCount: scopeEntries ? Object.keys(scopeEntries).length : 0,
     updatedAt: cachedVaultUpdatedAt,
   };
 }
 
-export function listVaultSecretsStatus(trackedNames: string[]): VaultSecretStatus[] {
+export function getScopedVaultSecret(
+  userScope: string | null | undefined,
+  rawName: string,
+  extraRequestSecrets?: Record<string, string>,
+): string {
+  if (!vaultInitialized) {
+    initPcVault();
+  }
+  const safeScope = normalizeAuthenticatedUserScope(userScope);
+  if (!safeScope) return '';
+
+  const name = rawName.trim().toUpperCase();
+  if (!name || !SAFE_VAULT_KEY_REGEX.test(name)) return '';
+
+  const userBucket = cachedVaultPayload.scopedSecrets[safeScope];
+  const diskVal =
+    userBucket && Object.prototype.hasOwnProperty.call(userBucket, name)
+      ? userBucket[name]?.value?.trim() || ''
+      : '';
+  if (diskVal) return diskVal;
+
+  if (
+    extraRequestSecrets &&
+    Object.prototype.hasOwnProperty.call(extraRequestSecrets, name)
+  ) {
+    return (extraRequestSecrets[name] || '').trim();
+  }
+
+  return '';
+}
+
+export function listVaultSecretsStatus(
+  trackedNames: string[],
+  userScope: string | null | undefined,
+  extraRequestSecrets?: Record<string, string>,
+): VaultSecretStatus[] {
+  if (!vaultInitialized) {
+    initPcVault();
+  }
+  const safeScope = normalizeAuthenticatedUserScope(userScope);
+  if (!safeScope) return [];
+
+  const userBucket =
+    cachedVaultPayload.scopedSecrets[safeScope] ||
+    (Object.create(null) as Record<string, VaultSecretEntry>);
+
   const orderedNames: string[] = [];
   const seen = new Set<string>();
   const pushName = (raw: string) => {
@@ -338,16 +466,19 @@ export function listVaultSecretsStatus(trackedNames: string[]): VaultSecretStatu
   };
 
   for (const name of trackedNames) pushName(name);
-  for (const name of Object.keys(cachedVaultPayload.secrets)) pushName(name);
-  for (const name of Object.keys(process.env)) {
-    if (SAFE_VAULT_KEY_REGEX.test(name) && (process.env[name] || '').trim()) {
-      pushName(name);
+  for (const name of Object.keys(userBucket)) pushName(name);
+  if (extraRequestSecrets) {
+    for (const name of Object.keys(extraRequestSecrets)) {
+      if ((extraRequestSecrets[name] || '').trim()) {
+        pushName(name);
+      }
     }
   }
 
   return orderedNames.map((name) => {
-    const vaultEntry = cachedVaultPayload.secrets[name];
-    const envValue = (process.env[name] || '').trim();
+    const vaultEntry = Object.prototype.hasOwnProperty.call(userBucket, name)
+      ? userBucket[name]
+      : undefined;
     if (vaultEntry && vaultEntry.value.trim()) {
       const displayVal =
         name === 'CORPORATE_PROXY_URL'
@@ -361,17 +492,24 @@ export function listVaultSecretsStatus(trackedNames: string[]): VaultSecretStatu
         updatedAt: vaultEntry.updatedAt,
       };
     }
-    if (envValue) {
+
+    const reqVal =
+      extraRequestSecrets &&
+      Object.prototype.hasOwnProperty.call(extraRequestSecrets, name)
+        ? (extraRequestSecrets[name] || '').trim()
+        : '';
+    if (reqVal) {
       const displayVal =
-        name === 'CORPORATE_PROXY_URL' ? envValue : maskSecretValue(envValue);
+        name === 'CORPORATE_PROXY_URL' ? reqVal : maskSecretValue(reqVal);
       return {
         name,
         configured: true,
-        source: 'env',
+        source: 'browser',
         maskedPreview: displayVal,
         updatedAt: null,
       };
     }
+
     return {
       name,
       configured: false,
@@ -385,22 +523,32 @@ export function listVaultSecretsStatus(trackedNames: string[]): VaultSecretStatu
 export function setVaultSecret(
   rawName: string,
   rawValue: string,
+  userScope: string | null | undefined,
 ): { ok: true; status: VaultSecretStatus } | { ok: false; error: string } {
   if (!vaultInitialized) {
     initPcVault();
+  }
+  const safeScope = normalizeAuthenticatedUserScope(userScope);
+  if (!safeScope) {
+    return {
+      ok: false,
+      error: 'Debes iniciar sesión para guardar credenciales privadas en tu bóveda.',
+    };
   }
   const checked = validateVaultSecretInput(rawName, rawValue);
   if (!checked.ok) {
     return checked;
   }
 
+  if (!cachedVaultPayload.scopedSecrets[safeScope]) {
+    cachedVaultPayload.scopedSecrets[safeScope] = Object.create(null);
+  }
   const now = Date.now();
-  cachedVaultPayload.secrets[checked.name] = {
+  cachedVaultPayload.scopedSecrets[safeScope][checked.name] = {
     value: checked.value,
     updatedAt: now,
   };
   persistVaultToDisk();
-  process.env[checked.name] = checked.value;
 
   return {
     ok: true,
@@ -419,35 +567,102 @@ export function setVaultSecret(
 
 export function deleteVaultSecret(
   rawName: string,
+  userScope: string | null | undefined,
 ): { ok: true; name: string; removed: boolean } | { ok: false; error: string } {
   if (!vaultInitialized) {
     initPcVault();
+  }
+  const safeScope = normalizeAuthenticatedUserScope(userScope);
+  if (!safeScope) {
+    return {
+      ok: false,
+      error: 'Debes iniciar sesión para modificar tu bóveda privada.',
+    };
   }
   const name = rawName.trim().toUpperCase();
   if (!name || !SAFE_VAULT_KEY_REGEX.test(name)) {
     return { ok: false, error: 'Nombre de variable inválido.' };
   }
 
-  const existed = Boolean(cachedVaultPayload.secrets[name]);
-  if (existed) {
-    delete cachedVaultPayload.secrets[name];
+  const bucket = cachedVaultPayload.scopedSecrets[safeScope];
+  const existed = Boolean(
+    bucket && Object.prototype.hasOwnProperty.call(bucket, name),
+  );
+  if (existed && bucket) {
+    delete bucket[name];
     persistVaultToDisk();
-  }
-
-  if (bootEnvSnapshot.has(name)) {
-    process.env[name] = bootEnvSnapshot.get(name)!;
-  } else {
-    delete process.env[name];
   }
 
   return { ok: true, name, removed: existed };
 }
 
-function normalizeScopeKey(rawScope?: string): string {
+export function getLocalEnvImportCandidates(): string[] {
+  if (!vaultInitialized) {
+    initPcVault();
+  }
+  const names = new Set<string>();
+  for (const [k, v] of bootEnvSnapshot.entries()) {
+    if (v && SAFE_VAULT_KEY_REGEX.test(k)) names.add(k);
+  }
+  if (cachedVaultPayload.legacyUnscoped) {
+    for (const [k, entry] of Object.entries(cachedVaultPayload.legacyUnscoped)) {
+      if (entry?.value?.trim() && SAFE_VAULT_KEY_REGEX.test(k)) names.add(k);
+    }
+  }
+  return Array.from(names).sort();
+}
+
+export function importLocalEnvToUserVault(
+  userScope: string | null | undefined,
+): { ok: true; importedNames: string[] } | { ok: false; error: string } {
+  if (!vaultInitialized) {
+    initPcVault();
+  }
+  const safeScope = normalizeAuthenticatedUserScope(userScope);
+  if (!safeScope) {
+    return {
+      ok: false,
+      error: 'Debes iniciar sesión para importar llaves locales a tu perfil.',
+    };
+  }
+  if (!cachedVaultPayload.scopedSecrets[safeScope]) {
+    cachedVaultPayload.scopedSecrets[safeScope] = Object.create(null);
+  }
+  const target = cachedVaultPayload.scopedSecrets[safeScope];
+  const importedNames: string[] = [];
+  const now = Date.now();
+
+  for (const [k, val] of bootEnvSnapshot.entries()) {
+    if (!val || !SAFE_VAULT_KEY_REGEX.test(k)) continue;
+    if (!Object.prototype.hasOwnProperty.call(target, k)) {
+      target[k] = { value: val, updatedAt: now };
+      importedNames.push(k);
+    }
+  }
+
+  if (cachedVaultPayload.legacyUnscoped) {
+    for (const [k, entry] of Object.entries(cachedVaultPayload.legacyUnscoped)) {
+      const val = entry?.value?.trim();
+      if (!val || !SAFE_VAULT_KEY_REGEX.test(k)) continue;
+      if (!Object.prototype.hasOwnProperty.call(target, k)) {
+        target[k] = { value: val, updatedAt: entry.updatedAt || now };
+        importedNames.push(k);
+      }
+    }
+  }
+
+  if (importedNames.length > 0) {
+    persistVaultToDisk();
+  }
+
+  return { ok: true, importedNames };
+}
+
+function normalizeWorkspaceScopeKey(rawScope?: string): string {
   const trimmed = (rawScope || 'guest').trim();
   if (!trimmed || trimmed === 'guest') return 'guest';
   const candidate = trimmed.startsWith('user_') ? trimmed : `user_${trimmed}`;
-  if (!SAFE_SCOPE_REGEX.test(candidate)) {
+  if (!SAFE_WORKSPACE_SCOPE_REGEX.test(candidate)) {
     return 'guest';
   }
   if (
@@ -477,7 +692,7 @@ function readWorkspaceStore(): WorkspaceDiskStore {
     const safeScopes = Object.create(null) as Record<string, unknown>;
     if (parsed && parsed.scopes && typeof parsed.scopes === 'object') {
       for (const [k, v] of Object.entries(parsed.scopes)) {
-        if (SAFE_SCOPE_REGEX.test(k)) {
+        if (SAFE_WORKSPACE_SCOPE_REGEX.test(k)) {
           safeScopes[k] = v;
         }
       }
@@ -498,7 +713,7 @@ export function readLocalWorkspaceSnapshot(rawScope?: string): {
   updatedAt: number | null;
   workspaceFile: string;
 } {
-  const scopeKey = normalizeScopeKey(rawScope);
+  const scopeKey = normalizeWorkspaceScopeKey(rawScope);
   const store = readWorkspaceStore();
   const snapshot = Object.prototype.hasOwnProperty.call(store.scopes, scopeKey)
     ? store.scopes[scopeKey]
@@ -534,7 +749,7 @@ export function writeLocalWorkspaceSnapshot(
     };
   }
 
-  const scopeKey = normalizeScopeKey(rawScope);
+  const scopeKey = normalizeWorkspaceScopeKey(rawScope);
   const store = readWorkspaceStore();
   const now = Date.now();
   store.scopes[scopeKey] = JSON.parse(serializedSnap);

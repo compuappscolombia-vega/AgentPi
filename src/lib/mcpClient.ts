@@ -1,3 +1,4 @@
+import { apiFetch } from './activeUserSession';
 import type {
   McpServerProfile,
   McpTransportType,
@@ -463,7 +464,7 @@ export async function connectMcpServer(params: {
   customHeaderValue?: string;
   customHeaders?: ProxyAuthHeader[];
 }): Promise<McpConnectResult> {
-  const res = await fetch('/api/mcp/connect', {
+  const res = await apiFetch('/api/mcp/connect', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -486,7 +487,7 @@ export async function callMcpTool(params: {
   customHeaderValue?: string;
   customHeaders?: ProxyAuthHeader[];
 }): Promise<McpCallResult> {
-  const res = await fetch('/api/mcp/call', {
+  const res = await apiFetch('/api/mcp/call', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -510,7 +511,7 @@ export async function startMcpOAuth(params: {
   scopes?: string[];
   error?: string;
 }> {
-  const res = await fetch('/api/mcp/oauth/start', {
+  const res = await apiFetch('/api/mcp/oauth/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -533,7 +534,7 @@ export async function getMcpOAuthStatus(serverUrl: string): Promise<{
   connected: boolean;
   expiresAt?: number;
 }> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/mcp/oauth/status?serverUrl=${encodeURIComponent(serverUrl)}`,
   );
   return (await res.json()) as {
@@ -544,7 +545,7 @@ export async function getMcpOAuthStatus(serverUrl: string): Promise<{
 }
 
 export async function logoutMcpOAuth(serverUrl: string): Promise<void> {
-  await fetch('/api/mcp/oauth/logout', {
+  await apiFetch('/api/mcp/oauth/logout', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ serverUrl }),
@@ -655,7 +656,7 @@ export async function translateMcpTextsToSpanish(
 
   try {
     const batch = uniqueMissing.slice(0, 25);
-    const res = await fetch('/api/mcp/translate', {
+    const res = await apiFetch('/api/mcp/translate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ texts: batch }),

@@ -1,3 +1,4 @@
+import { apiFetch } from './activeUserSession';
 import {
   getEffectiveChatConnector,
   getEffectiveOllamaConfig,
@@ -138,7 +139,7 @@ export async function searchWeb(
   signal?: AbortSignal,
   maxResults = 4,
 ): Promise<{ ok: boolean; results: WebSearchResultItem[]; error?: string }> {
-  const res = await fetch('/api/pi/web/search', {
+  const res = await apiFetch('/api/pi/web/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
@@ -162,7 +163,7 @@ export async function browseWebUrl(
   config: PiControlConfig,
   signal?: AbortSignal,
 ): Promise<WebBrowseResult> {
-  const res = await fetch('/api/pi/web/browse', {
+  const res = await apiFetch('/api/pi/web/browse', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
@@ -182,7 +183,7 @@ export async function executeDocumentedIntegration(
   config: PiControlConfig,
   signal?: AbortSignal,
 ): Promise<WebIntegrationExecutionResult> {
-  const res = await fetch('/api/pi/web/execute-integration', {
+  const res = await apiFetch('/api/pi/web/execute-integration', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
@@ -394,7 +395,7 @@ export async function runSingleModelCompletion(params: {
   }
 
   // Default: Gemini stream endpoint
-  const response = await fetch('/api/pi/stream', {
+  const response = await apiFetch('/api/pi/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiFetch } from '../lib/activeUserSession';
 import type { VoiceLanguage } from '../types/pi';
 
 interface SpeechRecognitionAlternativeLike {
@@ -292,7 +293,7 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
             binary += String.fromCharCode(bytes[i]);
           }
           const audioBase64 = btoa(binary);
-          const resp = await fetch('/api/pi/transcribe', {
+          const resp = await apiFetch('/api/pi/transcribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

@@ -7,6 +7,7 @@ import {
   LogIn,
   LogOut,
   RefreshCw,
+  ShieldAlert,
   UserCheck,
   UserPlus,
 } from 'lucide-react';
@@ -66,6 +67,7 @@ interface ProfileAuthViewProps {
   onForceCloudSync?: () => Promise<void>;
   cloudSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
   cloudSyncError?: string | null;
+  authGateReason?: string | null;
   onCloudGoogleLogin: () => Promise<void>;
   onLogin: (input: { email: string; password: string }) => Promise<void>;
   onRegister: (input: {
@@ -99,6 +101,7 @@ export function ProfileAuthView({
   onForceCloudSync,
   cloudSyncStatus = 'idle',
   cloudSyncError = null,
+  authGateReason = null,
   onCloudGoogleLogin,
   onLogin,
   onRegister,
@@ -122,7 +125,7 @@ export function ProfileAuthView({
   const [regConfirm, setRegConfirm] = useState('');
   const [regBio, setRegBio] = useState('');
   const [regTheme, setRegTheme] = useState<AppThemeId>(theme);
-  const [migrateGuestData, setMigrateGuestData] = useState(true);
+  const [migrateGuestData, setMigrateGuestData] = useState(false);
 
   // Active profile editor state
   const [editName, setEditName] = useState(activeUser?.name ?? '');
@@ -277,6 +280,21 @@ export function ProfileAuthView({
             </div>
           )}
 
+          {!activeUser && authGateReason && (
+            <div className="pi-neon-subtle flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-100">
+              <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  Inicio de sesión requerido para ejecutar trabajos en PiAgent
+                </p>
+                <p className="leading-relaxed opacity-90">
+                  Puedes explorar libremente la plataforma, pero para{' '}
+                  <span className="font-semibold">{authGateReason}</span> debes iniciar sesión o crear tu cuenta privada. Cada usuario configura y aísla sus propias APIs, MCP de Frameo y llaves secretas.
+                </p>
+              </div>
+            </div>
+          )}
+
           {!activeUser ? (
             <div className="space-y-6">
               {/* Primary Cloud Firestore Auth Card */}
@@ -290,7 +308,7 @@ export function ProfileAuthView({
                     Registro y login automático con Google
                   </h2>
                   <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400 max-w-xl">
-                    Al entrar con Google creamos o cargamos tu cuenta en Cloud Firestore y migramos tus sesiones, historial de chats, roles y configuración para conservarlos desde cualquier dispositivo.
+                    Al entrar con Google creamos o cargamos tu espacio privado en Cloud Firestore. Los usuarios nuevos inician con sus conexiones limpias para parametrizar por separado sus APIs, Frameo y servidores MCP.
                   </p>
                 </div>
                 <button
@@ -496,7 +514,7 @@ export function ProfileAuthView({
                         className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                       />
                       <span className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                        Conservar y migrar mis chats, roles y ajustes actuales de esta sesión hacia mi nuevo perfil.
+                        Conservar solo mis conversaciones y roles de esta sesión (las conexiones MCP, APIs y llaves siempre son privadas por usuario).
                       </span>
                     </label>
 

@@ -32,6 +32,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   parseAttachmentFile,
 } from '../lib/fileAttachments';
+import { apiFetch, getActiveUserScope } from '../lib/activeUserSession';
 import {
   getConnectorConfig,
   getEffectiveChatConnector,
@@ -252,7 +253,7 @@ export function ChatWorkspace({
     let active = true;
     const refreshProviders = async () => {
       try {
-        const res = await fetch('/api/connectors/available', { cache: 'no-store' });
+        const res = await apiFetch('/api/connectors/available', { cache: 'no-store' });
         if (!res.ok || !active) return;
         const data = (await res.json()) as {
           ok?: boolean;
@@ -271,20 +272,23 @@ export function ChatWorkspace({
       void refreshProviders();
     };
     window.addEventListener('pi:vault-updated', onVaultUpdated);
+    window.addEventListener('pi:auth-changed', onVaultUpdated);
     return () => {
       active = false;
       window.removeEventListener('pi:vault-updated', onVaultUpdated);
+      window.removeEventListener('pi:auth-changed', onVaultUpdated);
     };
   }, [config.aiProvider]);
 
   useEffect(() => {
+    if (!getActiveUserScope()) return;
     if (config.aiProvider !== 'webservice' && config.aiProvider !== 'oneai') return;
     const effective = getEffectiveChatConnector(config);
     const cleanUrl = effective.profile.baseUrl.trim().replace(/\/+$/, '');
     if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
     if ((effective.profile.discoveredModels || []).length > 0) return;
 
-    const probeSignature = `${effective.key}|${effective.savedConnector?.id || ''}|${cleanUrl}|${effective.profile.secretEnvVar || ''}`;
+    const probeSignature = `${getActiveUserScope()}|${effective.key}|${effective.savedConnector?.id || ''}|${cleanUrl}|${effective.profile.secretEnvVar || ''}`;
     if (autoProbedKeysRef.current.has(probeSignature)) return;
     autoProbedKeysRef.current.add(probeSignature);
 

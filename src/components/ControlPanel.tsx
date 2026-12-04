@@ -80,6 +80,9 @@ interface ControlPanelProps {
   lastUsedMemories: MemoryItem[];
   sessionMessages?: ChatMessage[];
   isStreaming?: boolean;
+  isAuthenticated?: boolean;
+  activeUserName?: string;
+  onRequireAuth?: (actionLabel: string) => boolean;
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
   onUpdateActiveRole: (patch: Partial<AgentRole>) => void;
   onCloseMobile?: () => void;
@@ -118,10 +121,15 @@ export function ControlPanel({
   lastUsedMemories,
   sessionMessages = [],
   isStreaming = false,
+  isAuthenticated,
+  activeUserName,
+  onRequireAuth,
   onUpdateConfig,
   onUpdateActiveRole,
   onCloseMobile,
 }: ControlPanelProps) {
+  const guardAuth = (actionLabel: string) =>
+    !onRequireAuth || onRequireAuth(actionLabel);
   const [panelView, setPanelView] = useState<
     'controls' | 'ollama' | 'proxy' | 'vault'
   >('controls');
@@ -450,6 +458,7 @@ export function ControlPanel({
   const probeTargetHeadersKey = JSON.stringify(probeTarget.profile.headers || []);
 
   useEffect(() => {
+    if (isAuthenticated === false) return;
     const cleanUrl = probeTarget.profile.baseUrl.trim();
     if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
     const timer = window.setTimeout(() => {
@@ -463,6 +472,7 @@ export function ControlPanel({
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    isAuthenticated,
     probeTargetCacheKey,
     probeTarget.profile.baseUrl,
     probeTarget.profile.platform,
@@ -479,6 +489,11 @@ export function ControlPanel({
   // Real-time Ollama health & model detection every 10 seconds
   const ollamaHeadersKey = JSON.stringify(effectiveOllama.headers || []);
   useEffect(() => {
+    if (isAuthenticated === false) {
+      setOllamaChecking(false);
+      setOllamaProbe(null);
+      return;
+    }
     const initialTimer = window.setTimeout(() => {
       void runOllamaProbe(currentOllamaUrl, currentConnectionMode);
     }, 350);
@@ -493,6 +508,7 @@ export function ControlPanel({
       probeAbortRef.current?.abort();
     };
   }, [
+    isAuthenticated,
     currentOllamaUrl,
     currentConnectionMode,
     effectiveOllama.secretEnvVar,
@@ -728,14 +744,15 @@ export function ControlPanel({
                 onSelectTargetKey={(k) =>
                   setEditingScope(k === 'oneai' ? 'oneai' : 'webservice')
                 }
-                onProbeModels={() =>
+                onProbeModels={() => {
+                  if (!guardAuth('consultar modelos de la API externa')) return;
                   void runWebserviceProbeForTarget({
                     key: activeChatConnector.key,
                     savedConnectorId: activeChatConnector.savedConnector?.id,
                     cacheKey: activeChatCacheKey,
                     profile: activeChatConnector.profile,
-                  })
-                }
+                  });
+                }}
                 onOpenFullConfig={() => {
                   setEditingScope(provider === 'oneai' ? 'oneai' : 'webservice');
                   setPanelView('proxy');
@@ -806,7 +823,10 @@ export function ControlPanel({
                   </span>
                   <button
                     type="button"
-                    onClick={() => void runOllamaProbe(ollamaUrl)}
+                    onClick={() => {
+                      if (!guardAuth('consultar los modelos locales de Ollama')) return;
+                      void runOllamaProbe(ollamaUrl);
+                    }}
                     disabled={ollamaChecking}
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 disabled:opacity-50 dark:text-cyan-400 dark:hover:text-cyan-300"
                   >
@@ -951,14 +971,15 @@ export function ControlPanel({
                 onSelectTargetKey={(k) =>
                   setEditingScope(k === 'oneai' ? 'oneai' : 'webservice')
                 }
-                onProbeModels={() =>
+                onProbeModels={() => {
+                  if (!guardAuth('consultar modelos del webservice')) return;
                   void runWebserviceProbeForTarget({
                     key: activeChatConnector.key,
                     savedConnectorId: activeChatConnector.savedConnector?.id,
                     cacheKey: activeChatCacheKey,
                     profile: activeChatConnector.profile,
-                  })
-                }
+                  });
+                }}
                 onOpenFullConfig={() => setPanelView('proxy')}
               />
             </div>
@@ -1277,7 +1298,11 @@ export function ControlPanel({
 
       {panelView === 'vault' ? (
         <PcVaultPanel
+          isAuthenticated={isAuthenticated}
+          activeUserName={activeUserName}
+          onRequireAuth={onRequireAuth}
           onSecretUpdated={() => {
+            if (isAuthenticated === false) return;
             if (currentOllamaUrl.trim()) {
               void runOllamaProbe(currentOllamaUrl, currentConnectionMode);
             }
@@ -1453,6 +1478,7 @@ export function ControlPanel({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (!guardAuth('probar la conexión del webservice')) return;
                 void runWebserviceProbeForTarget({
                   key: editingConnector.key,
                   savedConnectorId: editingConnector.savedConnector?.id,
@@ -1562,14 +1588,15 @@ export function ControlPanel({
                   onSelectTargetKey={(k) =>
                     setEditingScope(k === 'oneai' ? 'oneai' : 'webservice')
                   }
-                  onProbeModels={() =>
+                  onProbeModels={() => {
+                    if (!guardAuth('consultar modelos disponibles de esta API')) return;
                     void runWebserviceProbeForTarget({
                       key: editingConnector.key,
                       savedConnectorId: editingConnector.savedConnector?.id,
                       cacheKey: editingConnector.cacheKey,
                       profile: editingConnector.profile,
-                    })
-                  }
+                    });
+                  }}
                 />
               </div>
 
@@ -1845,12 +1872,14 @@ export function ControlPanel({
                                   ? { webservicePlatform: conn.platform }
                                   : {}),
                               });
-                              void runWebserviceProbeForTarget({
-                                key: conn.platform,
-                                savedConnectorId: conn.id,
-                                cacheKey: `saved:${conn.id}`,
-                                profile: savedProfileToIsolated(conn),
-                              });
+                              if (isAuthenticated !== false) {
+                                void runWebserviceProbeForTarget({
+                                  key: conn.platform,
+                                  savedConnectorId: conn.id,
+                                  cacheKey: `saved:${conn.id}`,
+                                  profile: savedProfileToIsolated(conn),
+                                });
+                              }
                             }}
                             title={`${conn.platform} · ${conn.baseUrl}`}
                             className="min-w-0 flex-1 text-left truncate text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-cyan-400"
@@ -1991,6 +2020,7 @@ export function ControlPanel({
             config={config}
             ollamaChecking={ollamaChecking}
             ollamaProbe={ollamaProbe}
+            onRequireAuth={onRequireAuth}
             onUpdateConfig={onUpdateConfig}
             onTestOllamaWithProxy={(proxyOverride) =>
               void runOllamaProbe(currentOllamaUrl, 'proxy', proxyOverride ?? '')
@@ -2032,6 +2062,7 @@ export function ControlPanel({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (!guardAuth('probar la conexión con el servidor Ollama')) return;
                 const clean = normalizeOllamaUrl(currentOllamaUrl);
                 onUpdateConfig({ ollamaUrl: clean });
                 void runOllamaProbe(clean);
@@ -2075,7 +2106,9 @@ export function ControlPanel({
                     type="button"
                     onClick={() => {
                       onUpdateConfig({ ollamaUrl: preset.url });
-                      void runOllamaProbe(preset.url);
+                      if (isAuthenticated !== false) {
+                        void runOllamaProbe(preset.url);
+                      }
                     }}
                     className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
                       normalizeOllamaUrl(currentOllamaUrl) === preset.url
@@ -2105,7 +2138,9 @@ export function ControlPanel({
                       type="button"
                       onClick={() => {
                         onUpdateConfig({ ollamaConnectionMode: opt.id });
-                        void runOllamaProbe(currentOllamaUrl, opt.id);
+                        if (isAuthenticated !== false) {
+                          void runOllamaProbe(currentOllamaUrl, opt.id);
+                        }
                       }}
                       className={`rounded px-1.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                         currentConnectionMode === opt.id
@@ -2253,7 +2288,10 @@ export function ControlPanel({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void runOllamaProbe(currentOllamaUrl)}
+                  onClick={() => {
+                    if (!guardAuth('refrescar la lista de modelos de Ollama')) return;
+                    void runOllamaProbe(currentOllamaUrl);
+                  }}
                   disabled={ollamaChecking}
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 disabled:opacity-50 dark:text-cyan-400"
                 >

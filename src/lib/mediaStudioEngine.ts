@@ -1,4 +1,5 @@
 import { GIFEncoder, applyPalette, quantize } from 'gifenc';
+import { apiFetch } from './activeUserSession';
 import type {
   GeneratedMediaItem,
   MediaAuthMode,
@@ -298,7 +299,7 @@ export async function generateMediaViaBackend(params: {
   secretSource?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/media/generate', {
+  const res = await apiFetch('/api/media/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -353,7 +354,7 @@ export async function fetchFrameoModelsViaBackend(params: {
   secretSource?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/media/frameo/models', {
+  const res = await apiFetch('/api/media/frameo/models', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -390,7 +391,7 @@ export async function pollMediaJobViaBackend(params: {
   sourceUrl?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/media/poll', {
+  const res = await apiFetch('/api/media/poll', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -424,7 +425,7 @@ export async function inspectGradioSpace(
   endpoints?: GradioEndpointInfo[];
   error?: string;
 }> {
-  const res = await fetch('/api/media/gradio', {
+  const res = await apiFetch('/api/media/gradio', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'inspect', spaceUrl, secretEnvVar }),
@@ -452,7 +453,7 @@ export async function runGradioSpace(params: {
   engineLabel?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/media/gradio', {
+  const res = await apiFetch('/api/media/gradio', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'run', ...params }),
@@ -478,7 +479,7 @@ export async function inspectExternalWebPlatform(url: string): Promise<{
   reason?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/media/inspect-web', {
+  const res = await apiFetch('/api/media/inspect-web', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),
@@ -505,7 +506,7 @@ export async function importMediaUrlViaBackend(
   sourceUrl?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/media/proxy-asset', {
+  const res = await apiFetch('/api/media/proxy-asset', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, kind }),

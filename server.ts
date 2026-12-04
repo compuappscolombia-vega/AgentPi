@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
@@ -15,21 +16,95 @@ import zlib from 'node:zlib';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   deleteVaultSecret,
+  getLocalEnvImportCandidates,
+  getScopedVaultSecret,
   getVaultSummary,
+  importLocalEnvToUserVault,
   initPcVault,
   listVaultSecretsStatus,
+  normalizeAuthenticatedUserScope,
   readLocalWorkspaceSnapshot,
+  SAFE_VAULT_KEY_REGEX,
   setVaultSecret,
   writeLocalWorkspaceSnapshot,
 } from './server/pcVault.ts';
+
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+const localEnvFile = path.resolve(process.cwd(), '.env.local');
+const HAS_LOCAL_ENV_FILE = fs.existsSync(localEnvFile);
+if (HAS_LOCAL_ENV_FILE) {
+  dotenv.config({ path: localEnvFile, override: true });
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+interface PiRequestVaultContext {
+  userScope: string | null;
+  reqSecrets: Record<string, string>;
+}
+
+const piRequestVaultContext = new AsyncLocalStorage<PiRequestVaultContext>();
+
+function parseUserSecretsHeader(rawHeader: string | undefined): Record<string, string> {
+  const out = Object.create(null) as Record<string, string>;
+  if (!rawHeader || typeof rawHeader !== 'string') return out;
+  const trimmed = rawHeader.trim();
+  if (!trimmed || trimmed.length > 65536) return out;
+  try {
+    const decoded = Buffer.from(trimmed, 'base64').toString('utf8');
+    const parsed = JSON.parse(decoded) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+    let count = 0;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (count >= 40) break;
+      const upper = k.trim().toUpperCase();
+      if (!SAFE_VAULT_KEY_REGEX.test(upper)) continue;
+      if (typeof v !== 'string') continue;
+      const cleanVal = v.replace(/[\r\n]/g, '').trim();
+      if (!cleanVal || cleanVal.length > 4096) continue;
+      out[upper] = cleanVal;
+      count++;
+    }
+  } catch {
+    // Ignore malformed client secrets header
+  }
+  return out;
+}
+
+function getActiveRequestScope(): string | null {
+  return piRequestVaultContext.getStore()?.userScope || null;
+}
+
+function resolveUserSecretValue(envName: string): string {
+  const ctx = piRequestVaultContext.getStore();
+  if (!ctx?.userScope) return '';
+  return getScopedVaultSecret(ctx.userScope, envName, ctx.reqSecrets);
+}
+
+function requireAuthScope(_req: express.Request, res: express.Response): string | null {
+  const scope = getActiveRequestScope();
+  if (!scope) {
+    res.status(401).json({
+      ok: false,
+      authRequired: true,
+      error:
+        'Debes iniciar sesión o registrarte en PiAgent para ejecutar trabajos o usar conectores privados.',
+    });
+    return null;
+  }
+  return scope;
+}
+
+function getGeminiClient(allowTranslatePlatformFallback = false): GoogleGenAI {
+  const userKey = resolveUserSecretValue('GEMINI_API_KEY');
+  const apiKey =
+    userKey ||
+    (allowTranslatePlatformFallback && !HAS_LOCAL_ENV_FILE
+      ? (process.env.GEMINI_API_KEY || '').trim()
+      : '');
   if (!apiKey) {
     throw new Error('MISSING_GEMINI_API_KEY');
   }
@@ -366,9 +441,9 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   }
   if (raw === 'MISSING_GEMINI_API_KEY') {
     return {
-      status: 500,
+      status: 400,
       message:
-        'No se encontró la clave GEMINI_API_KEY en el servidor. Configúrala en el panel Settings > Secrets.',
+        'Tu cuenta aún no tiene configurada GEMINI_API_KEY en tu bóveda privada. Abre Panel de control → Llaves para añadir tu clave (o selecciona Ollama Local / Groq / Webservice).',
     };
   }
   if (
@@ -381,7 +456,7 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
     return {
       status: 400,
       message:
-        'La clave de API de Gemini no es válida o no tiene permisos. Verifica GEMINI_API_KEY en Settings > Secrets.',
+        'Tu clave de API de Gemini no es válida o no tiene permisos. Verifica GEMINI_API_KEY en Panel de control → Llaves.',
     };
   }
   if (
@@ -413,6 +488,33 @@ async function startServer() {
   const vaultSummary = initPcVault();
   const app = express();
   app.use(express.json({ limit: '30mb' }));
+
+  const PUBLIC_API_PATHS = new Set([
+    '/api/health',
+    '/api/connectors/available',
+    '/api/vault/info',
+    '/api/mcp/oauth/callback',
+  ]);
+
+  app.use('/api', (req, res, next) => {
+    const userScope = normalizeAuthenticatedUserScope(req.header('x-pi-user-scope'));
+    const reqSecrets = userScope
+      ? parseUserSecretsHeader(req.header('x-pi-user-secrets'))
+      : Object.create(null);
+
+    piRequestVaultContext.run({ userScope, reqSecrets }, () => {
+      const cleanPath = req.path.replace(/\/+$/, '') || '/';
+      const fullApiPath = `/api${cleanPath === '/' ? '' : cleanPath}`;
+      if (PUBLIC_API_PATHS.has(fullApiPath)) {
+        next();
+        return;
+      }
+      if (!requireAuthScope(req, res)) {
+        return;
+      }
+      next();
+    });
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -821,12 +923,7 @@ async function startServer() {
     const explicit = (rawProxyUrl || '').trim().replace(/\/+$/, '');
     const fromEnv =
       options?.proxyEnabled === true
-        ? (
-            process.env.CORPORATE_PROXY_URL ||
-            process.env.HTTPS_PROXY ||
-            process.env.HTTP_PROXY ||
-            ''
-          )
+        ? (resolveUserSecretValue('CORPORATE_PROXY_URL') || '')
             .trim()
             .replace(/\/+$/, '')
         : '';
@@ -879,8 +976,7 @@ async function startServer() {
     enabled?: boolean;
   }
 
-  const SAFE_SECRET_ENV_REGEX =
-    /^(API_KEY|GEMINI_API_KEY|OLLAMA_API_KEY|WEBSERVICE_API_KEY|ONEAI_API_KEY|ONEAIAPIKEY_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|HF_TOKEN|HUGGINGFACE_API_KEY|FAL_KEY|REPLICATE_API_TOKEN|RUNWAY_API_KEY|LUMA_API_KEY|STABILITY_API_KEY|POLLINATIONS_API_KEY|PROXY_AUTH_TOKEN|CORPORATE_PROXY_AUTH|[A-Z][A-Z0-9_]{1,48}_(API_KEY|TOKEN|KEY|SECRET))$/;
+  const SAFE_SECRET_ENV_REGEX = SAFE_VAULT_KEY_REGEX;
 
   const RESERVED_HOP_BY_HOP_HEADERS = new Set([
     'host',
@@ -929,8 +1025,8 @@ async function startServer() {
     const unresolvedSecrets: string[] = [];
 
     const envProxyAuth = (
-      process.env.PROXY_AUTH_TOKEN ||
-      process.env.CORPORATE_PROXY_AUTH ||
+      resolveUserSecretValue('PROXY_AUTH_TOKEN') ||
+      resolveUserSecretValue('CORPORATE_PROXY_AUTH') ||
       ''
     ).trim();
     if (envProxyAuth) {
@@ -951,7 +1047,9 @@ async function startServer() {
         if (item.isSecretRef) {
           const envName = (item.secretEnvVar || '').trim().toUpperCase();
           if (envName && SAFE_SECRET_ENV_REGEX.test(envName)) {
-            const secretVal = (process.env[envName] || '').replace(/[\r\n]/g, '').trim();
+            const secretVal = resolveUserSecretValue(envName)
+              .replace(/[\r\n]/g, '')
+              .trim();
             if (secretVal) {
               const prefix = (item.secretPrefix ?? '').replace(/[\r\n]/g, '');
               resolvedValue = prefix ? `${prefix}${secretVal}` : secretVal;
@@ -1004,13 +1102,13 @@ async function startServer() {
     if (cleanEnvName === 'NONE') return { key: '' };
     if (cleanEnvName && cleanEnvName !== 'AUTO') {
       if (SAFE_SECRET_ENV_REGEX.test(cleanEnvName)) {
-        const val = (process.env[cleanEnvName] || '').trim();
+        const val = resolveUserSecretValue(cleanEnvName);
         if (val) return { key: val, source: cleanEnvName };
         return { key: '', missingRequestedEnvVar: cleanEnvName };
       }
       return { key: '', missingRequestedEnvVar: cleanEnvName };
     }
-    const defaultVal = (process.env.OLLAMA_API_KEY || '').trim();
+    const defaultVal = resolveUserSecretValue('OLLAMA_API_KEY');
     return defaultVal ? { key: defaultVal, source: 'OLLAMA_API_KEY' } : { key: '' };
   }
 
@@ -1042,7 +1140,7 @@ async function startServer() {
     }
     if (cleanEnvName && cleanEnvName !== 'AUTO') {
       if (SAFE_SECRET_ENV_REGEX.test(cleanEnvName)) {
-        const val = (process.env[cleanEnvName] || '').trim();
+        const val = resolveUserSecretValue(cleanEnvName);
         if (val) return { key: val, source: cleanEnvName };
       }
       // Strict isolation: do NOT fall back to another provider's secret
@@ -1077,7 +1175,7 @@ async function startServer() {
     }
 
     for (const envName of candidates) {
-      const val = (process.env[envName] || '').trim();
+      const val = resolveUserSecretValue(envName);
       if (val) return { key: val, source: envName };
     }
     return { key: '' };
@@ -2826,21 +2924,21 @@ async function startServer() {
     if (clean === 'NONE') return { key: '' };
     if (clean && clean !== 'AUTO') {
       if (SAFE_SECRET_ENV_REGEX.test(clean)) {
-        const v = (process.env[clean] || '').trim();
+        const v = resolveUserSecretValue(clean);
         if (v) return { key: v, source: clean };
       }
       // Support gflow-cli's documented alias pair without leaking other providers' secrets
       if (clean === 'GFLOW_CLI_DAEMON_TOKEN' || clean === 'GFLOW_DAEMON_TOKEN') {
         const alias =
           clean === 'GFLOW_CLI_DAEMON_TOKEN' ? 'GFLOW_DAEMON_TOKEN' : 'GFLOW_CLI_DAEMON_TOKEN';
-        const vAlias = (process.env[alias] || '').trim();
+        const vAlias = resolveUserSecretValue(alias);
         if (vAlias) return { key: vAlias, source: alias };
       }
       // Strict per-connector isolation: never fall back to another connector's secret
       return { key: '' };
     }
     for (const candidate of fallbacks) {
-      const v = (process.env[candidate] || '').trim();
+      const v = resolveUserSecretValue(candidate);
       if (v) return { key: v, source: candidate };
     }
     return { key: '' };
@@ -4990,6 +5088,12 @@ async function startServer() {
       if (val) safeEnv[key] = val;
     }
     if (isGflowCommand) {
+      const gflowSecretKeys = new Set([
+        'GFLOW_CLI_LLM_API_KEY',
+        'GFLOW_CLI_GEMINI_TTS_API_KEY',
+        'GFLOW_CLI_DAEMON_TOKEN',
+        'GFLOW_DAEMON_TOKEN',
+      ]);
       for (const gKey of [
         'GFLOW_CLI_HOME',
         'GFLOW_CLI_OUTPUT_DIR',
@@ -5010,13 +5114,18 @@ async function startServer() {
         'GFLOW_CLI_DAEMON_TOKEN',
         'GFLOW_DAEMON_TOKEN',
       ]) {
-        const val = process.env[gKey];
+        const val = gflowSecretKeys.has(gKey)
+          ? resolveUserSecretValue(gKey)
+          : process.env[gKey];
         if (val) safeEnv[gKey] = val;
       }
     }
     const cleanSecret = (secretEnvVar || '').trim().toUpperCase();
-    if (cleanSecret && SAFE_SECRET_ENV_REGEX.test(cleanSecret) && process.env[cleanSecret]) {
-      safeEnv[cleanSecret] = process.env[cleanSecret]!;
+    if (cleanSecret && SAFE_SECRET_ENV_REGEX.test(cleanSecret)) {
+      const scopedVal = resolveUserSecretValue(cleanSecret);
+      if (scopedVal) {
+        safeEnv[cleanSecret] = scopedVal;
+      }
     }
     return safeEnv;
   }
@@ -5232,6 +5341,7 @@ async function startServer() {
 
   interface PendingMcpOAuthState {
     state: string;
+    userScope: string;
     serverUrl: string;
     codeVerifier: string;
     redirectUri: string;
@@ -5255,6 +5365,10 @@ async function startServer() {
     } catch {
       return rawUrl.trim().replace(/\/+$/, '');
     }
+  }
+
+  function scopedMcpTokenKey(userScope: string, rawUrl: string): string {
+    return `${userScope}::${normalizeMcpServerKey(rawUrl)}`;
   }
 
   function parseWwwAuthenticateResourceMetadata(headerVal?: string): string | undefined {
@@ -5419,7 +5533,9 @@ async function startServer() {
     proxyAuthHeader?: string;
     signal?: AbortSignal;
   }): Promise<string | null> {
-    const key = normalizeMcpServerKey(params.serverUrl);
+    const activeScope = getActiveRequestScope();
+    if (!activeScope) return null;
+    const key = scopedMcpTokenKey(activeScope, params.serverUrl);
     const stored = mcpOAuthTokens.get(key);
     if (!stored) return null;
 
@@ -6864,12 +6980,13 @@ async function startServer() {
   });
 
   app.get('/api/mcp/oauth/status', (req, res) => {
+    const userScope = getActiveRequestScope();
     const rawUrl = String(req.query.serverUrl || '').trim();
-    if (!rawUrl) {
+    if (!rawUrl || !userScope) {
       res.json({ ok: true, connected: false });
       return;
     }
-    const key = normalizeMcpServerKey(rawUrl);
+    const key = scopedMcpTokenKey(userScope, rawUrl);
     const stored = mcpOAuthTokens.get(key);
     res.json({
       ok: true,
@@ -6880,10 +6997,11 @@ async function startServer() {
   });
 
   app.post('/api/mcp/oauth/logout', (req, res) => {
+    const userScope = getActiveRequestScope();
     const body = (req.body || {}) as { serverUrl?: string };
     const rawUrl = (body.serverUrl || '').trim();
-    if (rawUrl) {
-      mcpOAuthTokens.delete(normalizeMcpServerKey(rawUrl));
+    if (rawUrl && userScope) {
+      mcpOAuthTokens.delete(scopedMcpTokenKey(userScope, rawUrl));
     }
     res.json({ ok: true });
   });
@@ -6903,7 +7021,7 @@ async function startServer() {
     }
 
     try {
-      const ai = getGeminiClient();
+      const ai = getGeminiClient(true);
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: JSON.stringify({ items: rawTexts }),
@@ -7056,8 +7174,19 @@ async function startServer() {
         if (v.expiresAt < now) pendingMcpOAuth.delete(k);
       }
 
+      const activeScope = getActiveRequestScope();
+      if (!activeScope) {
+        res.status(401).json({
+          ok: false,
+          authRequired: true,
+          error: 'Debes iniciar sesión antes de autorizar conexiones OAuth MCP.',
+        });
+        return;
+      }
+
       pendingMcpOAuth.set(state, {
         state,
+        userScope: activeScope,
         serverUrl: target.url,
         codeVerifier,
         redirectUri,
@@ -7216,7 +7345,7 @@ async function startServer() {
         return;
       }
 
-      mcpOAuthTokens.set(normalizeMcpServerKey(pending.serverUrl), {
+      mcpOAuthTokens.set(scopedMcpTokenKey(pending.userScope, pending.serverUrl), {
         accessToken: tokenJson.access_token,
         refreshToken: tokenJson.refresh_token,
         expiresAt:
@@ -7760,7 +7889,7 @@ async function startServer() {
         });
         return;
       }
-      const secretVal = (process.env[cleanEnvName] || '').trim();
+      const secretVal = resolveUserSecretValue(cleanEnvName);
       if (secretVal) {
         const headerName =
           body.authHeaderName && /^[a-zA-Z0-9-]+$/.test(body.authHeaderName.trim())
@@ -7889,70 +8018,105 @@ async function startServer() {
   }
 
   app.get('/api/connectors/available', (_req, res) => {
+    const userScope = getActiveRequestScope();
+    if (!userScope) {
+      res.json({
+        ok: true,
+        providers: {
+          gemini: false,
+          groq: false,
+          openai: false,
+          anthropic: false,
+          deepseek: false,
+          openrouter: false,
+          oneai: false,
+          webservice: false,
+        },
+      });
+      return;
+    }
     res.json({
       ok: true,
       providers: {
-        gemini: Boolean((process.env.GEMINI_API_KEY || '').trim()),
-        groq: Boolean((process.env.GROQ_API_KEY || '').trim()),
-        openai: Boolean((process.env.OPENAI_API_KEY || '').trim()),
-        anthropic: Boolean((process.env.ANTHROPIC_API_KEY || '').trim()),
-        deepseek: Boolean((process.env.DEEPSEEK_API_KEY || '').trim()),
-        openrouter: Boolean((process.env.OPENROUTER_API_KEY || '').trim()),
+        gemini: Boolean(resolveUserSecretValue('GEMINI_API_KEY')),
+        groq: Boolean(resolveUserSecretValue('GROQ_API_KEY')),
+        openai: Boolean(resolveUserSecretValue('OPENAI_API_KEY')),
+        anthropic: Boolean(resolveUserSecretValue('ANTHROPIC_API_KEY')),
+        deepseek: Boolean(resolveUserSecretValue('DEEPSEEK_API_KEY')),
+        openrouter: Boolean(resolveUserSecretValue('OPENROUTER_API_KEY')),
         oneai: Boolean(
-          (
-            process.env.ONEAI_API_KEY ||
-            process.env.ONEAIAPIKEY_API_KEY ||
-            ''
-          ).trim(),
+          resolveUserSecretValue('ONEAI_API_KEY') ||
+            resolveUserSecretValue('ONEAIAPIKEY_API_KEY'),
         ),
-        webservice: Boolean((process.env.WEBSERVICE_API_KEY || '').trim()),
+        webservice: Boolean(resolveUserSecretValue('WEBSERVICE_API_KEY')),
       },
     });
   });
 
   app.get('/api/vault/info', (req, res) => {
     const localAccess = isVaultLocalAccess(req);
-    const summary = getVaultSummary();
-    if (!localAccess) {
+    const ctx = piRequestVaultContext.getStore();
+    const userScope = ctx?.userScope || null;
+    const reqSecrets = ctx?.reqSecrets || Object.create(null);
+    const summary = getVaultSummary(userScope);
+
+    if (!userScope) {
       res.json({
         ok: true,
-        isLocalClient: false,
-        vaultWritable: false,
+        authenticated: false,
+        userScope: null,
+        isLocalClient: localAccess,
+        vaultWritable: localAccess,
         encryption: summary.encryption,
-        usingOsKeychain: false,
-        isDesktopApp: false,
-        dataDir: null,
-        secretsFile: null,
-        workspaceFile: null,
+        usingOsKeychain: localAccess ? summary.usingOsKeychain : false,
+        isDesktopApp: localAccess ? summary.isDesktopApp : false,
+        dataDir: localAccess ? summary.dataDir : null,
+        secretsFile: localAccess ? summary.secretsFile : null,
+        workspaceFile: localAccess ? summary.workspaceFile : null,
         secretCount: 0,
         updatedAt: null,
         secrets: [],
+        localEnvImportCandidates: [],
       });
       return;
     }
-    const secrets = listVaultSecretsStatus(TRACKED_VAULT_SECRET_NAMES);
+
+    const secrets = listVaultSecretsStatus(
+      TRACKED_VAULT_SECRET_NAMES,
+      userScope,
+      reqSecrets,
+    );
+    const configuredCount = secrets.filter((s) => s.configured).length;
+    const localEnvImportCandidates = localAccess ? getLocalEnvImportCandidates() : [];
+
     res.json({
       ok: true,
-      isLocalClient: true,
-      vaultWritable: true,
+      authenticated: true,
+      userScope,
+      isLocalClient: localAccess,
+      vaultWritable: localAccess,
       encryption: summary.encryption,
-      usingOsKeychain: summary.usingOsKeychain,
-      isDesktopApp: summary.isDesktopApp,
-      dataDir: summary.dataDir,
-      secretsFile: summary.secretsFile,
-      workspaceFile: summary.workspaceFile,
-      secretCount: summary.secretCount,
+      usingOsKeychain: localAccess ? summary.usingOsKeychain : false,
+      isDesktopApp: localAccess ? summary.isDesktopApp : false,
+      dataDir: localAccess ? summary.dataDir : null,
+      secretsFile: localAccess ? summary.secretsFile : null,
+      workspaceFile: localAccess ? summary.workspaceFile : null,
+      secretCount: configuredCount,
       updatedAt: summary.updatedAt,
       secrets,
+      localEnvImportCandidates,
     });
   });
 
   app.post('/api/vault/secrets', (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
     if (!isVaultLocalAccess(req)) {
       res.status(403).json({
         ok: false,
         error:
-          'La bóveda local de llaves solo puede modificarse desde ejecución local en tu PC (localhost / App de escritorio).',
+          'En acceso remoto las llaves se cifran directamente en tu navegador privado (AES-256-GCM por usuario).',
       });
       return;
     }
@@ -7960,12 +8124,13 @@ async function startServer() {
     const result = setVaultSecret(
       typeof body.name === 'string' ? body.name : '',
       typeof body.value === 'string' ? body.value : '',
+      userScope,
     );
     if (!result.ok) {
       res.status(400).json({ ok: false, error: result.error });
       return;
     }
-    const summary = getVaultSummary();
+    const summary = getVaultSummary(userScope);
     res.json({
       ok: true,
       status: result.status,
@@ -7974,21 +8139,49 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/vault/secrets/:name', (req, res) => {
+  app.post('/api/vault/import-env', (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
     if (!isVaultLocalAccess(req)) {
       res.status(403).json({
         ok: false,
-        error:
-          'La bóveda local de llaves solo puede modificarse desde ejecución local en tu PC.',
+        error: 'La importación desde .env.local solo está disponible en ejecución local.',
       });
       return;
     }
-    const result = deleteVaultSecret(req.params.name || '');
+    const result = importLocalEnvToUserVault(userScope);
     if (!result.ok) {
       res.status(400).json({ ok: false, error: result.error });
       return;
     }
-    const summary = getVaultSummary();
+    const summary = getVaultSummary(userScope);
+    res.json({
+      ok: true,
+      importedNames: result.importedNames,
+      secretCount: summary.secretCount,
+      updatedAt: summary.updatedAt,
+    });
+  });
+
+  app.delete('/api/vault/secrets/:name', (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error:
+          'La bóveda local en disco solo puede modificarse desde ejecución local en tu PC.',
+      });
+      return;
+    }
+    const result = deleteVaultSecret(req.params.name || '', userScope);
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+    const summary = getVaultSummary(userScope);
     res.json({
       ok: true,
       name: result.name,
@@ -7999,6 +8192,9 @@ async function startServer() {
   });
 
   app.get('/api/vault/workspace', (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
     if (!isVaultLocalAccess(req)) {
       res.status(403).json({
         ok: false,
@@ -8008,8 +8204,15 @@ async function startServer() {
       return;
     }
     const scopeParam =
-      typeof req.query.scope === 'string' ? req.query.scope : 'guest';
-    const loaded = readLocalWorkspaceSnapshot(scopeParam);
+      typeof req.query.scope === 'string' ? req.query.scope : userScope;
+    if (scopeParam !== userScope) {
+      res.status(403).json({
+        ok: false,
+        error: 'No autorizado para leer el workspace de otro usuario.',
+      });
+      return;
+    }
+    const loaded = readLocalWorkspaceSnapshot(userScope);
     res.json({
       ok: true,
       scopeKey: loaded.scopeKey,
@@ -8020,6 +8223,9 @@ async function startServer() {
   });
 
   app.put('/api/vault/workspace', (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
     if (!isVaultLocalAccess(req)) {
       res.status(403).json({
         ok: false,
@@ -8029,7 +8235,14 @@ async function startServer() {
       return;
     }
     const body = (req.body || {}) as { scope?: string; snapshot?: unknown };
-    const result = writeLocalWorkspaceSnapshot(body.scope, body.snapshot);
+    if (body.scope && body.scope !== userScope) {
+      res.status(403).json({
+        ok: false,
+        error: 'No autorizado para modificar el workspace de otro usuario.',
+      });
+      return;
+    }
+    const result = writeLocalWorkspaceSnapshot(userScope, body.snapshot);
     if (!result.ok) {
       res.status(400).json({ ok: false, error: result.error });
       return;
