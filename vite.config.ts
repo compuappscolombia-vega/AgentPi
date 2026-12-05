@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
@@ -9,6 +10,33 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        registerType: 'prompt',
+        injectRegister: 'auto',
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,jpg}'],
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+        },
+        devOptions: {
+          enabled: false,
+        },
+        manifest: {
+          name: 'PiAgent',
+          short_name: 'PiAgent',
+          description: 'PiAgent Desktop AI Workspace with Local Encrypted Vault',
+          theme_color: '#0f172a',
+          background_color: '#0f172a',
+          display: 'standalone',
+          icons: [
+            {
+              src: '/favicon.ico',
+              sizes: '64x64 32x32 24x16 16x16',
+              type: 'image/x-icon',
+            },
+          ],
+        },
+      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

@@ -1,6 +1,10 @@
 appId: com.piagent.desktop
 productName: PiAgent
 copyright: Copyright © 2026 PiAgent
+publish:
+  provider: github
+  owner: compuappscolombia-vega
+  repo: AgentPi
 directories:
   output: release
   buildResources: electron
