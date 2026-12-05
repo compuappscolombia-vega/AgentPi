@@ -175,6 +175,11 @@ export async function loginLocalAccount(input: {
   }
 
   const target = records[idx];
+  if (!target.salt || !target.passwordHash) {
+    throw new Error(
+      'Este perfil importado proviene de Google Cloud. Usa «Continuar con Google» para sincronizarlo o crea una cuenta local nueva.',
+    );
+  }
   const salt = base64ToBytes(target.salt);
   const expectedHash = base64ToBytes(target.passwordHash);
   const candidateHash = await hashPassword(password, salt);
@@ -191,6 +196,74 @@ export async function loginLocalAccount(input: {
   saveAccountRecords(records);
   setStoredActiveProfileId(updatedProfile.id);
   return updatedProfile;
+}
+
+export function getLocalAccountExportCredentials(profileId: string): {
+  localPasswordSalt: string;
+  localPasswordHash: string;
+} | null {
+  const record = loadAccountRecords().find((r) => r.profile.id === profileId);
+  if (!record) return null;
+  return {
+    localPasswordSalt: record.salt,
+    localPasswordHash: record.passwordHash,
+  };
+}
+
+export function restoreProfileFromSnapshot(exported: {
+  id: string;
+  name: string;
+  email: string;
+  bio?: string;
+  preferredTheme?: AppThemeId;
+  authSource?: 'local' | 'cloud';
+  photoURL?: string;
+  createdAt?: number;
+  lastLoginAt?: number;
+  localPasswordSalt?: string;
+  localPasswordHash?: string;
+}): UserProfile {
+  const cleanEmail = (exported.email || '').trim().toLowerCase() || `${exported.id}@piagent.local`;
+  const cleanName = (exported.name || '').trim() || 'Usuario PiAgent';
+  const records = loadAccountRecords();
+  const idx = records.findIndex(
+    (r) => r.profile.id === exported.id || r.profile.email.toLowerCase() === cleanEmail,
+  );
+  const now = Date.now();
+  const safeId =
+    idx >= 0
+      ? records[idx].profile.id
+      : (exported.id || '').trim() || `usr_${now}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const restoredProfile: UserProfile = {
+    id: safeId,
+    name: cleanName,
+    email: cleanEmail,
+    bio: exported.bio || '',
+    preferredTheme: exported.preferredTheme || 'silver',
+    createdAt: exported.createdAt || now,
+    lastLoginAt: now,
+    authSource: 'local',
+    ...(exported.photoURL ? { photoURL: exported.photoURL } : {}),
+  };
+
+  if (idx >= 0) {
+    records[idx] = {
+      profile: restoredProfile,
+      salt: records[idx].salt || exported.localPasswordSalt || '',
+      passwordHash: records[idx].passwordHash || exported.localPasswordHash || '',
+    };
+  } else {
+    records.push({
+      profile: restoredProfile,
+      salt: exported.localPasswordSalt || '',
+      passwordHash: exported.localPasswordHash || '',
+    });
+  }
+
+  saveAccountRecords(records);
+  setStoredActiveProfileId(restoredProfile.id);
+  return restoredProfile;
 }
 
 export function updateLocalProfileMetadata(

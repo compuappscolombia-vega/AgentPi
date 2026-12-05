@@ -1334,6 +1334,15 @@ export function ControlPanel({
               )}
             </div>
 
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+              <span className="font-semibold text-slate-800 dark:text-slate-100">
+                Flujo rápido (cada API es independiente):
+              </span>{' '}
+              1. Guarda tu API key en <strong>Llaves</strong> · 2. Elige plataforma, URL y modelo y pulsa{' '}
+              <strong>Probar</strong> · 3. Usa <strong>Guardar nueva</strong> (conserva todas las anteriores) o{' '}
+              <strong>Usar este conector en el chat</strong>.
+            </div>
+
             {/* Isolated Scope Switcher: One AI vs Webservice */}
             <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 dark:bg-slate-950">
               <button
@@ -2057,6 +2066,11 @@ export function ControlPanel({
                       : 'Error'}
                 </span>
               </span>
+            </div>
+
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-2 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+              <strong>Cómo conectar Ollama:</strong> 1. Elige <code className="font-mono">localhost:11434</code> (local gratis) · 2. Pulsa{' '}
+              <strong>Probar</strong> para detectar modelos · 3. Selecciona tu modelo abajo para activarlo en el chat.
             </div>
 
             <form

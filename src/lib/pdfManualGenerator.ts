@@ -148,46 +148,47 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
 
   const toc = [
     'Página 1 · Arquitectura privada, login obligatorio y visión general de Pi Agent',
-    'Página 2 · Anatomía de la interfaz, 8 temas neón palpitantes y logo personalizable',
+    'Página 2 · Anatomía de la interfaz, 9 temas neón (incl. Plata Mate) y logo personalizable',
     'Página 3 · Registro, Bóveda cifrada por usuario (PC DPAPI / AES-256-GCM) y arranque limpio',
     'Página 4 · N-APIs Webservices independientes, Groq, Ollama Local y Proxy Corporativo',
-    'Página 5 · Frameo, gflow-cli y Servidores MCP privados (OAuth, español y exportar JSON)',
-    'Página 6 · Carriles Multi-Rol aislados (máx. 5), multimodalidad y exportación Markdown',
-    'Página 7 · Memoria de auto-aprendizaje por categorías y voz multilingüe',
-    'Página 8 · App de Escritorio Windows (.bat / .exe), Cloud Firestore y comandos rápidos',
+    'Página 5 · Frameo y Servidores MCP privados (OAuth, formularios en español y exportar JSON)',
+    'Página 6 · Guía paso a paso: Conectar Google Flow MCP (gflow-cli) en PiAgent PC (.exe)',
+    'Página 7 · Carriles Multi-Rol aislados (máx. 5), multimodalidad y exportación Markdown',
+    'Página 8 · Memoria de auto-aprendizaje por categorías y voz multilingüe',
+    'Página 9 · App de Escritorio Windows (.bat / .exe), respaldo de perfil y comandos',
   ];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.4);
+  doc.setFontSize(9.1);
   for (const item of toc) {
     doc.text(item, 18, y);
-    y += 5.7;
+    y += 5.4;
   }
 
   if (workspaceData) {
-    doc.addImage(workspaceData, 'JPEG', 14, y + 3, 182, 68);
+    doc.addImage(workspaceData, 'JPEG', 14, y + 3, 182, 64);
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
     doc.text(
       'Figura 1.1 — Consola adaptativa de Pi Agent con paneles modulares y bordes neón según tema activo.',
       14,
-      y + 76,
+      y + 72,
     );
   }
 
   // ==================== PAGE 2: INTERFACE ANATOMY & NEON THEMES ====================
   doc.addPage();
-  addPageHeader(doc, 'Interfaz y 8 Temas Neón', 2);
+  addPageHeader(doc, 'Interfaz y 9 Temas Neón', 2);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('2. Anatomía de la Interfaz, Bordes Neón y Temas', 14, 25);
+  doc.text('2. Anatomía de la Interfaz, Bordes Neón y 9 Temas', 14, 25);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.8);
   y = writeParagraph(
     doc,
-    'La interfaz adapta su color de acento, retícula de lienzo y cabecera según el rol activo, mientras que las tarjetas y botones principales aplican bordes gradient neón con efecto de palpitación suave coherente con los 8 temas visuales disponibles.',
+    'La interfaz adapta su color de acento, retícula de lienzo y cabecera según el rol activo, mientras que las tarjetas y botones principales aplican bordes gradient neón con efecto de palpitación suave coherente con los 9 temas visuales disponibles (incluido el tema claro mate Plata Mate).',
     14,
     33,
     182,
@@ -218,7 +219,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.text('- Rol y sesión activa', 17, diagY + 24);
   doc.text('- Exportar chat (.md)', 17, diagY + 30);
   doc.text('- Historial aislado', 17, diagY + 36);
-  doc.text('- Selector 8 Temas', 17, diagY + 42);
+  doc.text('- Selector 9 Temas', 17, diagY + 42);
   doc.text('- Acceso a Perfil', 17, diagY + 48);
 
   doc.setFillColor(255, 255, 255);
@@ -258,17 +259,17 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(15, 23, 42);
-  doc.text('8 Temas Visuales con Borde Gradient Neón Palpitante', 14, y);
+  doc.text('9 Temas Visuales con Borde Gradient Neón Palpitante', 14, y);
   y += 6.5;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.4);
+  doc.setFontSize(9.2);
   const themesList = [
-    'Claro (Cyan Neón) · Oscuro (Azul/Cian Eléctrico) · Papel Cálido (Ámbar Neón) · Bosque Sereno (Esmeralda).',
-    'Ártico Nord (Zafiro Glacial) · Menta Neón (Turquesa Vibrante) · Aurora Violeta (Púrpura/Fucsia) · Sakura Neón (Rosa/Coral).',
-    'Identidad Dinámica: Puedes cargar tu propio logotipo PNG/SVG/JPG desde el Panel de Control para actualizar cabecera y favicon en vivo.',
+    'Claro (Cyan) · Oscuro (Azul/Cian Eléctrico) · Plata Mate (Degradado opaco blanco-gris rata-plateado sin brillo excesivo).',
+    'Papel Cálido (Ámbar Neón) · Bosque Sereno (Esmeralda) · Ártico Nord (Zafiro Glacial) · Menta Neón (Turquesa).',
+    'Aurora Violeta (Púrpura/Fucsia) · Sakura Neón (Rosa/Coral). Logotipo PNG/SVG/JPG personalizable desde Panel de Control.',
   ];
   for (const t of themesList) {
-    y = writeBullet(doc, t, 14, y, 182, 4.8);
+    y = writeBullet(doc, t, 14, y, 182, 4.7);
   }
 
   // ==================== PAGE 3: LOGIN GATE & PRIVATE USER VAULTS ====================
@@ -376,14 +377,106 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     y = writeBullet(doc, item, 14, y, 182);
   }
 
-  // ==================== PAGE 6: MULTI-ROLE, MULTIMODAL & MARKDOWN EXPORT ====================
+  // ==================== PAGE 6: GOOGLE FLOW MCP (gflow-cli) EN PC ====================
   doc.addPage();
-  addPageHeader(doc, 'Multi-Rol, Multimodal y Exportación', 6);
+  addPageHeader(doc, 'Google Flow MCP en PC (.exe)', 6);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('6. Sistema Multi-Rol (Máx. 5 Carriles) y Sentimiento', 14, 25);
+  doc.text('6. Guía Paso a Paso: Conectar Google Flow MCP (gflow-cli) en PC', 14, 25);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.6);
+  y = writeParagraph(
+    doc,
+    'Google Flow (Google Labs) no utiliza una API key convencional: opera mediante la sesión autenticada de tu navegador Chrome a través de ffroliva/gflow-cli. La versión de escritorio PiAgent PC (.exe) detecta automáticamente gflow y uvx instalados en tu perfil de Windows para ejecutarlos vía Stdio o HTTP local.',
+    14,
+    33,
+    182,
+  );
+
+  y += 4;
+  const gflowSteps: Array<{ title: string; body: string; cmd?: string }> = [
+    {
+      title: 'Paso 1 · Instalar el gestor uv en Windows 10/11',
+      body: 'Abre Windows PowerShell y ejecuta este comando para instalar uv:',
+      cmd: 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
+    },
+    {
+      title: 'Paso 2 · Instalar gflow-cli',
+      body: 'Cierra y vuelve a abrir PowerShell para actualizar tu PATH e instala gflow-cli:',
+      cmd: 'uv tool install --from git+https://github.com/ffroliva/gflow-cli gflow-cli',
+    },
+    {
+      title: 'Paso 3 · Iniciar sesión en Chrome y verificar',
+      body: 'Vincula tu cuenta de Google Flow en Chrome y confirma el estado activo:',
+      cmd: 'gflow auth login --browser chrome    (y luego: gflow auth status)',
+    },
+    {
+      title: 'Paso 4A · Conectar en PiAgent PC por Stdio (Recomendado en .exe)',
+      body: 'Abre Estudio -> Servidores MCP -> Registrar Servidor MCP y pulsa «Rellenar Stdio (gflow mcp run)» (o elige Tipo: Stdio, Comando: gflow mcp run). No requiere abrir puertos ni dejar una consola abierta.',
+    },
+    {
+      title: 'Paso 4B · Alternativa HTTP Local (gflow serve)',
+      body: 'Si prefieres un servicio en segundo plano, ejecuta «gflow serve --host 127.0.0.1 --port 8000» en PowerShell y pulsa «Rellenar HTTP local» (URL: http://127.0.0.1:8000/mcp, Tipo: Streamable HTTP).',
+    },
+    {
+      title: 'Paso 5 · Probar, Guardar y Descargar Respuestas',
+      body: 'Pulsa «Probar conexión» para listar las herramientas de Flow, luego «Guardar servidor MCP» (queda privado bajo tu usuario) y ábrelo en el Ejecutor para llenar formularios en español y copiar/descargar resultados .json.',
+    },
+  ];
+
+  for (const step of gflowSteps) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text(step.title, 14, y);
+    y += 5;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.2);
+    doc.setTextColor(51, 65, 85);
+    y = writeParagraph(doc, step.body, 14, y, 182, 4.6);
+
+    if (step.cmd) {
+      doc.setFillColor(15, 23, 42);
+      doc.roundedRect(14, y + 0.5, 182, 8.5, 1.5, 1.5, 'F');
+      doc.setTextColor(226, 232, 240);
+      doc.setFont('courier', 'bold');
+      doc.setFontSize(8.4);
+      doc.text(step.cmd, 17, y + 6);
+      y += 12.5;
+    } else {
+      y += 2.5;
+    }
+  }
+
+  doc.setFillColor(241, 245, 249);
+  doc.roundedRect(14, y + 1, 182, 22, 2, 2, 'F');
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('Consejo opcional para guardar archivos generados y modo sin gasto:', 18, y + 7.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  writeParagraph(
+    doc,
+    'Puedes registrar GFLOW_CLI_OUTPUT_DIR en Panel de Control -> Llaves para fijar la carpeta de descargas en tu PC, o usar el comando «gflow mcp run --no-spend» si deseas consultar proyectos sin consumir créditos.',
+    18,
+    y + 13,
+    174,
+    4.5,
+  );
+
+  // ==================== PAGE 7: MULTI-ROLE, MULTIMODAL & MARKDOWN EXPORT ====================
+  doc.addPage();
+  addPageHeader(doc, 'Multi-Rol, Multimodal y Exportación', 7);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('7. Sistema Multi-Rol (Máx. 5 Carriles) y Sentimiento', 14, 25);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.8);
@@ -398,7 +491,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   y += 6;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('7. Visión Multimodal y Análisis de Documentos', 14, y);
+  doc.text('8. Visión Multimodal y Análisis de Documentos', 14, y);
   y += 7;
 
   doc.setFont('helvetica', 'normal');
@@ -426,7 +519,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   y += 5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('8. Exportación de Conversación a Markdown (.md)', 14, y);
+  doc.text('9. Exportación de Conversación a Markdown (.md)', 14, y);
   y += 7;
 
   doc.setFont('helvetica', 'normal');
@@ -439,14 +532,14 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     182,
   );
 
-  // ==================== PAGE 7: MEMORY & VOICE ====================
+  // ==================== PAGE 8: MEMORY & VOICE ====================
   doc.addPage();
-  addPageHeader(doc, 'Auto-Aprendizaje y Voz', 7);
+  addPageHeader(doc, 'Auto-Aprendizaje y Voz', 8);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('9. Memoria de Auto-Aprendizaje por Categorías', 14, 25);
+  doc.text('10. Memoria de Auto-Aprendizaje por Categorías', 14, 25);
 
   if (memoryData) {
     doc.addImage(memoryData, 'JPEG', 14, 31, 84, 63);
@@ -470,7 +563,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('10. Interacción por Voz Multilingüe', 14, 110);
+  doc.text('11. Interacción por Voz Multilingüe', 14, 110);
 
   if (voiceData) {
     doc.addImage(voiceData, 'JPEG', 112, 116, 84, 63);
@@ -492,20 +585,20 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     92,
   );
 
-  // ==================== PAGE 8: DESKTOP INSTALLER, CLOUD & COMMANDS ====================
+  // ==================== PAGE 9: DESKTOP INSTALLER, BACKUP & COMMANDS ====================
   doc.addPage();
-  addPageHeader(doc, 'Escritorio Windows y Comandos', 8);
+  addPageHeader(doc, 'Escritorio Windows y Comandos', 9);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('11. App de Escritorio Windows (.bat / .exe) y Actualización', 14, 25);
+  doc.text('12. App Windows (.exe), Respaldo Completo y Actualización', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.6);
+  doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'En PC puedes ejecutar Pi Agent como aplicación nativa de Electron o compilar el instalador Windows .exe mediante el script automático en PowerShell/CMD (`compilar_piagent_win.bat`). Además, el sistema permite actualizar el código desde tu repositorio preservando la bóveda local cifrada.',
+    'En PC puedes ejecutar Pi Agent como aplicación nativa de Electron o compilar el instalador Windows .exe mediante «compilar_piagent_win.bat». Además, al exportar tu respaldo JSON desde Perfil -> Portabilidad y Privacidad, se exportan e importan automáticamente tu usuario, sesiones, roles, recuerdos y conectores (conservando tus llaves privadas aparte en la Bóveda del PC).',
     14,
     33,
     182,
@@ -520,7 +613,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12.5);
-  doc.text('12. Referencia Rápida de Comandos y Atajos', 14, y);
+  doc.text('13. Referencia Rápida de Comandos y Atajos', 14, y);
   y += 7;
 
   const commands = [

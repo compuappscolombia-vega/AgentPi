@@ -28,6 +28,14 @@ export const APP_THEMES: AppThemeMeta[] = [
     swatches: ['#020617', '#0f172a', '#22d3ee', '#f1f5f9'],
   },
   {
+    id: 'silver',
+    name: 'Plata Mate',
+    shortName: 'Plata',
+    comfortNote: 'Claro opaco con gradiente blanco humo, gris rata y plateado metálico sin brillo blanco agresivo.',
+    isDark: false,
+    swatches: ['#d3d8e0', '#e3e7ed', '#0284c7', '#151c27'],
+  },
+  {
     id: 'paper',
     name: 'Papel Cálido',
     shortName: 'Papel',
@@ -80,6 +88,7 @@ export const APP_THEMES: AppThemeMeta[] = [
 const VALID_THEME_IDS = new Set<AppThemeId>([
   'light',
   'dark',
+  'silver',
   'paper',
   'sage',
   'nord',

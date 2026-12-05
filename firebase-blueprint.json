@@ -22,7 +22,7 @@
         },
         "preferredTheme": {
           "type": "string",
-          "enum": ["light", "dark", "paper", "sage", "nord", "mint", "aurora", "sakura"]
+          "enum": ["light", "dark", "silver", "paper", "sage", "nord", "mint", "aurora", "sakura"]
         },
         "activeRoleId": {
           "type": "string",

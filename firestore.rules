@@ -111,7 +111,7 @@ service cloud.firestore {
         && (!('voiceRate' in cfg) || (cfg.voiceRate is number && cfg.voiceRate >= 0.5 && cfg.voiceRate <= 2.5))
         && (!('continuousVoiceMode' in cfg) || cfg.continuousVoiceMode is bool)
         && (!('userNotes' in cfg) || (cfg.userNotes is string && cfg.userNotes.size() <= 4000))
-        && (!('theme' in cfg) || (cfg.theme is string && cfg.theme in ['light', 'dark', 'paper', 'sage', 'nord', 'mint', 'aurora', 'sakura']))
+        && (!('theme' in cfg) || (cfg.theme is string && cfg.theme in ['light', 'dark', 'silver', 'paper', 'sage', 'nord', 'mint', 'aurora', 'sakura']))
         && (!('customLogoDataUrl' in cfg) || (cfg.customLogoDataUrl is string && cfg.customLogoDataUrl.size() <= 300))
         && (!('webAgentEnabled' in cfg) || cfg.webAgentEnabled is bool)
         && (!('controlPanelOpen' in cfg) || cfg.controlPanelOpen is bool)
@@ -149,7 +149,7 @@ service cloud.firestore {
         && data.displayName.size() <= 120
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
         && data.preferredTheme is string
-        && data.preferredTheme in ['light', 'dark', 'paper', 'sage', 'nord', 'mint', 'aurora', 'sakura']
+        && data.preferredTheme in ['light', 'dark', 'silver', 'paper', 'sage', 'nord', 'mint', 'aurora', 'sakura']
         && isValidId(data.activeRoleId)
         && isValidId(data.activeSessionId)
         && isValidUserConfig(data.config)

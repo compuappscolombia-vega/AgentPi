@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, Menu, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, session, shell, safeStorage } = require('electron');
 
 let autoUpdater = null;
 try {
@@ -215,6 +215,19 @@ function stopBackendServer() {
   }
 }
 
+function getCleanDesktopUserAgent() {
+  const base = app.userAgentFallback || '';
+  const cleaned = base
+    .replace(/\s+PiAgent\/[^\s]+/gi, '')
+    .replace(/\s+Electron\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return (
+    cleaned ||
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+  );
+}
+
 function isAllowedAuthPopup(rawUrl) {
   try {
     const u = new URL(rawUrl);
@@ -223,9 +236,13 @@ function isAllowedAuthPopup(rawUrl) {
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === 'accounts.google.com' ||
+      host === 'apis.google.com' ||
+      host === 'ssl.gstatic.com' ||
       host.endsWith('.firebaseapp.com') ||
       host.endsWith('.web.app') ||
-      host.endsWith('.google.com')
+      host.endsWith('.google.com') ||
+      host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.gstatic.com')
     );
   } catch {
     return false;
@@ -289,13 +306,18 @@ function createMainWindow(port) {
     },
   });
 
+  const cleanUa = getCleanDesktopUserAgent();
+  mainWindow.webContents.setUserAgent(cleanUa);
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedAuthPopup(url)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
           width: 540,
-          height: 680,
+          height: 700,
+          title: 'Iniciar sesión con Google · PiAgent',
+          autoHideMenuBar: true,
           parent: mainWindow,
           modal: false,
           webPreferences: {
@@ -310,6 +332,11 @@ function createMainWindow(port) {
       void shell.openExternal(url);
     }
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('did-create-window', (childWindow) => {
+    childWindow.webContents.setUserAgent(cleanUa);
+    childWindow.setAutoHideMenuBar(true);
   });
 
   mainWindow.on('closed', () => {
@@ -554,6 +581,10 @@ function registerDesktopIpcHandlers() {
 }
 
 app.whenReady().then(async () => {
+  const cleanUa = getCleanDesktopUserAgent();
+  app.userAgentFallback = cleanUa;
+  session.defaultSession.setUserAgent(cleanUa);
+
   buildDesktopMenu();
   const userDataDir = app.getPath('userData');
   desktopUserDataDir = userDataDir;

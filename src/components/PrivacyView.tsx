@@ -42,7 +42,11 @@ export function PrivacyView({
     a.download = `pi-31416-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMsg('Respaldo JSON exportado directamente a tu equipo.');
+    setStatusMsg(
+      snapshot.exportedProfile
+        ? `Respaldo JSON exportado con tu perfil (${snapshot.exportedProfile.name}), chats, roles y configuraciones.`
+        : 'Respaldo JSON exportado directamente a tu equipo.',
+    );
     setErrorMsg(null);
   };
 
@@ -56,7 +60,11 @@ export function PrivacyView({
         throw new Error('Formato de respaldo no válido.');
       }
       await onImportSnapshot(parsed);
-      setStatusMsg('Respaldo restaurado en tu bóveda local.');
+      setStatusMsg(
+        parsed.exportedProfile
+          ? `Respaldo restaurado completo junto con tu perfil de usuario (${parsed.exportedProfile.name}).`
+          : 'Respaldo restaurado en tu bóveda local.',
+      );
       setErrorMsg(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'No se pudo importar el archivo.');

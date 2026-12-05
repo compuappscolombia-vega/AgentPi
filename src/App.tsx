@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from 'firebase/auth';
 import { BookOpen, KeyRound, Plug, Server, ShieldCheck, X } from 'lucide-react';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
@@ -37,9 +43,11 @@ import {
 } from './lib/cloudVault';
 import {
   getActiveProfile,
+  getLocalAccountExportCredentials,
   loginLocalAccount,
   logoutLocalAccount,
   registerLocalAccount,
+  restoreProfileFromSnapshot,
   updateLocalProfileMetadata,
 } from './lib/localAuth';
 import {
@@ -98,6 +106,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   ConversationSession,
+  ExportedUserProfileRecord,
   GeneratedMediaItem,
   MemoryCategory,
   MemoryItem,
@@ -108,6 +117,31 @@ import type {
   WebBrowseResult,
   WorkspaceView,
 } from './types/pi';
+
+function formatGoogleAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  if (code === 'auth/popup-blocked') {
+    return 'La ventana emergente de Google fue bloqueada. Usa el botón «Modo redirección directa (PC)» debajo.';
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Cerraste la ventana de Google antes de finalizar el acceso. Inténtalo de nuevo o usa el modo de redirección directa.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return 'Se canceló una solicitud previa de acceso con Google. Vuelve a intentarlo.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+    return `El dominio "${host}" no está autorizado en Firebase Console > Authentication > Authorized domains. En PC ejecuta siempre desde http://localhost:3000.`;
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return 'Este entorno no permite ventanas emergentes de Google. Usa «Modo redirección directa (PC)» o inicia sesión con cuenta local.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'No hay conexión de red con Google Authentication. Verifica tu internet o proxy.';
+  }
+  return msg || 'No se pudo completar el inicio de sesión con Google.';
+}
 
 function createEmptySession(role: AgentRole): ConversationSession {
   const now = Date.now();
@@ -352,9 +386,30 @@ export default function App() {
   );
 
   const buildSnapshot = useCallback((): PiLocalSnapshot => {
+    let exportedProfile: ExportedUserProfileRecord | undefined;
+    if (activeUser) {
+      const localCreds =
+        activeUser.authSource !== 'cloud'
+          ? getLocalAccountExportCredentials(activeUser.id)
+          : null;
+      exportedProfile = {
+        id: activeUser.id,
+        name: activeUser.name,
+        email: activeUser.email,
+        bio: activeUser.bio || '',
+        preferredTheme: activeUser.preferredTheme || config.theme,
+        authSource: activeUser.authSource,
+        ...(activeUser.photoURL ? { photoURL: activeUser.photoURL } : {}),
+        createdAt: activeUser.createdAt,
+        lastLoginAt: activeUser.lastLoginAt,
+        ...(localCreds ? localCreds : {}),
+      };
+    }
+
     return {
-      version: 1,
+      version: 2,
       exportedAt: Date.now(),
+      ...(exportedProfile ? { exportedProfile } : {}),
       activeRoleId,
       activeSessionId,
       roles,
@@ -362,7 +417,7 @@ export default function App() {
       sessions,
       config,
     };
-  }, [activeRoleId, activeSessionId, config, memories, roles, sessions]);
+  }, [activeRoleId, activeSessionId, activeUser, config, memories, roles, sessions]);
 
   const buildSnapshotRef = useRef(buildSnapshot);
   buildSnapshotRef.current = buildSnapshot;
@@ -410,6 +465,14 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let firstAuthResolution = true;
+
+    void getRedirectResult(auth).catch((err) => {
+      if (!active) return;
+      const code = (err as { code?: string })?.code || '';
+      if (code) {
+        setCloudSyncError(formatGoogleAuthError(err));
+      }
+    });
 
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!active) return;
@@ -783,10 +846,33 @@ export default function App() {
     [activeUser],
   );
 
-  const handleCloudGoogleLogin = useCallback(async () => {
-    setCloudSyncError(null);
-    await signInWithPopup(auth, googleProvider);
-  }, []);
+  const handleCloudGoogleLogin = useCallback(
+    async (mode: 'popup' | 'redirect' = 'popup') => {
+      setCloudSyncError(null);
+      if (mode === 'redirect') {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      try {
+        await signInWithPopup(auth, googleProvider);
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        const isDesktop = Boolean(
+          typeof window !== 'undefined' && window.piDesktop?.isDesktopApp,
+        );
+        if (
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          (isDesktop && code === 'auth/internal-error')
+        ) {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        }
+        throw new Error(formatGoogleAuthError(err));
+      }
+    },
+    [],
+  );
 
   const handleForceCloudSync = useCallback(async () => {
     if (
@@ -2637,19 +2723,59 @@ export default function App() {
               onLogout={handleLogout}
               onExportSnapshot={buildSnapshot}
               onImportSnapshot={async (snapshot) => {
-                const loadedRoles = snapshot.roles?.length
-                  ? snapshot.roles
-                  : DEFAULT_ROLES;
-                const loadedSessions = snapshot.sessions?.length
-                  ? normalizeSessions(snapshot.sessions, loadedRoles[0])
-                  : [createEmptySession(loadedRoles[0])];
-                setRoles(loadedRoles);
-                setActiveRoleId(snapshot.activeRoleId || loadedRoles[0].id);
-                setMemories(snapshot.memories || []);
-                setSessions(loadedSessions);
-                setActiveSessionId(snapshot.activeSessionId || loadedSessions[0].id);
-                setConfig({ ...DEFAULT_CONFIG, ...snapshot.config });
-                await savePlainSnapshot(snapshot, scopeId);
+                isSwitchingScopeRef.current = true;
+                setIsSwitchingScope(true);
+                try {
+                  let targetScopeId = scopeId;
+                  let restoredUser: UserProfile | null = activeUser;
+
+                  if (snapshot.exportedProfile) {
+                    const importedProfile = restoreProfileFromSnapshot(
+                      snapshot.exportedProfile,
+                    );
+                    restoredUser = importedProfile;
+                    targetScopeId = importedProfile.id;
+                    await setActiveUserSessionScope(importedProfile.id);
+                  }
+
+                  const loadedRoles = snapshot.roles?.length
+                    ? snapshot.roles
+                    : DEFAULT_ROLES;
+                  const loadedConfig = { ...DEFAULT_CONFIG, ...snapshot.config };
+                  const loadedSessions = snapshot.sessions?.length
+                    ? normalizeSessions(snapshot.sessions, loadedRoles[0])
+                    : [createEmptySession(loadedRoles[0])];
+                  const normalizedSnap: PiLocalSnapshot = {
+                    ...snapshot,
+                    activeRoleId: snapshot.activeRoleId || loadedRoles[0].id,
+                    activeSessionId: snapshot.activeSessionId || loadedSessions[0].id,
+                    roles: loadedRoles,
+                    memories: snapshot.memories || [],
+                    sessions: loadedSessions,
+                    config: loadedConfig,
+                  };
+
+                  await savePlainSnapshot(normalizedSnap, targetScopeId);
+                  savePlainSnapshotSyncMirror(normalizedSnap, targetScopeId);
+                  await savePcWorkspaceSnapshot(targetScopeId, normalizedSnap);
+
+                  setRoles(loadedRoles);
+                  setActiveRoleId(normalizedSnap.activeRoleId);
+                  setMemories(normalizedSnap.memories);
+                  setSessions(loadedSessions);
+                  setActiveSessionId(normalizedSnap.activeSessionId);
+                  setConfig(loadedConfig);
+
+                  if (snapshot.exportedProfile && restoredUser) {
+                    setActiveUser(restoredUser);
+                    setAuthGateReason(null);
+                    setAuthGateModalReason(null);
+                    window.dispatchEvent(new CustomEvent('pi:auth-changed'));
+                  }
+                } finally {
+                  isSwitchingScopeRef.current = false;
+                  setIsSwitchingScope(false);
+                }
               }}
               onLockWithPassphrase={async (passphrase) => {
                 await lockVaultWithPassphrase(buildSnapshot(), passphrase, scopeId);

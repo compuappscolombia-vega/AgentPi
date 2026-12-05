@@ -5054,7 +5054,8 @@ async function startServer() {
 
     const rawExe = tokens[0];
     const baseExe = path.basename(rawExe).toLowerCase();
-    if (!ALLOWED_MCP_STDIO_EXECUTABLES.has(baseExe)) {
+    const baseExeNoExt = baseExe.replace(/\.(exe|cmd|bat)$/i, '');
+    if (!ALLOWED_MCP_STDIO_EXECUTABLES.has(baseExeNoExt)) {
       return {
         ok: false,
         error: `Ejecutable "${baseExe}" no permitido para MCP Stdio. Usa gflow, gflow-cli, uvx, uv, npx, node, python3, deno, bun o docker.`,
@@ -5062,6 +5063,121 @@ async function startServer() {
     }
     const args = tokens.slice(1);
     return { ok: true, exe: rawExe, args };
+  }
+
+  function getAugmentedWindowsStdioPath(basePath: string | undefined): string {
+    if (process.platform !== 'win32') return basePath || '';
+    const extraDirs: string[] = [];
+    const userProfile = process.env.USERPROFILE || os.homedir();
+    const appData = process.env.APPDATA;
+    const localAppData = process.env.LOCALAPPDATA;
+
+    if (userProfile) {
+      extraDirs.push(
+        path.join(userProfile, '.local', 'bin'),
+        path.join(userProfile, '.cargo', 'bin'),
+        path.join(userProfile, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links'),
+      );
+    }
+    if (appData) {
+      extraDirs.push(path.join(appData, 'npm'));
+      const pyAppData = path.join(appData, 'Python');
+      if (fs.existsSync(pyAppData)) {
+        try {
+          for (const entry of fs.readdirSync(pyAppData)) {
+            if (/^Python\d+/i.test(entry)) {
+              extraDirs.push(path.join(pyAppData, entry, 'Scripts'));
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    if (localAppData) {
+      const pyPrograms = path.join(localAppData, 'Programs', 'Python');
+      if (fs.existsSync(pyPrograms)) {
+        try {
+          for (const entry of fs.readdirSync(pyPrograms)) {
+            if (/^Python\d+/i.test(entry)) {
+              extraDirs.push(
+                path.join(pyPrograms, entry),
+                path.join(pyPrograms, entry, 'Scripts'),
+              );
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const parts = (basePath || '')
+      .split(path.delimiter)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const seen = new Set(parts.map((p) => p.toLowerCase()));
+    for (const dir of extraDirs) {
+      if (!seen.has(dir.toLowerCase()) && fs.existsSync(dir)) {
+        parts.push(dir);
+        seen.add(dir.toLowerCase());
+      }
+    }
+    return parts.join(path.delimiter);
+  }
+
+  function resolveWindowsStdioExecutable(
+    rawExe: string,
+    pathEnv: string,
+  ): { command: string; needsCmdShell: boolean } {
+    if (process.platform !== 'win32') {
+      return { command: rawExe, needsCmdShell: false };
+    }
+    const candidates: string[] = [];
+    if (/\.(exe|cmd|bat)$/i.test(rawExe)) {
+      candidates.push(rawExe);
+    } else {
+      candidates.push(`${rawExe}.exe`, `${rawExe}.cmd`, `${rawExe}.bat`, rawExe);
+    }
+
+    if (rawExe.includes('/') || rawExe.includes('\\')) {
+      for (const cand of candidates) {
+        if (fs.existsSync(cand)) {
+          return {
+            command: cand,
+            needsCmdShell: /\.(cmd|bat)$/i.test(cand),
+          };
+        }
+      }
+      return {
+        command: rawExe,
+        needsCmdShell: /\.(cmd|bat)$/i.test(rawExe),
+      };
+    }
+
+    const dirs = pathEnv
+      .split(path.delimiter)
+      .map((d) => d.trim())
+      .filter(Boolean);
+    for (const dir of dirs) {
+      for (const cand of candidates) {
+        const full = path.join(dir, cand);
+        try {
+          if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+            return {
+              command: full,
+              needsCmdShell: /\.(cmd|bat)$/i.test(full),
+            };
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return {
+      command: rawExe,
+      needsCmdShell: /\.(cmd|bat)$/i.test(rawExe),
+    };
   }
 
   function buildSafeStdioEnv(
@@ -5074,6 +5190,7 @@ async function startServer() {
       'HOME',
       'TMPDIR',
       'TEMP',
+      'TMP',
       'LANG',
       'LC_ALL',
       'NODE_ENV',
@@ -5083,9 +5200,14 @@ async function startServer() {
       'USERPROFILE',
       'APPDATA',
       'LOCALAPPDATA',
+      'SYSTEMROOT',
+      'ComSpec',
     ]) {
       const val = process.env[key];
       if (val) safeEnv[key] = val;
+    }
+    if (process.platform === 'win32') {
+      safeEnv.PATH = getAugmentedWindowsStdioPath(safeEnv.PATH);
     }
     if (isGflowCommand) {
       const gflowSecretKeys = new Set([
@@ -5161,16 +5283,23 @@ async function startServer() {
       }
     }
 
-    const baseExe = path.basename(parsed.exe).toLowerCase();
+    const baseExe = path.basename(parsed.exe).toLowerCase().replace(/\.(exe|cmd|bat)$/i, '');
     const isGflowCmd =
       baseExe === 'gflow' ||
       baseExe === 'gflow-cli' ||
-      parsed.args.some((a) => /(?:^|\/)gflow(?:-cli)?$/i.test(a.trim()));
+      parsed.args.some((a) => /(?:^|\/|\\)gflow(?:-cli)?$/i.test(a.trim()));
 
-    const child = spawn(parsed.exe, parsed.args, {
-      shell: false,
+    const stdioEnv = buildSafeStdioEnv(params.secretEnvVar, isGflowCmd);
+    const resolvedWin = resolveWindowsStdioExecutable(
+      parsed.exe,
+      stdioEnv.PATH || '',
+    );
+
+    const child = spawn(resolvedWin.command, parsed.args, {
+      shell: resolvedWin.needsCmdShell,
+      windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: buildSafeStdioEnv(params.secretEnvVar, isGflowCmd),
+      env: stdioEnv,
     });
 
     const pending = new Map<
@@ -5209,8 +5338,8 @@ async function startServer() {
       let msg: string;
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         msg = isGflowCmd
-          ? `No se encontró "${parsed.exe}" en el entorno del servidor. Google Flow (gflow-cli) requiere Chrome autenticado ("gflow auth login --browser chrome"): ejecuta PiAgent en local ("npm run dev") con gflow/uvx instalado, o arranca "gflow serve --host 0.0.0.0 --port 8000" con GFLOW_CLI_DAEMON_TOKEN y conéctalo por HTTP mediante un túnel HTTPS.`
-          : `No se encontró el ejecutable "${parsed.exe}" en el entorno del servidor.`;
+          ? `No se encontró "${parsed.exe}" en el entorno del PC. Instala gflow-cli ("uv tool install --from git+https://github.com/ffroliva/gflow-cli gflow-cli") e inicia sesión con Chrome ("gflow auth login --browser chrome"), o arranca "gflow serve --host 127.0.0.1 --port 8000" y conéctalo como Streamable HTTP en http://127.0.0.1:8000/mcp.`
+          : `No se encontró el ejecutable "${parsed.exe}" en el entorno del sistema.`;
       } else {
         msg = `Error iniciando proceso MCP Stdio: ${err.message}`;
       }

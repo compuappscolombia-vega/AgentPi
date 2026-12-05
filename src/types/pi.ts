@@ -155,6 +155,7 @@ export type PanelWidgetId =
 export type AppThemeId =
   | 'light'
   | 'dark'
+  | 'silver'
   | 'paper'
   | 'sage'
   | 'nord'
@@ -335,9 +336,24 @@ export interface WebAgentLogStep {
   status?: 'running' | 'done' | 'error';
 }
 
+export interface ExportedUserProfileRecord {
+  id: string;
+  name: string;
+  email: string;
+  bio: string;
+  preferredTheme: AppThemeId;
+  authSource?: 'local' | 'cloud';
+  photoURL?: string;
+  createdAt: number;
+  lastLoginAt: number;
+  localPasswordSalt?: string;
+  localPasswordHash?: string;
+}
+
 export interface PiLocalSnapshot {
   version: number;
   exportedAt: number;
+  exportedProfile?: ExportedUserProfileRecord;
   activeRoleId: string;
   activeSessionId: string;
   roles: AgentRole[];

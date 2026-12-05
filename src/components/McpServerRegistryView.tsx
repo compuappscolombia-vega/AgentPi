@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Loader2,
   Play,
   Plug,
@@ -105,10 +108,46 @@ export function McpServerRegistryView({
   >({});
   const [startingOAuthKey, setStartingOAuthKey] = useState<string | null>(null);
   const [mcpToolTranslations, setMcpToolTranslations] = useState<Record<string, string>>({});
+  const [showGflowGuide, setShowGflowGuide] = useState(false);
+  const [copiedGflowKey, setCopiedGflowKey] = useState<string | null>(null);
   const pendingOAuthContextRef = useRef<{ kind: 'draft' } | { kind: 'saved'; serverId: string } | null>(
     null,
   );
   const autoCheckedIdsRef = useRef<Set<string>>(new Set());
+
+  const copyGflowCommand = (key: string, cmd: string) => {
+    void navigator.clipboard?.writeText(cmd);
+    setCopiedGflowKey(key);
+    window.setTimeout(() => {
+      setCopiedGflowKey((prev) => (prev === key ? null : prev));
+    }, 1800);
+  };
+
+  const autofillGoogleFlow = (mode: 'stdio' | 'http') => {
+    if (mode === 'stdio') {
+      setServerName('Google Flow MCP (Stdio)');
+      setServerType('stdio');
+      setCommandOrUrl('gflow mcp run');
+      setAuthMode('none');
+      setSecretEnvVar('NONE');
+    } else {
+      setServerName('Google Flow MCP (HTTP Local)');
+      setServerType('streamable-http');
+      setCommandOrUrl('http://127.0.0.1:8000/mcp');
+      setAuthMode('none');
+      setSecretEnvVar('NONE');
+      setUseCorporateProxy(false);
+    }
+    setValidationResult(null);
+    setValidationFingerprint('');
+    setValidationError(null);
+    setSaveSuccessNotice(null);
+    setCliImportNotice(
+      mode === 'stdio'
+        ? 'Formulario listo para Google Flow vía Stdio (gflow mcp run). Pulsa «Probar conexión».'
+        : 'Formulario listo para Google Flow vía HTTP Local (http://127.0.0.1:8000/mcp). Asegúrate de tener «gflow serve» abierto y pulsa «Probar conexión».',
+    );
+  };
 
   const trDesc = useCallback(
     (raw?: string) => {
@@ -538,6 +577,199 @@ export function McpServerRegistryView({
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+      {/* Interactive Step-by-Step Guide for Google Flow MCP on Windows PC (.exe) */}
+      <div className="pi-neon-subtle rounded-xl p-4 lg:col-span-12 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <BookOpen className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
+            <div className="min-w-0">
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                Guía paso a paso: Conectar Google Flow MCP (gflow-cli) en PiAgent PC (.exe)
+              </h3>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                1. Instala <code className="font-mono">uv</code> y <code className="font-mono">gflow-cli</code> · 2. Inicia sesión en Chrome · 3. Rellena Stdio o HTTP local con 1 clic.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => autofillGoogleFlow('stdio')}
+              className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+            >
+              Rellenar Stdio (gflow mcp run)
+            </button>
+            <button
+              type="button"
+              onClick={() => autofillGoogleFlow('http')}
+              className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+            >
+              Rellenar HTTP local (gflow serve)
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGflowGuide((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              {showGflowGuide ? (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  <span>Ocultar pasos</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  <span>Ver guía completa</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {(showGflowGuide || isGoogleFlowDraft) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-slate-200/80 pt-3 text-[11px] leading-relaxed text-slate-700 dark:border-slate-800 dark:text-slate-300">
+            <div className="rounded-lg border border-slate-200 bg-white/80 p-3 space-y-2 dark:border-slate-800 dark:bg-slate-950/70">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                Paso 1 · Instalar uv y gflow-cli en PowerShell (Windows 10/11)
+              </p>
+              <div className="space-y-1.5">
+                {[
+                  {
+                    id: 'uv',
+                    label: '1A. Instalar gestor uv:',
+                    cmd: 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
+                  },
+                  {
+                    id: 'gflow',
+                    label: '1B. Reabrir PowerShell e instalar gflow-cli:',
+                    cmd: 'uv tool install --from git+https://github.com/ffroliva/gflow-cli gflow-cli',
+                  },
+                ].map((step) => (
+                  <div key={step.id} className="space-y-1">
+                    <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                      {step.label}
+                    </span>
+                    <div className="flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[10px] dark:border-slate-800 dark:bg-slate-900">
+                      <span className="min-w-0 flex-1 truncate">{step.cmd}</span>
+                      <button
+                        type="button"
+                        onClick={() => copyGflowCommand(step.id, step.cmd)}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-sans font-medium text-blue-600 hover:bg-blue-50 dark:text-cyan-400 dark:hover:bg-cyan-950/50 shrink-0"
+                      >
+                        {copiedGflowKey === step.id ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-500" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-white/80 p-3 space-y-2 dark:border-slate-800 dark:bg-slate-950/70">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                Paso 2 · Iniciar sesión con Google Flow en Chrome
+              </p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                Google Flow no usa API key tradicional; autentica tu sesión de Google Labs desde Chrome en tu PC:
+              </p>
+              {[
+                {
+                  id: 'login',
+                  label: '2A. Abrir Chrome e iniciar sesión:',
+                  cmd: 'gflow auth login --browser chrome',
+                },
+                {
+                  id: 'status',
+                  label: '2B. Confirmar sesión activa:',
+                  cmd: 'gflow auth status',
+                },
+              ].map((step) => (
+                <div key={step.id} className="space-y-1">
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                    {step.label}
+                  </span>
+                  <div className="flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[10px] dark:border-slate-800 dark:bg-slate-900">
+                    <span className="min-w-0 flex-1 truncate">{step.cmd}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyGflowCommand(step.id, step.cmd)}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-sans font-medium text-blue-600 hover:bg-blue-50 dark:text-cyan-400 dark:hover:bg-cyan-950/50 shrink-0"
+                    >
+                      {copiedGflowKey === step.id ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-500" />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>Copiar</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-white/80 p-3 space-y-2 dark:border-slate-800 dark:bg-slate-950/70">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                Paso 3 · Elegir modo de conexión en PiAgent PC (.exe)
+              </p>
+              <p>
+                <strong>Opción A (Recomendada en .exe, sin puertos):</strong> Tipo <code className="font-mono">Stdio</code> y comando{' '}
+                <code className="font-mono">gflow mcp run</code> (o <code className="font-mono">gflow mcp run --no-spend</code> para solo lectura).
+              </p>
+              <p>
+                <strong>Opción B (Servicio HTTP local):</strong> Deja corriendo este comando en PowerShell y conecta{' '}
+                <code className="font-mono">http://127.0.0.1:8000/mcp</code> como <code className="font-mono">Streamable HTTP</code>:
+              </p>
+              <div className="flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[10px] dark:border-slate-800 dark:bg-slate-900">
+                <span className="min-w-0 flex-1 truncate">gflow serve --host 127.0.0.1 --port 8000</span>
+                <button
+                  type="button"
+                  onClick={() => copyGflowCommand('serve', 'gflow serve --host 127.0.0.1 --port 8000')}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-sans font-medium text-blue-600 hover:bg-blue-50 dark:text-cyan-400 dark:hover:bg-cyan-950/50 shrink-0"
+                >
+                  {copiedGflowKey === 'serve' ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-500" />
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      <span>Copiar</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-white/80 p-3 space-y-2 dark:border-slate-800 dark:bg-slate-950/70">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                Paso 4 · Probar, guardar y ejecutar en español
+              </p>
+              <ul className="space-y-1 list-disc list-inside text-[11px] text-slate-600 dark:text-slate-300">
+                <li>Pulsa <strong>Probar conexión</strong> abajo para verificar que PiAgent lista todas las herramientas de Google Flow.</li>
+                <li>Pulsa <strong>Guardar servidor MCP</strong> para guardarlo privado en tu cuenta (no aparece en otros usuarios).</li>
+                <li>Pulsa <strong>Abrir en Ejecutor</strong> para usar formularios en español y copiar o descargar cualquier salida en <code className="font-mono">.json</code>.</li>
+              </ul>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Left: Register Local Command or URL MCP Server */}
       <form
         onSubmit={handleSaveValidatedServer}
@@ -549,7 +781,7 @@ export function McpServerRegistryView({
               Registrar Servidor MCP
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Registra servidores locales por comando o URL. Valida su estado y lista sus herramientas antes de guardar.
+              1. Elige plantilla o pega comando/URL · 2. Pulsa <strong>Probar conexión</strong> · 3. Pulsa <strong>Guardar servidor MCP</strong>.
             </p>
           </div>
         </div>

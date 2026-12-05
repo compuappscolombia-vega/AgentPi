@@ -264,6 +264,8 @@ export function MediaStudioView({
   const [mcpShowOriginalLang, setMcpShowOriginalLang] = useState(false);
   const [mcpCopiedResponse, setMcpCopiedResponse] = useState(false);
   const [mcpDownloadedResponse, setMcpDownloadedResponse] = useState(false);
+  const [showExplorerGflowGuide, setShowExplorerGflowGuide] = useState(false);
+  const [copiedExplorerCmd, setCopiedExplorerCmd] = useState<string | null>(null);
 
   const selectedPreset = useMemo(
     () => MEDIA_ENGINE_CATALOG.find((item) => item.engine === engine) || MEDIA_ENGINE_CATALOG[0],
@@ -3189,7 +3191,7 @@ export function MediaStudioView({
                     Conector Universal MCP (Model Context Protocol)
                   </h2>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Conecta PiAgent con cualquier servidor MCP (Stdio, SSE o Streamable HTTP), descubre sus herramientas dinámicamente y envía sus resultados a tu Galería o al Taller Manual.
+                    1. Elige plantilla o comando/URL · 2. Pulsa <strong>Conectar e Inspeccionar</strong> · 3. Ejecuta tools en español y copia o descarga la respuesta JSON.
                   </p>
                 </div>
                 <button
@@ -3200,6 +3202,93 @@ export function MediaStudioView({
                   <Plus className="h-3 w-3" />
                   <span>Registrar nuevo</span>
                 </button>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-950/60 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    ¿Conectando Google Flow MCP en PC (.exe)?
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMcpProfileName('Google Flow MCP (Stdio)');
+                        setMcpTransport('stdio');
+                        setMcpServerUrl('gflow mcp run');
+                        setMcpAuthMode('none');
+                        setMcpSecretEnvVar('NONE');
+                        setMcpConnectResult(null);
+                        setMcpError(null);
+                      }}
+                      className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      Stdio (gflow mcp run)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMcpProfileName('Google Flow MCP (HTTP)');
+                        setMcpTransport('streamable-http');
+                        setMcpServerUrl('http://127.0.0.1:8000/mcp');
+                        setMcpAuthMode('none');
+                        setMcpSecretEnvVar('NONE');
+                        setMcpUseCorporateProxy(false);
+                        setMcpConnectResult(null);
+                        setMcpError(null);
+                      }}
+                      className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      HTTP local (127.0.0.1:8000)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowExplorerGflowGuide((v) => !v)}
+                      className="text-[10px] font-semibold text-blue-600 hover:underline dark:text-cyan-400"
+                    >
+                      {showExplorerGflowGuide ? 'Ocultar comandos' : 'Ver comandos PowerShell'}
+                    </button>
+                  </div>
+                </div>
+                {showExplorerGflowGuide && (
+                  <div className="space-y-1.5 border-t border-slate-200 pt-2 text-[10px] text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                    {[
+                      {
+                        k: 'install',
+                        label: '1. Instalar gflow-cli:',
+                        cmd: 'uv tool install --from git+https://github.com/ffroliva/gflow-cli gflow-cli',
+                      },
+                      {
+                        k: 'auth',
+                        label: '2. Autenticar Chrome:',
+                        cmd: 'gflow auth login --browser chrome',
+                      },
+                      {
+                        k: 'serve',
+                        label: '3. (Solo si usas HTTP local):',
+                        cmd: 'gflow serve --host 127.0.0.1 --port 8000',
+                      },
+                    ].map((row) => (
+                      <div key={row.k} className="flex items-center gap-1.5">
+                        <span className="shrink-0 font-medium">{row.label}</span>
+                        <code className="min-w-0 flex-1 truncate rounded bg-white px-1.5 py-0.5 font-mono dark:bg-slate-900">
+                          {row.cmd}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(row.cmd);
+                            setCopiedExplorerCmd(row.k);
+                            window.setTimeout(() => setCopiedExplorerCmd(null), 1500);
+                          }}
+                          className="shrink-0 text-blue-600 hover:underline dark:text-cyan-400"
+                        >
+                          {copiedExplorerCmd === row.k ? 'Copiado' : 'Copiar'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Saved MCP Servers */}

@@ -90,7 +90,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               Manual completo de configuración, privacidad y uso de Pi Agent
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-              Aprende paso a paso cómo registrarte, parametrizar tu bóveda privada de API keys, conectar N webservices aislados (Groq, Ollama, OpenAI-Compat, Proxy), configurar tus servidores MCP / Frameo personales y aprovechar los 8 temas neón y carriles multi-rol.
+              Aprende paso a paso cómo registrarte, parametrizar tu bóveda privada de API keys, conectar N webservices aislados (Groq, Ollama, OpenAI-Compat, Proxy), configurar tus servidores MCP / Frameo / Google Flow (<span className="font-mono">gflow-cli</span>) y aprovechar los 9 temas neón y carriles multi-rol.
             </p>
           </div>
 
@@ -106,7 +106,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               <Download className="h-4 w-4" />
             )}
             <span>
-              {downloading ? 'Generando PDF de 8 páginas...' : 'Descargar manual en PDF'}
+              {downloading ? 'Generando PDF de 9 páginas...' : 'Descargar manual en PDF'}
             </span>
           </button>
         </div>
@@ -139,10 +139,10 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
             />
             <div className="mt-4">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Interfaz adaptable por rol y 8 temas con borde gradient neón palpitante
+                Interfaz adaptable por rol y 9 temas con borde gradient neón palpitante
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Alterna entre Claro, Oscuro, Papel Cálido, Bosque Sereno, Ártico Nord, Menta Neón, Aurora Violeta y Sakura Neón. Cada panel integra bordes gradient neón animados sin alterar la ergonomía del flujo de trabajo.
+                Alterna entre Claro, Oscuro, <strong>Plata Mate</strong> (claro opaco blanco-gris rata-plateado sin deslumbrar), Papel Cálido, Bosque Sereno, Ártico Nord, Menta Neón, Aurora Violeta y Sakura Neón. Cada panel integra bordes gradient neón animados sin alterar la ergonomía del flujo de trabajo.
               </p>
             </div>
           </div>
@@ -195,6 +195,80 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               </div>
               <p>
                 En <strong>Estudio → Servidores MCP</strong> añade Frameo, <span className="font-mono">gflow-cli</span> o cualquier servidor HTTP/SSE/STDIO. Tus servidores MCP y tokens OAuth son privados de tu sesión, con formularios traducidos al español y botones para copiar o descargar el JSON de respuesta.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Dedicated Step-by-Step Google Flow MCP (gflow-cli) on PiAgent PC (.exe) */}
+        <section className="pi-neon-card rounded-xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Plug className="h-4 w-4 text-sky-500" />
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                Guía paso a paso: Conectar Google Flow MCP (gflow-cli) en PiAgent PC (.exe)
+              </h2>
+            </div>
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              Windows 10/11 · Stdio o HTTP Local
+            </span>
+          </div>
+
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            Google Flow (Labs) se autentica con tu sesión real de Google Chrome mediante <span className="font-mono">ffroliva/gflow-cli</span>, no con una API key tradicional. Sigue estos 4 pasos en el mismo PC donde instalaste PiAgent <span className="font-mono">.exe</span>:
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                1. Instalar uv y gflow-cli en PowerShell
+              </p>
+              <p>
+                Abre Windows PowerShell y ejecuta el instalador de <span className="font-mono">uv</span>:
+              </p>
+              <pre className="overflow-x-auto rounded bg-slate-900 px-2.5 py-1.5 font-mono text-[10px] text-slate-100">
+                powershell -ExecutionPolicy ByPass -c &quot;irm https://astral.sh/uv/install.ps1 | iex&quot;
+              </pre>
+              <p>Cierra y abre PowerShell de nuevo, luego instala <span className="font-mono">gflow-cli</span>:</p>
+              <pre className="overflow-x-auto rounded bg-slate-900 px-2.5 py-1.5 font-mono text-[10px] text-slate-100">
+                uv tool install --from git+https://github.com/ffroliva/gflow-cli gflow-cli
+              </pre>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                2. Iniciar sesión con Google Flow en Chrome
+              </p>
+              <p>Vincula tu navegador Chrome donde tienes acceso a Google Flow:</p>
+              <pre className="overflow-x-auto rounded bg-slate-900 px-2.5 py-1.5 font-mono text-[10px] text-slate-100">
+                gflow auth login --browser chrome
+              </pre>
+              <p>Verifica que las cookies/sesión estén activas con:</p>
+              <pre className="overflow-x-auto rounded bg-slate-900 px-2.5 py-1.5 font-mono text-[10px] text-slate-100">
+                gflow auth status
+              </pre>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                3A. Opción Recomendada en .exe: Conexión directa Stdio
+              </p>
+              <p>
+                En PiAgent PC entra a <strong>Estudio → Servidores MCP → Registrar</strong> y pulsa{' '}
+                <strong>Rellenar Stdio (gflow mcp run)</strong> (o escribe Tipo: <span className="font-mono">Stdio</span>, Comando:{' '}
+                <span className="font-mono">gflow mcp run</span>). No requiere abrir terminales ni puertos extra.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                3B. Opción Alternativa: Servicio HTTP Local + Probar y Guardar
+              </p>
+              <p>
+                Si prefieres mantenerlo en segundo plano, ejecuta en PowerShell{' '}
+                <span className="font-mono">gflow serve --host 127.0.0.1 --port 8000</span> y en PiAgent conecta{' '}
+                <span className="font-mono">http://127.0.0.1:8000/mcp</span> (<span className="font-mono">Streamable HTTP</span>). Pulsa{' '}
+                <strong>Probar conexión → Guardar servidor MCP → Abrir en Ejecutor</strong> para usar formularios en español y descargar tus resultados en <span className="font-mono">.json</span>.
               </p>
             </div>
           </div>
@@ -392,7 +466,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Shield className="h-4 w-4 text-emerald-600 shrink-0" />
             <span>
-              El manual PDF de 8 páginas se genera localmente en tu navegador con los 4 diagramas de arquitectura e identidad visual incluidos.
+              El manual PDF de 9 páginas se genera localmente en tu navegador con los 4 diagramas de arquitectura, la guía de Google Flow MCP en PC y la identidad visual incluidos.
             </span>
           </div>
           <button

@@ -8,7 +8,7 @@
 5. `ownerId` and `createdAt` are immutable after document creation (`incoming().ownerId == existing().ownerId`, `incoming().createdAt == existing().createdAt`), and timestamps must equal `request.time`.
 6. Session `roleIds` arrays are strictly bounded (`size() >= 1 && size() <= 5 && roleIds[0] is string`).
 7. All document IDs (`userId`, `roleId`, `memoryId`, `sessionId`, `messageId`) must match `^[a-zA-Z0-9_\-]+$` and be `<= 128` characters.
-8. User `config` maps strictly allowlist synchronized connector/theme/voice fields, up to 200 saved connectors, and 8 themes (`light`, `dark`, `paper`, `sage`, `nord`, `mint`, `aurora`, `sakura`), while keeping raw API secrets outside Firestore.
+8. User `config` maps strictly allowlist synchronized connector/theme/voice fields, up to 200 saved connectors, and 9 themes (`light`, `dark`, `silver`, `paper`, `sage`, `nord`, `mint`, `aurora`, `sakura`), while keeping raw API secrets outside Firestore.
 
 ## 2. Dirty Dozen Adversarial Payloads (Must All Return PERMISSION_DENIED)
 1. **Unauthenticated read/write**: `auth = null` reading `/users/alice/sessions/sess_1`.

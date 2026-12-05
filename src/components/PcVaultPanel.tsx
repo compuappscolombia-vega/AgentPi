@@ -317,6 +317,12 @@ export function PcVaultPanel({
           </button>
         </div>
 
+        <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+          <strong>Guía rápida:</strong> 1. Pega y guarda tus claves API (Gemini, Groq, Token MCP, etc.) · 2. En{' '}
+          <strong>Proxy / Webservices</strong> o <strong>Estudio → MCP</strong> selecciona la variable guardada (ej.{' '}
+          <code className="font-mono">GROQ_API_KEY</code>) sin exponer el valor real.
+        </p>
+
         {isVaultLocked ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 space-y-2">
             <div className="flex items-center gap-1.5 font-semibold">

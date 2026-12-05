@@ -27,8 +27,8 @@
 }
 
 /* ============================================================================
-   8 Ergonomic Themes + Unified Gradient Neon Tokens
-   (Claro, Oscuro, Papel Cálido, Bosque Sereno, Ártico Nord,
+   9 Ergonomic Themes + Unified Gradient Neon Tokens
+   (Claro, Oscuro, Plata Mate, Papel Cálido, Bosque Sereno, Ártico Nord,
     Glaciar Menta, Aurora Nocturna, Crepúsculo Amatista)
    ============================================================================ */
 
@@ -68,6 +68,76 @@ html[data-theme="dark"].dark {
   --pi-neon-glow-1: rgba(34, 211, 238, 0.38);
   --pi-neon-glow-2: rgba(59, 130, 246, 0.28);
   color-scheme: dark;
+}
+
+/* Theme 2B: Plata Mate (Opaque off-white -> rat-gray -> metallic silver light theme) */
+html[data-theme="silver"] {
+  --color-slate-50: #e1e5eb;
+  --color-slate-100: #d3d8e0;
+  --color-slate-200: #bcc3cf;
+  --color-slate-300: #a3acb9;
+  --color-slate-400: #6b7585;
+  --color-slate-500: #525c6c;
+  --color-slate-600: #3d4654;
+  --color-slate-700: #2b3340;
+  --color-slate-800: #1e242e;
+  --color-slate-900: #151a23;
+  --color-slate-950: #0e1218;
+  --color-blue-600: #0284c7;
+  --color-blue-700: #0369a1;
+  --color-blue-50: #d3e2ef;
+
+  --pi-surface-bg: #d9dee6;
+  --pi-card-bg: #e3e7ee;
+  --pi-subtle-bg: #dce1e9;
+  --pi-field-bg: #e8ecf1;
+  --pi-active-tint: #cbd6e4;
+  --pi-silver-canvas-grad: linear-gradient(145deg, #e7eaef 0%, #d2d7df 52%, #bec5d1 100%);
+  --pi-silver-card-grad: linear-gradient(155deg, #eceff3 0%, #dce1e8 56%, #cdd4de 100%);
+  --pi-silver-subtle-grad: linear-gradient(155deg, #e5e9ef 0%, #d4dae3 58%, #c5ccd8 100%);
+  --pi-neon-1: #64748b;
+  --pi-neon-2: #0284c7;
+  --pi-neon-3: #94a3b8;
+  --pi-neon-glow-1: rgba(2, 132, 199, 0.30);
+  --pi-neon-glow-2: rgba(100, 116, 139, 0.28);
+  color-scheme: light;
+}
+
+html[data-theme="silver"] body,
+html[data-theme="silver"] .bg-slate-50,
+html[data-theme="silver"] .bg-slate-50\/50,
+html[data-theme="silver"] .bg-slate-50\/60,
+html[data-theme="silver"] .bg-slate-50\/70,
+html[data-theme="silver"] .bg-slate-50\/80,
+html[data-theme="silver"] .bg-slate-100 {
+  background-color: #d6dce4;
+  background-image: var(--pi-silver-canvas-grad);
+}
+
+html[data-theme="silver"] .bg-white,
+html[data-theme="silver"] .bg-white\/95,
+html[data-theme="silver"] .bg-white\/90,
+html[data-theme="silver"] .bg-white\/80 {
+  background-color: #dfe4ec;
+  background-image: var(--pi-silver-card-grad);
+}
+
+html[data-theme="silver"] .pi-neon-card {
+  background-image:
+    var(--pi-silver-card-grad),
+    var(--pi-neon-grad);
+}
+
+html[data-theme="silver"] .pi-neon-surface {
+  background-image:
+    var(--pi-silver-canvas-grad),
+    var(--pi-neon-grad);
+}
+
+html[data-theme="silver"] .pi-neon-subtle {
+  background-image:
+    var(--pi-silver-subtle-grad),
+    var(--pi-neon-grad);
 }
 
 /* Theme 3: Papel Cálido (Sepia low-glare reading paper, light-base) */

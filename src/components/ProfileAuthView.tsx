@@ -68,7 +68,7 @@ interface ProfileAuthViewProps {
   cloudSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
   cloudSyncError?: string | null;
   authGateReason?: string | null;
-  onCloudGoogleLogin: () => Promise<void>;
+  onCloudGoogleLogin: (mode?: 'popup' | 'redirect') => Promise<void>;
   onLogin: (input: { email: string; password: string }) => Promise<void>;
   onRegister: (input: {
     name: string;
@@ -311,29 +311,52 @@ export function ProfileAuthView({
                     Al entrar con Google creamos o cargamos tu espacio privado en Cloud Firestore. Los usuarios nuevos inician con sus conexiones limpias para parametrizar por separado sus APIs, Frameo y servidores MCP.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setAuthError(null);
-                    setBusy(true);
-                    try {
-                      await onCloudGoogleLogin();
-                    } catch (err) {
-                      setAuthError(
-                        err instanceof Error
-                          ? err.message
-                          : 'No se pudo iniciar sesión con Google.',
-                      );
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
-                >
-                  <Cloud className="h-4 w-4" />
-                  <span>{busy ? 'Conectando nube...' : 'Continuar con Google'}</span>
-                </button>
+                <div className="flex flex-col items-stretch sm:items-end gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setAuthError(null);
+                      setBusy(true);
+                      try {
+                        await onCloudGoogleLogin('popup');
+                      } catch (err) {
+                        setAuthError(
+                          err instanceof Error
+                            ? err.message
+                            : 'No se pudo iniciar sesión con Google.',
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
+                  >
+                    <Cloud className="h-4 w-4" />
+                    <span>{busy ? 'Conectando nube...' : 'Continuar con Google'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setAuthError(null);
+                      setBusy(true);
+                      try {
+                        await onCloudGoogleLogin('redirect');
+                      } catch (err) {
+                        setAuthError(
+                          err instanceof Error
+                            ? err.message
+                            : 'No se pudo redirigir a Google.',
+                        );
+                        setBusy(false);
+                      }
+                    }}
+                    className="text-[11px] font-medium text-blue-700 hover:underline dark:text-cyan-400 text-center sm:text-right"
+                  >
+                    ¿Falla la ventana emergente en PC? Usar redirección directa
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
