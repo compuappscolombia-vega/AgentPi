@@ -104,6 +104,8 @@ export const DEFAULT_CONFIG: PiControlConfig = {
   ollamaProxyUrl: '',
   ollamaHeaders: [],
   ollamaDiscoveredModels: [],
+  localModelScanDirs: [],
+  discoveredLocalModels: [],
   proxyEnabled: false,
   corporateProxyUrl: '',
   webservicePlatform: 'openai-compat',

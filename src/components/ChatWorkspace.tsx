@@ -684,7 +684,7 @@ export function ChatWorkspace({
                     alt="Logo de PiAgent"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
-                    className="h-20 w-20 shrink-0 rounded-2xl border border-slate-200 object-cover dark:border-slate-700"
+                    className="h-20 w-20 shrink-0 object-contain drop-shadow-sm"
                   />
                 )}
 
@@ -1694,7 +1694,16 @@ export function ChatWorkspace({
               {config.aiProvider === 'ollama' && (() => {
                 const ollamaCfg = getEffectiveOllamaConfig(config);
                 const ollamaModel = ollamaCfg.model;
-                const discoveredOllama = ollamaCfg.discoveredModels;
+                const localReaderOllama = (config.discoveredLocalModels || [])
+                  .filter(
+                    (m) =>
+                      (m.source === 'ollama-live' || m.source === 'ollama-disk') &&
+                      Boolean(m.ollamaTag || m.name),
+                  )
+                  .map((m) => m.ollamaTag || m.name);
+                const discoveredOllama = Array.from(
+                  new Set([...ollamaCfg.discoveredModels, ...localReaderOllama]),
+                );
                 const knownSet = new Set<string>([
                   ...discoveredOllama,
                   ...LOCAL_FREE_OLLAMA_PRESETS,

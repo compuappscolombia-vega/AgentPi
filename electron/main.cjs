@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, Menu, session, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, safeStorage } = require('electron');
 
 let autoUpdater = null;
 try {
@@ -531,6 +531,32 @@ function registerDesktopIpcHandlers() {
       return { ok: true, path: desktopUserDataDir };
     }
     return { ok: false };
+  });
+
+  ipcMain.handle('pi-desktop:pick-model-dir', async () => {
+    const res = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: 'Seleccionar carpeta con modelos locales (.gguf)',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+      return { canceled: true, path: '' };
+    }
+    return { canceled: false, path: res.filePaths[0] };
+  });
+
+  ipcMain.handle('pi-desktop:pick-model-file', async () => {
+    const res = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: 'Seleccionar modelo local (.gguf)',
+      filters: [
+        { name: 'Modelos locales GGUF', extensions: ['gguf'] },
+        { name: 'Todos los archivos', extensions: ['*'] },
+      ],
+      properties: ['openFile'],
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+      return { canceled: true, path: '' };
+    }
+    return { canceled: false, path: res.filePaths[0] };
   });
 
   ipcMain.handle('pi-updater:get-state', () => ({ ...updaterState }));

@@ -1,8 +1,8 @@
 import { jsPDF } from 'jspdf';
 
 export const PI_ASSETS = {
-  logo: '/assets/aistudio/PI_Logo_16b2bc7c.webp',
-  wordmarkLogo: '/assets/aistudio/PI_Logo_16b2bc7c.webp',
+  logo: '/assets/pi-agent-logo-3d.png',
+  wordmarkLogo: '/assets/pi-agent-logo-3d.png',
   classicLogo: '/assets/aistudio/pi_agent_wordmark_logo_1795737318902_2920f775.jpg',
   workspace: '/src/assets/images/pi_workspace_preview_1795728794094.jpg',
   memory: '/src/assets/images/pi_memory_crystal_1795728794112.jpg',
@@ -13,7 +13,10 @@ export const PI_ASSETS = {
   desktopIsolation: '/src/assets/images/manual_desktop_isolation_1796377140355.jpg',
 };
 
-async function loadImageAsDataUrl(url: string): Promise<string | null> {
+async function loadImageAsDataUrl(
+  url: string,
+  preserveAlpha = false,
+): Promise<string | null> {
   try {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -28,6 +31,15 @@ async function loadImageAsDataUrl(url: string): Promise<string | null> {
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     ctx.drawImage(img, 0, 0);
+    if (
+      preserveAlpha ||
+      /\.png($|\?)/i.test(url) ||
+      url.startsWith('data:image/png') ||
+      url.startsWith('data:image/svg') ||
+      url.startsWith('data:image/webp')
+    ) {
+      return canvas.toDataURL('image/png');
+    }
     return canvas.toDataURL('image/jpeg', 0.9);
   } catch {
     return null;
@@ -83,7 +95,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     mcpFrameoData,
     desktopIsolationData,
   ] = await Promise.all([
-    loadImageAsDataUrl(activeLogo),
+    loadImageAsDataUrl(activeLogo, true),
     loadImageAsDataUrl(PI_ASSETS.workspace),
     loadImageAsDataUrl(PI_ASSETS.memory),
     loadImageAsDataUrl(PI_ASSETS.voice),
@@ -100,7 +112,8 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.rect(0, 0, 210, 98, 'F');
 
   if (logoData) {
-    doc.addImage(logoData, 'JPEG', 14, 20, 44, 44);
+    const logoFormat = logoData.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+    doc.addImage(logoData, logoFormat, 14, 20, 44, 44);
   } else {
     doc.setFillColor(37, 99, 235);
     doc.roundedRect(14, 20, 44, 44, 4, 4, 'F');
@@ -598,7 +611,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'En PC puedes ejecutar Pi Agent como aplicación nativa de Electron o compilar el instalador Windows .exe mediante «compilar_piagent_win.bat». Además, al exportar tu respaldo JSON desde Perfil -> Portabilidad y Privacidad, se exportan e importan automáticamente tu usuario, sesiones, roles, recuerdos y conectores (conservando tus llaves privadas aparte en la Bóveda del PC).',
+    'En PC puedes ejecutar Pi Agent como aplicación nativa de Electron o compilar el instalador Windows .exe mediante «compilar_piagent_win.bat». Además, incluye un Lector de Modelos Locales (Panel de Control -> Ollama) que escanea automáticamente modelos .gguf descargados en Descargas, Ollama, LM Studio, HuggingFace, GPT4All o carpetas personalizadas para activarlos directamente con llama-server u Ollama sin alterar tus conectores externos. Al exportar tu respaldo JSON desde Perfil -> Portabilidad y Privacidad, se exportan e importan automáticamente tu usuario, sesiones, roles, recuerdos y conectores.',
     14,
     33,
     182,

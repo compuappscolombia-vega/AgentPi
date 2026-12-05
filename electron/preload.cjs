@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('piDesktop', {
     node: process.versions.node,
   },
   openDataFolder: () => ipcRenderer.invoke('pi-desktop:open-data-dir'),
+  pickModelFolder: () => ipcRenderer.invoke('pi-desktop:pick-model-dir'),
+  pickModelFile: () => ipcRenderer.invoke('pi-desktop:pick-model-file'),
   updates: {
     getState: () => ipcRenderer.invoke('pi-updater:get-state'),
     setFeedUrl: (feedUrl) => ipcRenderer.invoke('pi-updater:set-feed', feedUrl),

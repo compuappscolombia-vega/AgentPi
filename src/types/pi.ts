@@ -254,6 +254,8 @@ export interface PiControlConfig {
   ollamaProxyUrl?: string;
   ollamaHeaders?: ProxyAuthHeader[];
   ollamaDiscoveredModels?: string[];
+  localModelScanDirs?: string[];
+  discoveredLocalModels?: LocalModelEntry[];
   proxyEnabled?: boolean;
   corporateProxyUrl?: string;
   webservicePlatform?: WebservicePlatform;
@@ -288,6 +290,69 @@ export interface PiControlConfig {
   controlPanelOpen: boolean;
   widgetOrder: PanelWidgetId[];
   visibleWidgets: Record<PanelWidgetId, boolean>;
+}
+
+export type LocalModelSource =
+  | 'gguf'
+  | 'ollama-disk'
+  | 'ollama-live'
+  | 'lmstudio-live'
+  | 'llama-server-live'
+  | 'koboldcpp-live';
+
+export interface LocalModelEntry {
+  id: string;
+  name: string;
+  displayName: string;
+  source: LocalModelSource;
+  runtimeLabel: string;
+  filePath?: string;
+  directoryLabel?: string;
+  sizeBytes?: number;
+  architecture?: string;
+  quantization?: string;
+  parameterSize?: string;
+  ollamaTag?: string;
+  liveBaseUrl?: string;
+  canActivateDirectly: boolean;
+  modifiedAt?: number;
+}
+
+export interface LocalRuntimeStatus {
+  id: 'ollama' | 'lmstudio' | 'llama-server' | 'koboldcpp';
+  label: string;
+  baseUrl: string;
+  online: boolean;
+  executableFound: boolean;
+  modelsCount: number;
+  version?: string;
+}
+
+export interface LocalModelScanResult {
+  ok: boolean;
+  scannedAt: number;
+  scannedDirs: string[];
+  invalidDirs: Array<{ path: string; reason: string }>;
+  runtimes: LocalRuntimeStatus[];
+  models: LocalModelEntry[];
+  managedServer: {
+    running: boolean;
+    modelName?: string;
+    filePath?: string;
+    baseUrl?: string;
+  };
+  error?: string;
+}
+
+export interface LocalModelActivationResult {
+  ok: boolean;
+  provider?: 'ollama' | 'webservice';
+  platform?: 'openai-compat' | 'lmstudio';
+  baseUrl?: string;
+  model?: string;
+  runner?: string;
+  message?: string;
+  error?: string;
 }
 
 export interface WebSearchResultItem {

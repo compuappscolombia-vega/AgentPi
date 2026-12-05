@@ -112,12 +112,12 @@ export function LogoIdentityWidget({
         <img
           src={activeSrc}
           alt="Logo actual de PiAgent"
-          className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 object-cover dark:border-slate-700"
+          className="h-12 w-12 shrink-0 object-contain drop-shadow-xs"
         />
         <div className="min-w-0 flex-1 space-y-1.5">
           <p className="text-[11px] font-medium text-slate-800 dark:text-slate-200 truncate">
             {isOfficial
-              ? 'Logo Oficial PiAgent (π)'
+              ? 'Logo Oficial 3D PiAgent (π)'
               : isClassic
                 ? 'Logo Clásico 3D (π)'
                 : 'Logo personalizado'}

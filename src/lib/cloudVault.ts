@@ -195,6 +195,8 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
           .slice(0, 60)
           .map((m) => clampString(m, 160))
       : [],
+    localModelScanDirs: [],
+    discoveredLocalModels: [],
     proxyEnabled: Boolean(cfg.proxyEnabled),
     corporateProxyUrl: clampString(cfg.corporateProxyUrl || '', 300),
     webservicePlatform,

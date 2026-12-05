@@ -47,6 +47,8 @@ interface PiDesktopBridge {
   isDesktopApp: boolean;
   platform: string;
   openDataFolder?: () => Promise<{ ok: boolean; path?: string }>;
+  pickModelFolder?: () => Promise<{ canceled: boolean; path: string }>;
+  pickModelFile?: () => Promise<{ canceled: boolean; path: string }>;
   updates?: {
     getState: () => Promise<DesktopUpdaterState>;
     setFeedUrl: (

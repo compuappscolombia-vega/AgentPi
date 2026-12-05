@@ -436,6 +436,19 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
 
           <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
+              <Server className="h-4 w-4" />
+              <span>Lector de Modelos Locales (.gguf / PC)</span>
+            </div>
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Escaneo automático de modelos descargados en tu PC
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Desde Panel de Control → Ollama → Lector de Modelos Locales, PiAgent detecta archivos <span className="font-mono">.gguf</span> en Descargas, LM Studio, HuggingFace, GPT4All, Jan o carpetas elegidas y modelos Ollama/llama.cpp para activarlos en 1 clic sin mezclar conectores.
+            </p>
+          </div>
+
+          <div className="pi-neon-surface rounded-xl p-5 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-cyan-400">
               <Cloud className="h-4 w-4" />
               <span>Perfil y Redundancia Cloud</span>
             </div>

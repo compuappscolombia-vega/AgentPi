@@ -56,7 +56,7 @@ export function TopBar({
               alt="Pi Agent"
               referrerPolicy="no-referrer"
               onError={() => setLogoError(true)}
-              className="h-10 w-10 rounded-lg border border-slate-300/70 object-cover dark:border-slate-700"
+              className="h-10 w-10 object-contain drop-shadow-xs"
             />
           )}
         </button>

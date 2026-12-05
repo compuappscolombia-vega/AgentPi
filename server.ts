@@ -28,6 +28,14 @@ import {
   setVaultSecret,
   writeLocalWorkspaceSnapshot,
 } from './server/pcVault.ts';
+import {
+  activateLocalModel,
+  readGgufHeaderSummary,
+  scanLocalModelsOnPc,
+  stopManagedLlamaServer,
+  validateGgufFilePath,
+  type LocalModelActivationRequest,
+} from './server/localModelsReader.ts';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 const localEnvFile = path.resolve(process.cwd(), '.env.local');
@@ -8384,6 +8392,142 @@ async function startServer() {
     });
   });
 
+  app.post('/api/local-models/scan', async (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error:
+          'El lector de modelos locales en disco solo está disponible ejecutando PiAgent en tu PC.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { customDirs?: unknown };
+    const customDirs = Array.isArray(body.customDirs)
+      ? body.customDirs
+          .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+          .slice(0, 10)
+      : [];
+
+    try {
+      const scanResult = await scanLocalModelsOnPc(customDirs);
+      res.json(scanResult);
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo escanear la carpeta de modelos locales.',
+      });
+    }
+  });
+
+  app.post('/api/local-models/inspect-file', (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error: 'La inspección local de archivos .gguf solo funciona en ejecución local.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { filePath?: unknown };
+    const rawPath = typeof body.filePath === 'string' ? body.filePath : '';
+    const validated = validateGgufFilePath(rawPath);
+    if (!validated.ok) {
+      res.status(400).json({ ok: false, error: validated.error });
+      return;
+    }
+
+    const summary = readGgufHeaderSummary(validated.path);
+    const fileName = path.basename(validated.path, '.gguf');
+    res.json({
+      ok: true,
+      model: {
+        id: `gguf:${Buffer.from(validated.path).toString('base64url').slice(0, 48)}`,
+        name: fileName,
+        displayName: summary.modelName || fileName,
+        source: 'gguf',
+        runtimeLabel: 'Archivo local (.gguf)',
+        filePath: validated.path,
+        directoryLabel: path.basename(path.dirname(validated.path)) || 'Local',
+        sizeBytes: validated.sizeBytes,
+        architecture: summary.architecture,
+        quantization: summary.quantization,
+        parameterSize: summary.parameterSize,
+        canActivateDirectly: true,
+      },
+    });
+  });
+
+  app.post('/api/local-models/activate', async (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error: 'La activación de modelos locales solo está disponible en tu PC.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Partial<LocalModelActivationRequest>;
+    const validSources = new Set([
+      'gguf',
+      'ollama-disk',
+      'ollama-live',
+      'lmstudio-live',
+      'llama-server-live',
+      'koboldcpp-live',
+    ]);
+    if (typeof body.source !== 'string' || !validSources.has(body.source)) {
+      res.status(400).json({ ok: false, error: 'Origen de modelo local inválido.' });
+      return;
+    }
+
+    try {
+      const activation = await activateLocalModel({
+        source: body.source as LocalModelActivationRequest['source'],
+        filePath: typeof body.filePath === 'string' ? body.filePath : undefined,
+        modelName: typeof body.modelName === 'string' ? body.modelName : undefined,
+        liveBaseUrl: typeof body.liveBaseUrl === 'string' ? body.liveBaseUrl : undefined,
+        preferredRunner:
+          body.preferredRunner === 'llama-server' || body.preferredRunner === 'ollama'
+            ? body.preferredRunner
+            : 'auto',
+      });
+      res.status(activation.ok ? 200 : 400).json(activation);
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo activar el modelo local.',
+      });
+    }
+  });
+
+  app.post('/api/local-models/stop', (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({ ok: false, error: 'Acción permitida solo en ejecución local.' });
+      return;
+    }
+
+    res.json(stopManagedLlamaServer());
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -8413,5 +8557,17 @@ async function startServer() {
     console.log(`Agent server listening on http://${LISTEN_HOST}:${PORT}`);
   });
 }
+
+process.on('SIGINT', () => {
+  stopManagedLlamaServer();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  stopManagedLlamaServer();
+  process.exit(0);
+});
+process.on('exit', () => {
+  stopManagedLlamaServer();
+});
 
 startServer();

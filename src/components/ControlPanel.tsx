@@ -53,6 +53,7 @@ import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
 import { ConnectorNetworkEditor } from './ConnectorNetworkEditor';
 import { CorporateProxyAuthCard } from './CorporateProxyAuthCard';
 import { LatencyChart } from './LatencyChart';
+import { LocalModelsReaderCard } from './LocalModelsReaderCard';
 import { LogoIdentityWidget } from './LogoIdentityWidget';
 import { PcVaultPanel } from './PcVaultPanel';
 import { ThemePicker } from './ThemePicker';
@@ -952,7 +953,7 @@ export function ControlPanel({
                 onClick={() => setPanelView('ollama')}
                 className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                Abrir vista de conexión Ollama →
+                Abrir Ollama y Lector Local (.gguf) →
               </button>
             </div>
           )}
@@ -2038,6 +2039,18 @@ export function ControlPanel({
         </div>
       ) : panelView === 'ollama' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          <LocalModelsReaderCard
+            config={config}
+            isAuthenticated={isAuthenticated}
+            onRequireAuth={onRequireAuth}
+            onUpdateConfig={onUpdateConfig}
+            onOllamaActivated={(baseUrl) => {
+              if (isAuthenticated !== false) {
+                void runOllamaProbe(baseUrl, currentConnectionMode);
+              }
+            }}
+          />
+
           {/* Endpoint Config & Connection Tester */}
           <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
