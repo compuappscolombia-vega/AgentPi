@@ -68,8 +68,65 @@ function loadAccountRecords(): StoredAccountRecord[] {
   }
 }
 
+function syncLocalAccountsToDisk(
+  records: StoredAccountRecord[],
+  activeProfileId: string | null,
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    void fetch('/api/vault/local-accounts', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accounts: records,
+        activeProfileId,
+      }),
+    }).catch(() => {
+      // ignore if remote or unavailable
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function hydrateLocalAccountsFromDiskIfNeeded(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const existingRecords = loadAccountRecords();
+    const existingActiveId = getStoredActiveProfileId();
+    if (existingRecords.length > 0 && existingActiveId) {
+      // Ensure disk mirror also has current browser accounts if user updated from an older version
+      syncLocalAccountsToDisk(existingRecords, existingActiveId);
+      return;
+    }
+
+    const res = await fetch('/api/vault/local-accounts', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      ok?: boolean;
+      accounts?: StoredAccountRecord[];
+      activeProfileId?: string | null;
+    };
+    if (!data.ok || !Array.isArray(data.accounts)) return;
+
+    if (existingRecords.length === 0 && data.accounts.length > 0) {
+      localStorage.setItem(ACCOUNTS_LS_KEY, JSON.stringify(data.accounts));
+    }
+    const mergedRecords = loadAccountRecords();
+    if (!existingActiveId && data.activeProfileId) {
+      const hasMatch = mergedRecords.some((r) => r.profile?.id === data.activeProfileId);
+      if (hasMatch) {
+        localStorage.setItem(ACTIVE_ACCOUNT_LS_KEY, data.activeProfileId);
+      }
+    }
+  } catch {
+    // non-fatal on remote deployments
+  }
+}
+
 function saveAccountRecords(records: StoredAccountRecord[]): void {
   localStorage.setItem(ACCOUNTS_LS_KEY, JSON.stringify(records));
+  syncLocalAccountsToDisk(records, getStoredActiveProfileId());
 }
 
 export function getStoredActiveProfileId(): string | null {
@@ -87,6 +144,7 @@ export function setStoredActiveProfileId(id: string | null): void {
     } else {
       localStorage.removeItem(ACTIVE_ACCOUNT_LS_KEY);
     }
+    syncLocalAccountsToDisk(loadAccountRecords(), id);
   } catch {
     // ignore
   }

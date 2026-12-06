@@ -23,9 +23,11 @@ import {
   initPcVault,
   listVaultSecretsStatus,
   normalizeAuthenticatedUserScope,
+  readLocalAccountsState,
   readLocalWorkspaceSnapshot,
   SAFE_VAULT_KEY_REGEX,
   setVaultSecret,
+  writeLocalAccountsState,
   writeLocalWorkspaceSnapshot,
 } from './server/pcVault.ts';
 import {
@@ -271,6 +273,7 @@ interface RolePayload {
   title: string;
   instructions: string;
   tone?: string;
+  groupParticipants?: string[];
 }
 
 interface MemoryPayload {
@@ -327,7 +330,10 @@ function buildSystemInstruction(body: StreamRequestBody): string {
     `Estilo de respuesta: ${styleGuide}`,
     `Idioma: ${languageRule}`,
     'Formato de código: Cuando generes código de programación, scripts, consultas SQL, configuraciones JSON/YAML o comandos de terminal, colócalo siempre en bloques Markdown con triple acento grave y su lenguaje (ej. ```python) separados del texto explicativo.',
-    `Aislamiento estricto de rol: En una misma sesión pueden convivir varios roles independientes. Cumple EXCLUSIVAMENTE el rol "${roleTitle}" sin mezclar instrucciones, memoria de personaje ni contexto de otros roles.`,
+    Array.isArray(body.roleConfig?.groupParticipants) &&
+    body.roleConfig.groupParticipants.length >= 2
+      ? `Mesa grupal interactiva activa: Participan el usuario y los roles [${body.roleConfig.groupParticipants.join(', ')}]. Cumple EXCLUSIVAMENTE tu rol "${roleTitle}" (no hables en nombre de otro rol ni adoptes su personalidad), pero SÍ responde al usuario e interactúa directamente con lo que acaban de decir los otros roles sobre el tema.`
+      : `Aislamiento estricto de rol: En una misma sesión pueden convivir varios roles independientes. Cumple EXCLUSIVAMENTE el rol "${roleTitle}" sin mezclar instrucciones, memoria de personaje ni contexto de otros roles.`,
     memoryBlock,
     notesBlock,
   ]
@@ -8388,6 +8394,48 @@ async function startServer() {
       ok: true,
       scopeKey: result.scopeKey,
       updatedAt: result.updatedAt,
+      workspaceFile: result.workspaceFile,
+    });
+  });
+
+  app.get('/api/vault/local-accounts', (req, res) => {
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Los perfiles locales en disco solo están disponibles desde tu PC.',
+      });
+      return;
+    }
+    const loaded = readLocalAccountsState();
+    res.json({
+      ok: true,
+      accounts: loaded.accounts,
+      activeProfileId: loaded.activeProfileId,
+      workspaceFile: loaded.workspaceFile,
+    });
+  });
+
+  app.put('/api/vault/local-accounts', (req, res) => {
+    if (!isVaultLocalAccess(req)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Los perfiles locales en disco solo pueden actualizarse desde tu PC.',
+      });
+      return;
+    }
+    const body = (req.body || {}) as {
+      accounts?: unknown;
+      activeProfileId?: string | null;
+    };
+    const result = writeLocalAccountsState(body.accounts, body.activeProfileId ?? null);
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      count: result.count,
+      activeProfileId: result.activeProfileId,
       workspaceFile: result.workspaceFile,
     });
   });

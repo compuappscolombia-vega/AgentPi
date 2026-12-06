@@ -53,7 +53,7 @@ const SAFE_AUTH_SCOPE_REGEX = /^user_[a-zA-Z0-9_-]{1,80}$/;
 const SAFE_WORKSPACE_SCOPE_REGEX = /^(guest|user_[a-zA-Z0-9_-]{1,80})$/;
 
 export const SAFE_VAULT_KEY_REGEX =
-  /^(API_KEY|GEMINI_API_KEY|FRAMEO_API_KEY|GFLOW_CLI_DAEMON_TOKEN|GFLOW_DAEMON_TOKEN|OLLAMA_API_KEY|WEBSERVICE_API_KEY|ONEAI_API_KEY|ONEAIAPIKEY_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY|GROQ_API_KEY|HF_TOKEN|HUGGINGFACE_API_KEY|FAL_KEY|REPLICATE_API_TOKEN|RUNWAY_API_KEY|LUMA_API_KEY|STABILITY_API_KEY|POLLINATIONS_API_KEY|PROXY_AUTH_TOKEN|CORPORATE_PROXY_AUTH|CORPORATE_PROXY_URL|[A-Z][A-Z0-9_]{1,48}_(API_KEY|TOKEN|KEY|SECRET))$/;
+  /^(?!CONSTRUCTOR$|PROTOTYPE$|__PROTO__|PATH$|HOME$|SHELL$|USER$|TERM$|TEMP$|TMP$|NODE_OPTIONS$|LD_PRELOAD$|LD_LIBRARY_PATH$|ELECTRON_RUN_AS_NODE$|NODE_ENV$|PORT$|PIAGENT_DATA_DIR$|PIAGENT_VAULT_MASTER_KEY$|PIAGENT_HOST$|PIAGENT_DESKTOP_APP$|PIAGENT_DIST_DIR$|PIAGENT_UPDATE_URL$|GFLOW_CLI_OUTPUT_DIR$)[A-Z][A-Z0-9_]{1,60}$/;
 
 let cachedDataDir: string | null = null;
 let cachedMasterKey: Buffer | null = null;
@@ -143,31 +143,56 @@ function atomicWritePrivateFile(targetPath: string, data: string | Buffer): void
   fs.renameSync(tmpPath, targetPath);
 }
 
-function resolveMasterKey(): Buffer {
-  if (cachedMasterKey) return cachedMasterKey;
+function resolveCandidateMasterKeys(): Buffer[] {
+  const candidates: Buffer[] = [];
+  const pushUnique = (buf: Buffer) => {
+    if (buf.length !== 32) return;
+    if (!candidates.some((c) => c.equals(buf))) {
+      candidates.push(buf);
+    }
+  };
+
+  if (cachedMasterKey) {
+    pushUnique(cachedMasterKey);
+  }
 
   const envMasterB64 = (process.env.PIAGENT_VAULT_MASTER_KEY || '').trim();
   if (envMasterB64) {
     const decoded = Buffer.from(envMasterB64, 'base64');
-    cachedMasterKey =
+    pushUnique(
       decoded.length === 32
         ? decoded
-        : crypto.createHash('sha256').update(decoded).digest();
-    return cachedMasterKey;
+        : crypto.createHash('sha256').update(decoded).digest(),
+    );
   }
 
   const keyFile = getKeyFilePath();
   if (fs.existsSync(keyFile)) {
-    const raw = fs.readFileSync(keyFile, 'utf8').trim();
-    const decoded = Buffer.from(raw, 'base64');
-    if (decoded.length === 32) {
-      cachedMasterKey = decoded;
-      return cachedMasterKey;
+    try {
+      const raw = fs.readFileSync(keyFile, 'utf8').trim();
+      const decoded = Buffer.from(raw, 'base64');
+      if (decoded.length === 32) {
+        pushUnique(decoded);
+      }
+    } catch {
+      // ignore unreadable fallback key file
     }
   }
 
+  return candidates;
+}
+
+function resolveMasterKey(): Buffer {
+  if (cachedMasterKey) return cachedMasterKey;
+
+  const candidates = resolveCandidateMasterKeys();
+  if (candidates.length > 0) {
+    cachedMasterKey = candidates[0];
+    return cachedMasterKey;
+  }
+
   const freshKey = crypto.randomBytes(32);
-  atomicWritePrivateFile(keyFile, freshKey.toString('base64'));
+  atomicWritePrivateFile(getKeyFilePath(), freshKey.toString('base64'));
   cachedMasterKey = freshKey;
   return cachedMasterKey;
 }
@@ -210,6 +235,7 @@ function encryptPayload(payload: VaultDecryptedPayloadV2): EncryptedVaultEnvelop
 function decryptEnvelope(rawJson: string): {
   payload: VaultDecryptedPayloadV2;
   updatedAt: number | null;
+  matchedKey: Buffer;
 } {
   const parsed = JSON.parse(rawJson) as Partial<EncryptedVaultEnvelope>;
   if (
@@ -221,18 +247,41 @@ function decryptEnvelope(rawJson: string): {
   ) {
     throw new Error('Formato de bóveda cifrada inválido.');
   }
-  const key = resolveMasterKey();
   const iv = Buffer.from(parsed.iv, 'base64');
   const tag = Buffer.from(parsed.tag, 'base64');
   const ciphertext = Buffer.from(parsed.ciphertext, 'base64');
 
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAAD(VAULT_AAD);
-  decipher.setAuthTag(tag);
-  const decrypted = Buffer.concat([
-    decipher.update(ciphertext),
-    decipher.final(),
-  ]);
+  const candidates = resolveCandidateMasterKeys();
+  if (candidates.length === 0) {
+    candidates.push(resolveMasterKey());
+  }
+
+  let decrypted: Buffer | null = null;
+  let matchedKey: Buffer | null = null;
+  let lastErr: unknown = null;
+
+  for (const candidateKey of candidates) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', candidateKey, iv);
+      decipher.setAAD(VAULT_AAD);
+      decipher.setAuthTag(tag);
+      decrypted = Buffer.concat([
+        decipher.update(ciphertext),
+        decipher.final(),
+      ]);
+      matchedKey = candidateKey;
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (!decrypted || !matchedKey) {
+    throw lastErr instanceof Error
+      ? lastErr
+      : new Error('No se pudo descifrar secrets.vault.enc con las llaves disponibles.');
+  }
+
   const rawPayload = JSON.parse(decrypted.toString('utf8')) as
     | Partial<VaultDecryptedPayloadV1>
     | Partial<VaultDecryptedPayloadV2>;
@@ -254,6 +303,7 @@ function decryptEnvelope(rawJson: string): {
         ),
       },
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : null,
+      matchedKey,
     };
   }
 
@@ -277,6 +327,7 @@ function decryptEnvelope(rawJson: string): {
       legacyUnscoped: sanitizeSecretMap(v2.legacyUnscoped),
     },
     updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : null,
+    matchedKey,
   };
 }
 
@@ -307,7 +358,7 @@ export function validateVaultSecretInput(
     return {
       ok: false,
       error:
-        'Nombre de variable inválido. Usa mayúsculas como GEMINI_API_KEY, FRAMEO_API_KEY o MI_SERVICIO_TOKEN.',
+        'Nombre de variable inválido. Usa mayúsculas, números o guion bajo (ej. ITERA, ITERA_API_KEY, GEMINI_API_KEY).',
     };
   }
 
@@ -363,14 +414,23 @@ export function initPcVault(): PcVaultSummary {
   if (fs.existsSync(secretsFile)) {
     try {
       const raw = fs.readFileSync(secretsFile, 'utf8');
-      const { payload, updatedAt } = decryptEnvelope(raw);
+      const { payload, updatedAt, matchedKey } = decryptEnvelope(raw);
       cachedVaultPayload = payload;
       cachedVaultUpdatedAt = updatedAt;
+      cachedMasterKey = matchedKey;
     } catch (err) {
       console.error(
         '[pcVault] No se pudo descifrar secrets.vault.enc:',
         err instanceof Error ? err.message : String(err),
       );
+      try {
+        const bakPath = `${secretsFile}.bak.${Date.now()}`;
+        if (!fs.existsSync(bakPath)) {
+          fs.copyFileSync(secretsFile, bakPath);
+        }
+      } catch {
+        // ignore backup error
+      }
       cachedVaultPayload = {
         version: 2,
         scopedSecrets: Object.create(null),
@@ -675,10 +735,58 @@ function normalizeWorkspaceScopeKey(rawScope?: string): string {
   return candidate;
 }
 
+export interface StoredLocalAccountSummary {
+  profile: {
+    id: string;
+    name: string;
+    email: string;
+    bio: string;
+    preferredTheme: string;
+    createdAt: number;
+    lastLoginAt: number;
+    authSource?: 'local' | 'cloud';
+    photoURL?: string;
+  };
+  salt: string;
+  passwordHash: string;
+}
+
 interface WorkspaceDiskStore {
   version: 1;
   updatedAt: number;
   scopes: Record<string, unknown>;
+  localAccounts?: StoredLocalAccountSummary[];
+  activeProfileId?: string | null;
+}
+
+function sanitizeLocalAccountsList(raw: unknown): StoredLocalAccountSummary[] {
+  if (!Array.isArray(raw)) return [];
+  const out: StoredLocalAccountSummary[] = [];
+  for (const item of raw.slice(0, 50)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<StoredLocalAccountSummary>;
+    if (!rec.profile || typeof rec.profile !== 'object') continue;
+    const p = rec.profile;
+    if (typeof p.id !== 'string' || !p.id.trim() || typeof p.email !== 'string') continue;
+    out.push({
+      profile: {
+        id: p.id.trim().slice(0, 120),
+        name: typeof p.name === 'string' ? p.name.slice(0, 120) : 'Usuario PiAgent',
+        email: p.email.trim().slice(0, 254),
+        bio: typeof p.bio === 'string' ? p.bio.slice(0, 400) : '',
+        preferredTheme: typeof p.preferredTheme === 'string' ? p.preferredTheme.slice(0, 40) : 'silver',
+        createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
+        lastLoginAt: typeof p.lastLoginAt === 'number' ? p.lastLoginAt : Date.now(),
+        ...(p.authSource === 'cloud' || p.authSource === 'local' ? { authSource: p.authSource } : {}),
+        ...(typeof p.photoURL === 'string' && p.photoURL.startsWith('https://')
+          ? { photoURL: p.photoURL.slice(0, 500) }
+          : {}),
+      },
+      salt: typeof rec.salt === 'string' ? rec.salt.slice(0, 256) : '',
+      passwordHash: typeof rec.passwordHash === 'string' ? rec.passwordHash.slice(0, 256) : '',
+    });
+  }
+  return out;
 }
 
 function readWorkspaceStore(): WorkspaceDiskStore {
@@ -697,14 +805,78 @@ function readWorkspaceStore(): WorkspaceDiskStore {
         }
       }
     }
+    const localAccounts = sanitizeLocalAccountsList(parsed?.localAccounts);
+    const activeProfileId =
+      typeof parsed?.activeProfileId === 'string' && parsed.activeProfileId.trim()
+        ? parsed.activeProfileId.trim().slice(0, 120)
+        : null;
     return {
       version: 1,
       updatedAt: typeof parsed?.updatedAt === 'number' ? parsed.updatedAt : 0,
       scopes: safeScopes,
+      ...(localAccounts.length > 0 ? { localAccounts } : {}),
+      ...(activeProfileId ? { activeProfileId } : {}),
     };
   } catch {
     return { version: 1, updatedAt: 0, scopes: Object.create(null) };
   }
+}
+
+export function readLocalAccountsState(): {
+  accounts: StoredLocalAccountSummary[];
+  activeProfileId: string | null;
+  workspaceFile: string;
+} {
+  const store = readWorkspaceStore();
+  return {
+    accounts: store.localAccounts || [],
+    activeProfileId: store.activeProfileId || null,
+    workspaceFile: getWorkspaceFilePath(),
+  };
+}
+
+export function writeLocalAccountsState(
+  rawAccounts: unknown,
+  rawActiveProfileId: string | null | undefined,
+): {
+  ok: true;
+  count: number;
+  activeProfileId: string | null;
+  workspaceFile: string;
+} | {
+  ok: false;
+  error: string;
+} {
+  if (!Array.isArray(rawAccounts)) {
+    return { ok: false, error: 'Lista de perfiles locales inválida.' };
+  }
+  const cleanAccounts = sanitizeLocalAccountsList(rawAccounts);
+  const cleanActiveId =
+    typeof rawActiveProfileId === 'string' && rawActiveProfileId.trim()
+      ? rawActiveProfileId.trim().slice(0, 120)
+      : null;
+  const store = readWorkspaceStore();
+  const now = Date.now();
+  atomicWritePrivateFile(
+    getWorkspaceFilePath(),
+    JSON.stringify(
+      {
+        version: 1,
+        updatedAt: Math.max(store.updatedAt || 0, now),
+        scopes: store.scopes,
+        localAccounts: cleanAccounts,
+        activeProfileId: cleanActiveId,
+      },
+      null,
+      2,
+    ),
+  );
+  return {
+    ok: true,
+    count: cleanAccounts.length,
+    activeProfileId: cleanActiveId,
+    workspaceFile: getWorkspaceFilePath(),
+  };
 }
 
 export function readLocalWorkspaceSnapshot(rawScope?: string): {
@@ -762,6 +934,8 @@ export function writeLocalWorkspaceSnapshot(
         version: 1,
         updatedAt: store.updatedAt,
         scopes: store.scopes,
+        ...(store.localAccounts ? { localAccounts: store.localAccounts } : {}),
+        ...(store.activeProfileId ? { activeProfileId: store.activeProfileId } : {}),
       },
       null,
       2,

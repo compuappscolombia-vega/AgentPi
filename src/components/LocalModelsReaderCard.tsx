@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Cpu,
@@ -6,6 +6,7 @@ import {
   FolderOpen,
   FolderPlus,
   HardDrive,
+  Info,
   Play,
   RefreshCw,
   Square,
@@ -14,6 +15,9 @@ import {
 import {
   activatePcLocalModel,
   inspectLocalGgufFile,
+  isLocalPcHost,
+  parseBrowserModelFile,
+  scanBrowserDirectoryHandle,
   scanPcLocalModels,
   stopManagedLocalModelServer,
 } from '../lib/localModelsClient';
@@ -44,6 +48,8 @@ function sourceBadgeLabel(source: LocalModelEntry['source']): string {
   switch (source) {
     case 'gguf':
       return 'GGUF';
+    case 'safetensors':
+      return 'Safetensors';
     case 'ollama-disk':
       return 'Ollama Disco';
     case 'ollama-live':
@@ -67,10 +73,14 @@ export function LocalModelsReaderCard({
   const [scanning, setScanning] = useState(false);
   const [activatingId, setActivatingId] = useState<string | null>(null);
   const [stoppingManaged, setStoppingManaged] = useState(false);
-  const [scanResult, setScanResult] = useState<LocalModelScanResult | null>(null);
+  const [scanResult, setScanResult] = useState<
+    (LocalModelScanResult & { remotePreviewMode?: boolean }) | null
+  >(null);
   const [customDirInput, setCustomDirInput] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const filePickerRef = useRef<HTMLInputElement | null>(null);
+  const folderPickerRef = useRef<HTMLInputElement | null>(null);
 
   const guardAuth = useCallback(
     (label: string) => !onRequireAuth || onRequireAuth(label),
@@ -79,7 +89,24 @@ export function LocalModelsReaderCard({
 
   const customDirs = config.localModelScanDirs || [];
   const models: LocalModelEntry[] =
-    scanResult?.models || config.discoveredLocalModels || [];
+    scanResult?.models && scanResult.models.length > 0
+      ? scanResult.models
+      : config.discoveredLocalModels || [];
+
+  const mergeBrowserFoundModels = useCallback(
+    (found: LocalModelEntry[]) => {
+      const existing = (scanResult?.models || config.discoveredLocalModels || []).filter(
+        (m) => !found.some((f) => f.id === m.id),
+      );
+      const merged = [...found, ...existing].slice(0, 60);
+      onUpdateConfig({ discoveredLocalModels: merged });
+      if (scanResult) {
+        setScanResult({ ...scanResult, models: merged });
+      }
+      return merged;
+    },
+    [config.discoveredLocalModels, onUpdateConfig, scanResult],
+  );
 
   const runScan = useCallback(
     async (dirsToUse: string[]) => {
@@ -92,14 +119,29 @@ export function LocalModelsReaderCard({
           setError(result.error || 'No se pudo escanear modelos locales.');
           return;
         }
-        setScanResult(result);
+        if (result.error) {
+          setError(result.error);
+        }
+        // Preserve browser-picked entries when running in cloud preview
+        const browserEntries = result.remotePreviewMode
+          ? (config.discoveredLocalModels || []).filter((m) =>
+              m.id.startsWith('browser-'),
+            )
+          : [];
+        const combinedModels = [
+          ...result.models,
+          ...browserEntries.filter(
+            (b) => !result.models.some((rm) => rm.id === b.id),
+          ),
+        ].slice(0, 60);
+
+        setScanResult({ ...result, models: combinedModels });
         const currentDiscovered = config.discoveredLocalModels || [];
-        const sameLength = currentDiscovered.length === result.models.length;
         const sameIds =
-          sameLength &&
-          currentDiscovered.every((m, idx) => m.id === result.models[idx]?.id);
+          currentDiscovered.length === combinedModels.length &&
+          currentDiscovered.every((m, idx) => m.id === combinedModels[idx]?.id);
         if (!sameIds) {
-          onUpdateConfig({ discoveredLocalModels: result.models.slice(0, 60) });
+          onUpdateConfig({ discoveredLocalModels: combinedModels });
         }
       } finally {
         setScanning(false);
@@ -112,7 +154,6 @@ export function LocalModelsReaderCard({
     if (isAuthenticated !== false && !scanResult && !scanning) {
       void runScan(customDirs);
     }
-    // Run initial scan cleanly once per auth state
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated]);
 
@@ -120,13 +161,19 @@ export function LocalModelsReaderCard({
     const clean = dirPath.trim();
     if (!clean) return;
     if (customDirs.some((d) => d.toLowerCase() === clean.toLowerCase())) {
-      setNotice('Esa carpeta ya estaba en tu lista de escaneo.');
+      setNotice('Esa ruta ya estaba en tu lista de escaneo.');
       return;
     }
-    const nextDirs = [...customDirs, clean].slice(0, 10);
+    const nextDirs = [...customDirs, clean].slice(0, 12);
     onUpdateConfig({ localModelScanDirs: nextDirs });
     setCustomDirInput('');
-    setNotice('Carpeta añadida. Escaneando modelos...');
+    if (!isLocalPcHost()) {
+      setNotice(
+        'Ruta guardada para PiAgent PC (.exe). En vista web en la nube usa "Elegir carpeta" o "Abrir .gguf" para leer discos C:/ o D:/.',
+      );
+      return;
+    }
+    setNotice('Ruta añadida. Escaneando modelos...');
     await runScan(nextDirs);
   };
 
@@ -136,43 +183,108 @@ export function LocalModelsReaderCard({
     await runScan(nextDirs);
   };
 
-  const handlePickDesktopFolder = async () => {
+  const handlePickFolder = async () => {
     if (!guardAuth('seleccionar carpeta de modelos locales')) return;
-    const picker = window.piDesktop?.pickModelFolder;
-    if (!picker) return;
-    const picked = await picker();
-    if (!picked.canceled && picked.path) {
-      await handleAddCustomDir(picked.path);
-    }
-  };
-
-  const handlePickDesktopGgufFile = async () => {
-    if (!guardAuth('abrir un modelo .gguf local')) return;
-    const picker = window.piDesktop?.pickModelFile;
-    if (!picker) return;
-    const picked = await picker();
-    if (picked.canceled || !picked.path) return;
-
     setError(null);
-    setNotice('Leyendo metadatos binarios GGUF...');
-    const inspected = await inspectLocalGgufFile(picked.path);
-    if (!inspected.ok || !inspected.model) {
-      setNotice(null);
-      setError(inspected.error || 'No se pudo leer el archivo .gguf.');
+
+    const desktopPicker = window.piDesktop?.pickModelFolder;
+    if (desktopPicker) {
+      const picked = await desktopPicker();
+      if (!picked.canceled && picked.path) {
+        await handleAddCustomDir(picked.path);
+      }
       return;
     }
 
-    const existing = scanResult?.models || config.discoveredLocalModels || [];
-    const deduped = [
-      inspected.model,
-      ...existing.filter((m) => m.id !== inspected.model!.id),
-    ];
-    onUpdateConfig({ discoveredLocalModels: deduped.slice(0, 60) });
-    if (scanResult) {
-      setScanResult({ ...scanResult, models: deduped });
+    const winWithPicker = window as unknown as {
+      showDirectoryPicker?: (opts?: {
+        mode?: 'read' | 'readwrite';
+      }) => Promise<FileSystemDirectoryHandle>;
+    };
+    if (typeof winWithPicker.showDirectoryPicker === 'function') {
+      try {
+        setScanning(true);
+        setNotice('Leyendo carpeta seleccionada en este PC...');
+        const dirHandle = await winWithPicker.showDirectoryPicker({ mode: 'read' });
+        const found = await scanBrowserDirectoryHandle(dirHandle);
+        if (found.length > 0) {
+          mergeBrowserFoundModels(found);
+          setNotice(`Se detectaron ${found.length} modelo(s) en "${dirHandle.name}".`);
+        } else {
+          setNotice(null);
+          setError(
+            `No se encontraron archivos .gguf ni .safetensors dentro de "${dirHandle.name}".`,
+          );
+        }
+        return;
+      } catch (err) {
+        setNotice(null);
+        // Ignore user cancel
+        if ((err as { name?: string })?.name === 'AbortError') return;
+      } finally {
+        setScanning(false);
+      }
     }
-    setNotice(`Modelo "${inspected.model.displayName}" leído. Activándolo...`);
-    await handleActivateModel(inspected.model);
+
+    folderPickerRef.current?.click();
+  };
+
+  const handlePickModelFile = async () => {
+    if (!guardAuth('abrir un modelo local')) return;
+    setError(null);
+
+    const desktopPicker = window.piDesktop?.pickModelFile;
+    if (desktopPicker) {
+      const picked = await desktopPicker();
+      if (picked.canceled || !picked.path) return;
+      setNotice('Leyendo metadatos binarios GGUF...');
+      const inspected = await inspectLocalGgufFile(picked.path);
+      if (!inspected.ok || !inspected.model) {
+        setNotice(null);
+        setError(inspected.error || 'No se pudo leer el archivo .gguf.');
+        return;
+      }
+      mergeBrowserFoundModels([inspected.model]);
+      setNotice(`Modelo "${inspected.model.displayName}" leído. Activándolo...`);
+      await handleActivateModel(inspected.model);
+      return;
+    }
+
+    filePickerRef.current?.click();
+  };
+
+  const handleBrowserFileInputChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    setScanning(true);
+    setError(null);
+    setNotice('Analizando archivos seleccionados...');
+    try {
+      const parsed: LocalModelEntry[] = [];
+      for (const file of Array.from(fileList)) {
+        const lower = file.name.toLowerCase();
+        if (!lower.endsWith('.gguf') && !lower.endsWith('.safetensors')) continue;
+        const rel =
+          (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+          file.name;
+        const entry = await parseBrowserModelFile(file, rel);
+        if (entry) parsed.push(entry);
+      }
+      if (parsed.length > 0) {
+        mergeBrowserFoundModels(parsed);
+        setNotice(`Se reconocieron ${parsed.length} modelo(s) local(es).`);
+      } else {
+        setNotice(null);
+        setError(
+          'No se detectó un archivo .gguf válido o .safetensors (>= 20 MB) en la selección.',
+        );
+      }
+    } finally {
+      setScanning(false);
+      e.target.value = '';
+    }
   };
 
   const handleActivateModel = async (entry: LocalModelEntry) => {
@@ -209,8 +321,6 @@ export function LocalModelsReaderCard({
         });
         onOllamaActivated?.(res.baseUrl || 'http://127.0.0.1:11434');
       } else if (res.provider === 'webservice' && res.baseUrl && res.model) {
-        // Isolate local GGUF/LM Studio runner into its own saved connector profile
-        // so user's OpenAI / OneAI / Anthropic profiles are never overwritten.
         const connectorId =
           res.platform === 'lmstudio'
             ? 'local-lmstudio-runner'
@@ -260,10 +370,27 @@ export function LocalModelsReaderCard({
     }
   };
 
-  const isDesktop = Boolean(window.piDesktop?.isDesktopApp);
+  const localHost = isLocalPcHost();
 
   return (
     <section className="pi-neon-subtle rounded-xl p-4 space-y-3">
+      {/* Hidden browser pickers for Web & Cloud Preview fallback */}
+      <input
+        ref={filePickerRef}
+        type="file"
+        accept=".gguf,.safetensors"
+        className="hidden"
+        onChange={(e) => void handleBrowserFileInputChange(e)}
+      />
+      <input
+        ref={folderPickerRef}
+        type="file"
+        webkitdirectory=""
+        multiple
+        className="hidden"
+        onChange={(e) => void handleBrowserFileInputChange(e)}
+      />
+
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -273,7 +400,7 @@ export function LocalModelsReaderCard({
             </h3>
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-            Detecta automáticamente modelos descargados en Descargas, Ollama, LM Studio, HuggingFace, GPT4All, Jan o cualquier carpeta de tu PC y actívalos en PiAgent.
+            Detecta modelos en Ollama, LM Studio, llama.cpp o archivos <span className="font-mono">.gguf</span> / <span className="font-mono">.safetensors</span> en unidades C:, D: o carpetas elegidas.
           </p>
         </div>
         <button
@@ -289,6 +416,15 @@ export function LocalModelsReaderCard({
           <span>{scanning ? 'Escaneando...' : 'Escanear PC'}</span>
         </button>
       </div>
+
+      {!localHost && (
+        <div className="flex items-start gap-2 rounded-lg border border-blue-200/80 bg-blue-50/70 px-2.5 py-2 text-[11px] leading-relaxed text-blue-900 dark:border-cyan-900/50 dark:bg-cyan-950/30 dark:text-cyan-200">
+          <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+          <span>
+            Estás en la vista previa web en la nube: usa <strong>Elegir carpeta</strong> o <strong>Abrir .gguf</strong> abajo para leer archivos de tus discos C: / D:, o abre <strong>PiAgent PC (.exe)</strong> para escanear rutas escritas y ejecutar archivos <span className="font-mono">.gguf</span> en 1 clic.
+          </span>
+        </div>
+      )}
 
       {/* Detected local runtimes summary */}
       {scanResult?.runtimes && scanResult.runtimes.length > 0 && (
@@ -348,28 +484,26 @@ export function LocalModelsReaderCard({
         </div>
       )}
 
-      {/* Desktop pickers + Manual custom directory */}
+      {/* Folder & File pickers (Desktop & Browser) + Direct Path Input */}
       <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-        {isDesktop && (
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handlePickDesktopFolder()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            >
-              <FolderOpen className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
-              <span>Elegir carpeta</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handlePickDesktopGgufFile()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            >
-              <FileCode2 className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
-              <span>Abrir .gguf</span>
-            </button>
-          </div>
-        )}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handlePickFolder()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+            <span>Elegir carpeta</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handlePickModelFile()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <FileCode2 className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+            <span>Abrir .gguf</span>
+          </button>
+        </div>
 
         <div className="flex items-center gap-1.5">
           <input
@@ -379,18 +513,18 @@ export function LocalModelsReaderCard({
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
-                if (!guardAuth('añadir carpeta de modelos locales')) return;
+                if (!guardAuth('añadir ruta de modelos locales')) return;
                 void handleAddCustomDir(customDirInput);
               }
             }}
-            placeholder="Ruta de carpeta adicional (ej. D:\Modelos)"
+            placeholder="Ruta directa (ej. D:\ o D:\Modelos\modelo.gguf)"
             className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
           />
           <button
             type="button"
             disabled={!customDirInput.trim()}
             onClick={() => {
-              if (!guardAuth('añadir carpeta de modelos locales')) return;
+              if (!guardAuth('añadir ruta de modelos locales')) return;
               void handleAddCustomDir(customDirInput);
             }}
             className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
@@ -407,10 +541,12 @@ export function LocalModelsReaderCard({
                 key={dir}
                 className="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 text-[10px] font-mono text-slate-600 border border-slate-200/80 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-800"
               >
-                <span className="truncate">{dir}</span>
+                <span className="truncate" title={dir}>
+                  {dir}
+                </span>
                 <button
                   type="button"
-                  aria-label={`Quitar carpeta ${dir}`}
+                  aria-label={`Quitar ruta ${dir}`}
                   onClick={() => void handleRemoveCustomDir(dir)}
                   className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 shrink-0"
                 >
@@ -421,6 +557,17 @@ export function LocalModelsReaderCard({
           </div>
         )}
       </div>
+
+      {/* Show invalid paths explicitly when local scan reports issues */}
+      {scanResult?.invalidDirs && scanResult.invalidDirs.length > 0 && (
+        <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-[10.5px] text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+          {scanResult.invalidDirs.map((inv) => (
+            <p key={inv.path} className="truncate" title={`${inv.path}: ${inv.reason}`}>
+              <span className="font-mono font-semibold">{inv.path}:</span> {inv.reason}
+            </p>
+          ))}
+        </div>
+      )}
 
       {notice && (
         <p className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
@@ -499,7 +646,9 @@ export function LocalModelsReaderCard({
                     className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                       isActive
                         ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500'
+                        : m.source === 'safetensors'
+                          ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500'
                     } disabled:opacity-50`}
                   >
                     <Play className="h-2.5 w-2.5 fill-current" />
@@ -508,7 +657,9 @@ export function LocalModelsReaderCard({
                         ? 'Cargando...'
                         : isActive
                           ? 'Activo'
-                          : 'Usar modelo'}
+                          : m.source === 'safetensors'
+                            ? 'Ver info'
+                            : 'Usar modelo'}
                     </span>
                   </button>
                 </div>
@@ -519,8 +670,8 @@ export function LocalModelsReaderCard({
       ) : (
         <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
           {scanning
-            ? 'Buscando archivos .gguf y modelos locales en tu equipo...'
-            : 'No se encontraron archivos .gguf descargados todavía en tus carpetas estándar. Descarga un .gguf (ej. desde HuggingFace o LM Studio) o selecciona tu carpeta arriba y pulsa "Escanear PC".'}
+            ? 'Buscando modelos locales (.gguf / .safetensors / Ollama / LM Studio)...'
+            : 'No se detectaron modelos todavía. Pulsa "Elegir carpeta" o "Abrir .gguf" para seleccionar cualquier ruta en C: o D:, o abre Ollama / LM Studio en tu PC y pulsa "Escanear PC".'}
         </p>
       )}
     </section>

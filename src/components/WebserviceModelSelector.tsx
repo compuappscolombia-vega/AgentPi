@@ -154,11 +154,15 @@ export function WebserviceModelSelector({
     }
 
     for (const conn of savedConnectors) {
+      const keyTag =
+        conn.secretEnvVar && conn.secretEnvVar !== 'NONE'
+          ? ` · ${conn.secretEnvVar}`
+          : '';
       list.push({
         key: `saved:${conn.id}`,
         group: 'saved',
-        label: `${conn.name} (${conn.model})`,
-        shortLabel: conn.model,
+        label: `${conn.name} (${conn.model || 'REST'}${keyTag})`,
+        shortLabel: conn.name,
         model: conn.model,
         platform: conn.platform,
         baseUrl: conn.baseUrl,
@@ -192,14 +196,14 @@ export function WebserviceModelSelector({
 
   const selectedKey = useMemo(() => {
     const normCurrentUrl = currentUrl.replace(/\/+$/, '').toLowerCase();
+    if (resolvedConnector.savedConnector) {
+      return `saved:${resolvedConnector.savedConnector.id}`;
+    }
+
     const discoveredMatch = choices.find(
       (c) => c.group === 'discovered' && c.model === currentModel,
     );
     if (discoveredMatch) return discoveredMatch.key;
-
-    if (resolvedConnector.savedConnector) {
-      return `saved:${resolvedConnector.savedConnector.id}`;
-    }
 
     const savedMatch = choices.find(
       (c) =>

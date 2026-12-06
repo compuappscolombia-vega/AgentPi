@@ -1,3 +1,4 @@
+import { apiFetch } from './activeUserSession';
 import type {
   ApiConnectorProfile,
   ChatAttachment,
@@ -333,7 +334,7 @@ export async function probeUniversalConnector(params: {
   const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
   const startedAt = performance.now();
   try {
-    const res = await fetch('/api/connector/probe', {
+    const res = await apiFetch('/api/connector/probe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -377,7 +378,7 @@ export async function consumeUniversalApiStream(
   const cleanUrl = (params.baseUrl || '').trim().replace(/\/+$/, '');
   const model = params.model.trim() || 'default';
 
-  const response = await fetch('/api/connector/chat', {
+  const response = await apiFetch('/api/connector/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: params.signal,

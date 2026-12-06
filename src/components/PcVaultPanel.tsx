@@ -585,18 +585,20 @@ export function PcVaultPanel({
               </h4>
             </div>
             <p className="text-[10px] text-slate-500 dark:text-slate-400">
-              Útil para conectores o servidores MCP nuevos (debe terminar en{' '}
-              <code className="font-mono">_API_KEY</code>,{' '}
-              <code className="font-mono">_TOKEN</code>,{' '}
-              <code className="font-mono">_KEY</code> o{' '}
-              <code className="font-mono">_SECRET</code>).
+              Útil para cualquier API nueva (ej. <code className="font-mono">ITERA</code>,{' '}
+              <code className="font-mono">ITERA_API_KEY</code> o{' '}
+              <code className="font-mono">MI_SERVICIO_TOKEN</code>). Aparecerá al instante en el selector de Webservice/REST.
             </p>
             <form onSubmit={(e) => void handleAddCustom(e)} className="space-y-1.5">
               <input
                 type="text"
                 value={customKeyName}
-                onChange={(e) => setCustomKeyName(e.target.value.toUpperCase())}
-                placeholder="MI_SERVICIO_API_KEY"
+                onChange={(e) =>
+                  setCustomKeyName(
+                    e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''),
+                  )
+                }
+                placeholder="ITERA_API_KEY"
                 autoComplete="off"
                 spellCheck={false}
                 className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"

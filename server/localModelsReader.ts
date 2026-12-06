@@ -6,6 +6,7 @@ import path from 'node:path';
 
 export type LocalModelSource =
   | 'gguf'
+  | 'safetensors'
   | 'ollama-disk'
   | 'ollama-live'
   | 'lmstudio-live'
@@ -75,9 +76,32 @@ export interface LocalModelActivationResult {
   error?: string;
 }
 
-const MAX_SCAN_DEPTH = 5;
-const MAX_FS_ENTRIES = 3500;
+const MAX_SCAN_DEPTH = 6;
+const MAX_FS_ENTRIES_PER_ROOT = 25000;
 const GGUF_HEADER_READ_BYTES = 131072; // 128 KB max header read
+
+const SKIP_SCAN_DIR_NAMES = new Set([
+  'node_modules',
+  '.git',
+  '__pycache__',
+  '.venv',
+  'venv',
+  '$recycle.bin',
+  'system volume information',
+  'recovery',
+  'perflogs',
+  'windows',
+  'program files',
+  'program files (x86)',
+  'windowsapps',
+  'msocache',
+  'intel',
+  'amd',
+  'nvidia',
+  '.vscode',
+  '.cargo',
+  '.rustup',
+]);
 
 const GGUF_FILE_TYPES: Record<number, string> = {
   0: 'F32',
@@ -147,9 +171,26 @@ export function stopManagedLlamaServer(): { ok: boolean; stopped: boolean } {
   return { ok: true, stopped: hadProcess };
 }
 
+function normalizeUserInputPath(raw: string): string {
+  let clean = (raw || '').trim();
+  if (
+    (clean.startsWith('"') && clean.endsWith('"')) ||
+    (clean.startsWith("'") && clean.endsWith("'"))
+  ) {
+    clean = clean.slice(1, -1).trim();
+  }
+  // Normalize Windows drive root like "D:" -> "D:\\"
+  if (/^[a-zA-Z]:$/.test(clean)) {
+    clean = `${clean}\\`;
+  }
+  return clean;
+}
+
 function isSensitiveOrSystemDirectory(resolvedDir: string): boolean {
   const normalized = resolvedDir.replace(/\\/g, '/').toLowerCase();
-  if (normalized === '/' || /^[a-z]:\/?$/i.test(normalized)) {
+  // Block root "/" on Linux/macOS (too broad), but ALLOW Windows drive roots like "C:/" or "D:/"
+  // since directory traversal explicitly skips OS folders (Windows, Program Files, $Recycle.Bin, etc.).
+  if (normalized === '/') {
     return true;
   }
   const blockedPrefixes = [
@@ -179,40 +220,67 @@ function isSensitiveOrSystemDirectory(resolvedDir: string): boolean {
   return false;
 }
 
-export function validateScanDirectory(
-  rawDir: string,
-): { ok: true; path: string } | { ok: false; reason: string } {
-  const clean = (rawDir || '').trim();
-  if (!clean || clean.includes('\0') || clean.length > 320) {
+export function validateScanTarget(
+  rawTarget: string,
+):
+  | { ok: true; kind: 'dir' | 'file'; path: string }
+  | { ok: false; reason: string } {
+  const clean = normalizeUserInputPath(rawTarget);
+  if (!clean || clean.includes('\0') || clean.length > 420) {
     return { ok: false, reason: 'Ruta vacía o inválida.' };
   }
   if (!path.isAbsolute(clean)) {
-    return { ok: false, reason: 'Usa una ruta absoluta de carpeta local.' };
+    return { ok: false, reason: 'Usa una ruta absoluta local (ej. D:\\Modelos o D:\\modelo.gguf).' };
   }
-  let realDir: string;
+  let realTarget: string;
   try {
-    realDir = fs.realpathSync(clean);
+    realTarget = fs.realpathSync(clean);
   } catch {
-    return { ok: false, reason: 'La carpeta no existe en este equipo.' };
+    return { ok: false, reason: 'La ruta no existe en este equipo.' };
   }
+  let stat: fs.Stats;
   try {
-    const stat = fs.statSync(realDir);
-    if (!stat.isDirectory()) {
-      return { ok: false, reason: 'La ruta indicada no es una carpeta.' };
+    stat = fs.statSync(realTarget);
+  } catch {
+    return { ok: false, reason: 'No se pudo acceder a la ruta indicada.' };
+  }
+  if (stat.isFile()) {
+    if (isSensitiveOrSystemDirectory(path.dirname(realTarget))) {
+      return { ok: false, reason: 'Ubicación protegida del sistema no permitida.' };
     }
-  } catch {
-    return { ok: false, reason: 'No se pudo acceder a la carpeta.' };
+    const lower = realTarget.toLowerCase();
+    if (!lower.endsWith('.gguf') && !lower.endsWith('.safetensors')) {
+      return {
+        ok: false,
+        reason: 'Archivo directo no reconocido. Selecciona una carpeta o un archivo .gguf / .safetensors.',
+      };
+    }
+    return { ok: true, kind: 'file', path: realTarget };
   }
-  if (isSensitiveOrSystemDirectory(realDir)) {
+  if (!stat.isDirectory()) {
+    return { ok: false, reason: 'La ruta indicada no es una carpeta ni archivo de modelo.' };
+  }
+  if (isSensitiveOrSystemDirectory(realTarget)) {
     return { ok: false, reason: 'Carpeta protegida del sistema no permitida.' };
   }
-  return { ok: true, path: realDir };
+  return { ok: true, kind: 'dir', path: realTarget };
+}
+
+export function validateScanDirectory(
+  rawDir: string,
+): { ok: true; path: string } | { ok: false; reason: string } {
+  const checked = validateScanTarget(rawDir);
+  if (!checked.ok) return checked;
+  if (checked.kind !== 'dir') {
+    return { ok: false, reason: 'La ruta indicada es un archivo, no una carpeta.' };
+  }
+  return { ok: true, path: checked.path };
 }
 
 export function validateGgufFilePath(
   rawPath: string,
 ): { ok: true; path: string; sizeBytes: number } | { ok: false; error: string } {
-  const clean = (rawPath || '').trim();
+  const clean = normalizeUserInputPath(rawPath);
   if (!clean || clean.includes('\0') || clean.length > 420) {
     return { ok: false, error: 'Ruta de archivo de modelo inválida.' };
   }
@@ -458,6 +526,80 @@ function classifyDirectoryLabel(dirPath: string): string {
   return path.basename(dirPath) || 'Carpeta Local';
 }
 
+function inspectModelFileEntry(
+  realPath: string,
+  stat: fs.Stats,
+): LocalModelEntry | null {
+  const name = path.basename(realPath);
+  const lower = name.toLowerCase();
+  const dirLabel = classifyDirectoryLabel(realPath);
+
+  if (lower.endsWith('.gguf')) {
+    const shardMatch = lower.match(/-(\d{5})-of-(\d{5})\.gguf$/);
+    if (shardMatch && shardMatch[1] !== '00001') return null;
+
+    const header = readGgufHeaderSummary(realPath);
+    if (!header.valid) return null;
+
+    const baseName = name.replace(/\.gguf$/i, '');
+    return {
+      id: `gguf:${Buffer.from(realPath).toString('base64url').slice(0, 48)}`,
+      name: baseName,
+      displayName: header.modelName || baseName,
+      source: 'gguf',
+      runtimeLabel: `${dirLabel} (.gguf)`,
+      filePath: realPath,
+      directoryLabel: dirLabel,
+      sizeBytes: stat.size,
+      architecture: header.architecture,
+      quantization: header.quantization,
+      parameterSize: header.parameterSize,
+      canActivateDirectly: true,
+      modifiedAt: stat.mtimeMs,
+    };
+  }
+
+  if (lower.endsWith('.safetensors') && stat.size >= 20 * 1024 * 1024) {
+    const shardMatch = lower.match(/-(\d{5})-of-(\d{5})\.safetensors$/);
+    if (shardMatch && shardMatch[1] !== '00001') return null;
+    const baseName = name.replace(/\.safetensors$/i, '');
+    return {
+      id: `safetensors:${Buffer.from(realPath).toString('base64url').slice(0, 48)}`,
+      name: baseName,
+      displayName: baseName,
+      source: 'safetensors',
+      runtimeLabel: `${dirLabel} (.safetensors)`,
+      filePath: realPath,
+      directoryLabel: dirLabel,
+      sizeBytes: stat.size,
+      quantization: inferQuantizationFromFilename(baseName),
+      parameterSize: inferParamSizeFromFilename(baseName),
+      canActivateDirectly: false,
+      modifiedAt: stat.mtimeMs,
+    };
+  }
+
+  return null;
+}
+
+function shouldSkipTraversalSubdir(dirPath: string, entryName: string): boolean {
+  const lowerName = entryName.toLowerCase();
+  if (SKIP_SCAN_DIR_NAMES.has(lowerName)) return true;
+  if (lowerName.startsWith('$')) return true;
+
+  const norm = dirPath.replace(/\\/g, '/').toLowerCase();
+  if (
+    norm.endsWith('/appdata/local/temp') ||
+    norm.endsWith('/appdata/local/packages') ||
+    norm.endsWith('/appdata/local/microsoft') ||
+    norm.endsWith('/appdata/local/google') ||
+    norm.endsWith('/programdata/microsoft')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function scanDirectoryForGguf(
   rootDir: string,
   seenFiles: Set<string>,
@@ -466,7 +608,7 @@ function scanDirectoryForGguf(
   const queue: Array<{ dir: string; depth: number }> = [{ dir: rootDir, depth: 0 }];
   let scannedEntries = 0;
 
-  while (queue.length > 0 && scannedEntries < MAX_FS_ENTRIES) {
+  while (queue.length > 0 && scannedEntries < MAX_FS_ENTRIES_PER_ROOT) {
     const current = queue.shift()!;
     let entries: fs.Dirent[];
     try {
@@ -477,15 +619,17 @@ function scanDirectoryForGguf(
 
     for (const entry of entries) {
       scannedEntries += 1;
-      if (scannedEntries > MAX_FS_ENTRIES) break;
+      if (scannedEntries > MAX_FS_ENTRIES_PER_ROOT) break;
 
       const name = entry.name;
       if (!name || name === '.' || name === '..') continue;
-      if (name === 'node_modules' || name === '.git' || name === '__pycache__') continue;
 
       const fullPath = path.join(current.dir, name);
       if (entry.isDirectory()) {
-        if (current.depth < MAX_SCAN_DEPTH) {
+        if (
+          current.depth < MAX_SCAN_DEPTH &&
+          !shouldSkipTraversalSubdir(fullPath, name)
+        ) {
           queue.push({ dir: fullPath, depth: current.depth + 1 });
         }
         continue;
@@ -493,10 +637,7 @@ function scanDirectoryForGguf(
 
       if (!entry.isFile()) continue;
       const lower = name.toLowerCase();
-      if (!lower.endsWith('.gguf')) continue;
-      // Ignore secondary shards like -00002-of-00004.gguf so user sees 1 entry per model
-      const shardMatch = lower.match(/-(\d{5})-of-(\d{5})\.gguf$/);
-      if (shardMatch && shardMatch[1] !== '00001') continue;
+      if (!lower.endsWith('.gguf') && !lower.endsWith('.safetensors')) continue;
 
       let realPath: string;
       let stat: fs.Stats;
@@ -509,28 +650,11 @@ function scanDirectoryForGguf(
       const dedupKey = realPath.toLowerCase();
       if (seenFiles.has(dedupKey)) continue;
 
-      const header = readGgufHeaderSummary(realPath);
-      if (!header.valid) continue;
+      const modelEntry = inspectModelFileEntry(realPath, stat);
+      if (!modelEntry) continue;
 
       seenFiles.add(dedupKey);
-      const baseName = name.replace(/\.gguf$/i, '');
-      const dirLabel = classifyDirectoryLabel(realPath);
-
-      results.push({
-        id: `gguf:${Buffer.from(realPath).toString('base64url').slice(0, 48)}`,
-        name: baseName,
-        displayName: header.modelName || baseName,
-        source: 'gguf',
-        runtimeLabel: `${dirLabel} (.gguf)`,
-        filePath: realPath,
-        directoryLabel: dirLabel,
-        sizeBytes: stat.size,
-        architecture: header.architecture,
-        quantization: header.quantization,
-        parameterSize: header.parameterSize,
-        canActivateDirectly: true,
-        modifiedAt: stat.mtimeMs,
-      });
+      results.push(modelEntry);
     }
   }
 }
@@ -868,11 +992,16 @@ export async function scanLocalModelsOnPc(
   const invalidDirs: Array<{ path: string; reason: string }> = [];
   const allDirsSet = new Set<string>(defaultDirs.map((d) => d.toLowerCase()));
   const dirsToScan: string[] = [...defaultDirs];
+  const directFilesToInspect: string[] = [];
 
-  for (const raw of customDirs.slice(0, 10)) {
-    const checked = validateScanDirectory(raw);
+  for (const raw of customDirs.slice(0, 12)) {
+    const checked = validateScanTarget(raw);
     if (!checked.ok) {
       invalidDirs.push({ path: raw, reason: checked.reason });
+      continue;
+    }
+    if (checked.kind === 'file') {
+      directFilesToInspect.push(checked.path);
       continue;
     }
     const lower = checked.path.toLowerCase();
@@ -884,6 +1013,27 @@ export async function scanLocalModelsOnPc(
 
   const ggufModels: LocalModelEntry[] = [];
   const seenFiles = new Set<string>();
+
+  for (const filePath of directFilesToInspect) {
+    const key = filePath.toLowerCase();
+    if (seenFiles.has(key)) continue;
+    try {
+      const stat = fs.statSync(filePath);
+      const entry = inspectModelFileEntry(filePath, stat);
+      if (entry) {
+        seenFiles.add(key);
+        ggufModels.push(entry);
+      } else {
+        invalidDirs.push({
+          path: filePath,
+          reason: 'El archivo no tiene una cabecera GGUF válida o es menor al tamaño mínimo.',
+        });
+      }
+    } catch {
+      invalidDirs.push({ path: filePath, reason: 'No se pudo leer el archivo.' });
+    }
+  }
+
   for (const dir of dirsToScan) {
     scanDirectoryForGguf(dir, seenFiles, ggufModels);
   }

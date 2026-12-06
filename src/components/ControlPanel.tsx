@@ -49,6 +49,8 @@ import {
   buildConnectorCodeSnippet,
   createConnectorProfile,
 } from '../lib/universalApiConnector';
+import { getActiveSecretsSnapshot } from '../lib/activeUserSession';
+import { fetchPcVaultInfo, savePcVaultSecret } from '../lib/pcVaultClient';
 import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
 import { ConnectorNetworkEditor } from './ConnectorNetworkEditor';
 import { CorporateProxyAuthCard } from './CorporateProxyAuthCard';
@@ -152,8 +154,21 @@ export function ControlPanel({
   const [copiedWsSnippet, setCopiedWsSnippet] = useState(false);
   const [showPaidCloudModels, setShowPaidCloudModels] = useState(false);
   const [unlockedSavedEditId, setUnlockedSavedEditId] = useState<string | null>(null);
+  const [connectorEditNameDraft, setConnectorEditNameDraft] = useState('');
   const [savedConnectorsSearch, setSavedConnectorsSearch] = useState('');
   const [savedConnectorsNotice, setSavedConnectorsNotice] = useState<string | null>(null);
+  const [vaultSecretsMap, setVaultSecretsMap] = useState<
+    Array<{ name: string; source: string; configured: boolean }>
+  >([]);
+  const [vaultWritableOnPc, setVaultWritableOnPc] = useState(true);
+  const [inlineSecretOpen, setInlineSecretOpen] = useState(false);
+  const [inlineSecretDraft, setInlineSecretDraft] = useState('');
+  const [inlineSecretShow, setInlineSecretShow] = useState(false);
+  const [inlineSecretBusy, setInlineSecretBusy] = useState(false);
+  const [inlineSecretFeedback, setInlineSecretFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   const effectiveOllama = getEffectiveOllamaConfig(config);
 
@@ -164,6 +179,57 @@ export function ControlPanel({
   const wsProbeSeqRef = useRef<Record<string, number>>({});
   const latestConfigRef = useRef(config);
   latestConfigRef.current = config;
+
+  const refreshVaultSecrets = useCallback(async () => {
+    const browserEntries = getActiveSecretsSnapshot();
+    const mergedMap = new Map<
+      string,
+      { name: string; source: string; configured: boolean }
+    >();
+    for (const key of Object.keys(browserEntries)) {
+      if (browserEntries[key]?.trim()) {
+        mergedMap.set(key.toUpperCase(), {
+          name: key.toUpperCase(),
+          source: 'browser',
+          configured: true,
+        });
+      }
+    }
+    try {
+      const info = await fetchPcVaultInfo();
+      setVaultWritableOnPc(Boolean(info.vaultWritable));
+      for (const s of info.secrets || []) {
+        if (s.configured) {
+          mergedMap.set(s.name.toUpperCase(), {
+            name: s.name.toUpperCase(),
+            source: s.source,
+            configured: true,
+          });
+        }
+      }
+    } catch {
+      // Keep browser vault entries if offline or unauthenticated
+    }
+    setVaultSecretsMap(
+      Array.from(mergedMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+    );
+  }, []);
+
+  useEffect(() => {
+    void refreshVaultSecrets();
+  }, [refreshVaultSecrets, isAuthenticated, panelView]);
+
+  useEffect(() => {
+    const onVaultEvent = () => {
+      void refreshVaultSecrets();
+    };
+    window.addEventListener('pi:vault-updated', onVaultEvent);
+    window.addEventListener('pi:auth-changed', onVaultEvent);
+    return () => {
+      window.removeEventListener('pi:vault-updated', onVaultEvent);
+      window.removeEventListener('pi:auth-changed', onVaultEvent);
+    };
+  }, [refreshVaultSecrets]);
 
   useEffect(() => {
     if (config.aiProvider === 'oneai') setEditingScope('oneai');
@@ -250,6 +316,18 @@ export function ControlPanel({
       setUnlockedSavedEditId(null);
     }
   }, [config.activeSavedConnectorId, unlockedSavedEditId]);
+
+  useEffect(() => {
+    if (editingConnector.savedConnector && unlockedSavedEditId === editingConnector.savedConnector.id) {
+      setConnectorEditNameDraft(editingConnector.savedConnector.name);
+    } else {
+      setConnectorEditNameDraft('');
+    }
+  }, [editingConnector.savedConnector, unlockedSavedEditId]);
+
+  useEffect(() => {
+    setInlineSecretFeedback(null);
+  }, [currentWsSecretEnv, editingConnector.cacheKey]);
 
   const patchEditingConnector = useCallback(
     (patch: Partial<IsolatedConnectorConfig>) => {
@@ -1370,6 +1448,58 @@ export function ControlPanel({
               </button>
             </div>
 
+            {savedConnectors.length > 0 && (
+              <label className="block">
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  Selector de APIs configuradas (individuales)
+                </span>
+                <select
+                  aria-label="Seleccionar API guardada o nuevo borrador"
+                  value={
+                    editingConnector.savedConnector
+                      ? `saved:${editingConnector.savedConnector.id}`
+                      : '__draft__'
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__draft__') {
+                      setUnlockedSavedEditId(null);
+                      onUpdateConfig({ activeSavedConnectorId: '' });
+                      return;
+                    }
+                    if (val.startsWith('saved:')) {
+                      const id = val.slice('saved:'.length);
+                      const conn = savedConnectors.find((c) => c.id === id);
+                      if (!conn) return;
+                      const scope = conn.platform === 'oneai' ? 'oneai' : 'webservice';
+                      setUnlockedSavedEditId(null);
+                      setEditingScope(scope);
+                      onUpdateConfig({
+                        aiProvider: scope,
+                        activeSavedConnectorId: conn.id,
+                        ...(conn.platform !== 'oneai'
+                          ? { webservicePlatform: conn.platform }
+                          : {}),
+                      });
+                    }
+                  }}
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value="__draft__">
+                    Nuevo borrador ({currentWsPlatform})
+                  </option>
+                  {savedConnectors.map((conn) => (
+                    <option key={conn.id} value={`saved:${conn.id}`}>
+                      {conn.name} · {conn.model || 'REST'}
+                      {conn.secretEnvVar && conn.secretEnvVar !== 'NONE'
+                        ? ` · [${conn.secretEnvVar}]`
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             {editingConnector.savedConnector && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-900 dark:border-cyan-900/60 dark:bg-cyan-950/30 dark:text-cyan-200">
                 <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
@@ -1398,7 +1528,7 @@ export function ControlPanel({
                     className="text-[10px] font-medium underline hover:opacity-80 whitespace-nowrap"
                   >
                     {unlockedSavedEditId === editingConnector.savedConnector.id
-                      ? 'Bloquear'
+                      ? 'Guardar / Bloquear'
                       : 'Editar este'}
                   </button>
                   <button
@@ -1415,6 +1545,40 @@ export function ControlPanel({
                 </div>
               </div>
             )}
+
+            {editingConnector.savedConnector &&
+              unlockedSavedEditId === editingConnector.savedConnector.id && (
+                <div className="flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50/60 p-2 dark:border-amber-900/50 dark:bg-amber-950/20">
+                  <input
+                    type="text"
+                    value={connectorEditNameDraft}
+                    onChange={(e) => setConnectorEditNameDraft(e.target.value)}
+                    placeholder="Nombre de esta API guardada"
+                    className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetSaved = editingConnector.savedConnector;
+                      if (!targetSaved) return;
+                      const finalName =
+                        connectorEditNameDraft.trim() || targetSaved.name;
+                      const updatedList = savedConnectors.map((c) =>
+                        c.id === targetSaved.id ? { ...c, name: finalName } : c,
+                      );
+                      onUpdateConfig({ savedConnectors: updatedList });
+                      setUnlockedSavedEditId(null);
+                      setSavedConnectorsNotice(
+                        `Cambios guardados en "${finalName}" de forma aislada.`,
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700 whitespace-nowrap shrink-0"
+                  >
+                    <Check className="h-3 w-3" />
+                    <span>Guardar cambios</span>
+                  </button>
+                </div>
+              )}
 
             {savedConnectorsNotice && (
               <p className="rounded-md border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
@@ -1623,75 +1787,236 @@ export function ControlPanel({
                 />
               </label>
 
-              <label className="block">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Variable de clave en Settings &gt; Secrets (solo este conector)
-                </span>
-                <div className="mt-1 flex items-center gap-1.5">
-                  <select
-                    aria-label="Seleccionar variable secreta"
-                    value={
-                      currentWsSecretEnv === 'NONE'
-                        ? 'NONE'
-                        : SECRET_ENV_VAR_SUGGESTIONS.includes(
-                              currentWsSecretEnv as (typeof SECRET_ENV_VAR_SUGGESTIONS)[number],
-                            )
-                          ? currentWsSecretEnv
-                          : currentWsSecretEnv
-                            ? '__custom__'
-                            : ''
-                    }
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === '__custom__') return;
-                      patchEditingConnector({ secretEnvVar: val });
-                    }}
-                    className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                  >
-                    <option value="">Auto por dominio</option>
-                    <option value="NONE">Sin API key (NONE)</option>
-                    {SECRET_ENV_VAR_SUGGESTIONS.map((envName) => (
-                      <option key={envName} value={envName}>
-                        {envName}
-                      </option>
-                    ))}
-                    <option value="__custom__">Personalizada...</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={currentWsSecretEnv}
-                    onChange={(e) =>
-                      patchEditingConnector({
-                        secretEnvVar: e.target.value
-                          .toUpperCase()
-                          .replace(/[^A-Z0-9_]/g, ''),
-                      })
-                    }
-                    placeholder="ONEAI_API_KEY"
-                    className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </div>
-              </label>
+              {(() => {
+                const activeVaultNames = vaultSecretsMap
+                  .filter((s) => s.configured)
+                  .map((s) => s.name);
+                const activeVaultSet = new Set(activeVaultNames);
+                const standardRemaining = SECRET_ENV_VAR_SUGGESTIONS.filter(
+                  (s) => !activeVaultSet.has(s),
+                );
+                const normalizedSecretName = currentWsSecretEnv.trim().toUpperCase();
+                const isKnownInDropdown =
+                  normalizedSecretName === '' ||
+                  normalizedSecretName === 'NONE' ||
+                  activeVaultSet.has(normalizedSecretName) ||
+                  standardRemaining.includes(
+                    normalizedSecretName as (typeof SECRET_ENV_VAR_SUGGESTIONS)[number],
+                  );
+                const isSecretActiveInVault = Boolean(
+                  normalizedSecretName &&
+                    normalizedSecretName !== 'NONE' &&
+                    activeVaultSet.has(normalizedSecretName),
+                );
+                const mergedNetworkSuggestions = Array.from(
+                  new Set([...activeVaultNames, ...SECRET_ENV_VAR_SUGGESTIONS]),
+                );
 
-              {/* Isolated per-connector Proxy & Headers */}
-              <ConnectorNetworkEditor
-                title={`Red y cabeceras · ${editingConnector.savedConnector?.name || currentWsPlatform}`}
-                proxyMode={editingConnector.profile.proxyMode || 'inherit'}
-                proxyUrl={editingConnector.profile.proxyUrl || ''}
-                headers={editingConnector.profile.headers || []}
-                globalProxyEnabled={Boolean(config.proxyEnabled)}
-                globalProxyUrl={config.corporateProxyUrl}
-                defaultSecretEnv={
-                  currentWsSecretEnv && currentWsSecretEnv !== 'NONE'
-                    ? currentWsSecretEnv
-                    : currentWsPlatform === 'oneai'
-                      ? 'ONEAI_API_KEY'
-                      : currentWsPlatform === 'anthropic'
-                        ? 'ANTHROPIC_API_KEY'
-                        : 'WEBSERVICE_API_KEY'
-                }
-                onChange={(netPatch) => patchEditingConnector(netPatch)}
-              />
+                return (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="block">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Variable de clave en Bóveda / Llaves (solo esta API)
+                        </span>
+                        <div className="mt-1 flex items-center gap-1.5">
+                          <select
+                            aria-label="Seleccionar variable secreta"
+                            value={
+                              normalizedSecretName === 'NONE'
+                                ? 'NONE'
+                                : normalizedSecretName || ''
+                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === '__custom__') {
+                                setInlineSecretOpen(true);
+                                return;
+                              }
+                              patchEditingConnector({ secretEnvVar: val });
+                            }}
+                            className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                          >
+                            <option value="">Auto por dominio</option>
+                            <option value="NONE">Sin API key (NONE)</option>
+                            {activeVaultNames.length > 0 && (
+                              <optgroup label="Tus llaves guardadas (activas)">
+                                {activeVaultNames.map((envName) => (
+                                  <option key={envName} value={envName}>
+                                    {envName} (activa)
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            <optgroup label="Variables estándar">
+                              {standardRemaining.map((envName) => (
+                                <option key={envName} value={envName}>
+                                  {envName}
+                                </option>
+                              ))}
+                            </optgroup>
+                            {!isKnownInDropdown && normalizedSecretName && (
+                              <option value={normalizedSecretName}>
+                                {normalizedSecretName} (asignada)
+                              </option>
+                            )}
+                            <option value="__custom__">+ Nueva variable...</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={currentWsSecretEnv}
+                            onChange={(e) =>
+                              patchEditingConnector({
+                                secretEnvVar: e.target.value
+                                  .toUpperCase()
+                                  .replace(/[^A-Z0-9_]/g, ''),
+                              })
+                            }
+                            placeholder="ITERA_API_KEY"
+                            className="w-1/2 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                          />
+                        </div>
+                      </label>
+
+                      {normalizedSecretName && normalizedSecretName !== 'NONE' && (
+                        <div className="rounded-md border border-slate-200/80 bg-slate-50/70 px-2 py-1.5 text-[10px] space-y-1.5 dark:border-slate-800 dark:bg-slate-950/60">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`font-medium truncate ${
+                                isSecretActiveInVault
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : 'text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {isSecretActiveInVault
+                                ? `✓ Clave "${normalizedSecretName}" guardada en tu bóveda`
+                                : `Falta guardar el valor secreto de "${normalizedSecretName}"`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInlineSecretOpen((v) => !v);
+                                setInlineSecretFeedback(null);
+                              }}
+                              className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-cyan-400 whitespace-nowrap shrink-0"
+                            >
+                              <KeyRound className="h-3 w-3" />
+                              <span>
+                                {inlineSecretOpen
+                                  ? 'Ocultar'
+                                  : isSecretActiveInVault
+                                    ? 'Actualizar llave'
+                                    : 'Guardar llave aquí'}
+                              </span>
+                            </button>
+                          </div>
+
+                          {inlineSecretOpen && (
+                            <div className="flex items-center gap-1.5">
+                              <div className="relative flex-1">
+                                <input
+                                  type={inlineSecretShow ? 'text' : 'password'}
+                                  value={inlineSecretDraft}
+                                  onChange={(e) => setInlineSecretDraft(e.target.value)}
+                                  placeholder={`Pega tu clave para ${normalizedSecretName}...`}
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  className="w-full rounded border border-slate-200 bg-white py-1 pl-2 pr-7 font-mono text-[10px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={inlineSecretShow ? 'Ocultar clave' : 'Mostrar clave'}
+                                  onClick={() => setInlineSecretShow((v) => !v)}
+                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                >
+                                  {inlineSecretShow ? (
+                                    <EyeOff className="h-3 w-3" />
+                                  ) : (
+                                    <Eye className="h-3 w-3" />
+                                  )}
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={inlineSecretBusy || !inlineSecretDraft.trim()}
+                                onClick={async () => {
+                                  if (!guardAuth(`guardar ${normalizedSecretName} en tu bóveda`)) {
+                                    return;
+                                  }
+                                  setInlineSecretBusy(true);
+                                  setInlineSecretFeedback(null);
+                                  try {
+                                    await savePcVaultSecret(
+                                      normalizedSecretName,
+                                      inlineSecretDraft.trim(),
+                                      { isLocalVaultWritable: vaultWritableOnPc },
+                                    );
+                                    setInlineSecretDraft('');
+                                    setInlineSecretShow(false);
+                                    setInlineSecretOpen(false);
+                                    window.dispatchEvent(new CustomEvent('pi:vault-updated'));
+                                    await refreshVaultSecrets();
+                                    setInlineSecretFeedback({
+                                      ok: true,
+                                      text: `${normalizedSecretName} cifrada y asignada a esta API.`,
+                                    });
+                                  } catch (err) {
+                                    setInlineSecretFeedback({
+                                      ok: false,
+                                      text:
+                                        err instanceof Error
+                                          ? err.message
+                                          : `No se pudo guardar ${normalizedSecretName}.`,
+                                    });
+                                  } finally {
+                                    setInlineSecretBusy(false);
+                                  }
+                                }}
+                                className="rounded bg-blue-600 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-blue-700 disabled:opacity-40 whitespace-nowrap shrink-0"
+                              >
+                                {inlineSecretBusy ? 'Guardando...' : 'Guardar clave'}
+                              </button>
+                            </div>
+                          )}
+
+                          {inlineSecretFeedback && (
+                            <p
+                              className={
+                                inlineSecretFeedback.ok
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }
+                            >
+                              {inlineSecretFeedback.text}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Isolated per-connector Proxy & Headers */}
+                    <ConnectorNetworkEditor
+                      title={`Red y cabeceras · ${editingConnector.savedConnector?.name || currentWsPlatform}`}
+                      proxyMode={editingConnector.profile.proxyMode || 'inherit'}
+                      proxyUrl={editingConnector.profile.proxyUrl || ''}
+                      headers={editingConnector.profile.headers || []}
+                      globalProxyEnabled={Boolean(config.proxyEnabled)}
+                      globalProxyUrl={config.corporateProxyUrl}
+                      secretEnvSuggestions={mergedNetworkSuggestions}
+                      defaultSecretEnv={
+                        currentWsSecretEnv && currentWsSecretEnv !== 'NONE'
+                          ? currentWsSecretEnv
+                          : currentWsPlatform === 'oneai'
+                            ? 'ONEAI_API_KEY'
+                            : currentWsPlatform === 'anthropic'
+                              ? 'ANTHROPIC_API_KEY'
+                              : 'WEBSERVICE_API_KEY'
+                      }
+                      onChange={(netPatch) => patchEditingConnector(netPatch)}
+                    />
+                  </>
+                );
+              })()}
             </form>
 
             {editingWsProbe && (
@@ -1763,10 +2088,10 @@ export function ControlPanel({
             </button>
 
             {/* Save independent reusable platform connector (preserves all existing N connections) */}
-            <div className="border-t border-slate-200/80 pt-2.5 space-y-2 dark:border-slate-800">
+            <div className="rounded-lg border border-blue-200/80 bg-blue-50/40 p-2.5 space-y-2 dark:border-cyan-900/50 dark:bg-cyan-950/20">
               <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  Conexiones parametrizadas guardadas ({savedConnectors.length})
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                  Guardar API configurada ({savedConnectors.length} guardadas)
                 </span>
                 {editingConnector.savedConnector && (
                   <button
@@ -1787,24 +2112,44 @@ export function ControlPanel({
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={connectorNameDraft}
-                  onChange={(e) => setConnectorNameDraft(e.target.value)}
-                  placeholder="Nombre de nueva conexión (ej. Claude Prod)"
-                  className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                />
+              <div className="space-y-1.5">
+                <label className="block">
+                  <span className="text-[10px] text-slate-600 dark:text-slate-400">
+                    Nombre asignado a la nueva API (aparecerá en el selector del chat)
+                  </span>
+                  <input
+                    type="text"
+                    value={connectorNameDraft}
+                    onChange={(e) => setConnectorNameDraft(e.target.value)}
+                    placeholder="ej. Itera API o Claude Prod"
+                    className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </label>
                 <button
                   type="button"
                   onClick={() => {
+                    if (!guardAuth('guardar una nueva conexión API')) return;
+                    const cleanBaseUrl = currentWsUrl.trim();
+                    if (!/^https?:\/\//i.test(cleanBaseUrl)) {
+                      setSavedConnectorsNotice(
+                        'Ingresa una URL válida (http:// o https://) antes de guardar la API.',
+                      );
+                      return;
+                    }
+                    const fallbackName = (() => {
+                      try {
+                        const host = new URL(cleanBaseUrl).hostname.replace(/^www\./, '');
+                        return `${host}${currentWsModel ? ` · ${currentWsModel}` : ''}`;
+                      } catch {
+                        return `${currentWsPlatform} · ${currentWsModel || 'API'}`;
+                      }
+                    })();
+                    const finalName = connectorNameDraft.trim() || fallbackName;
                     const created: ApiConnectorProfile = createConnectorProfile({
-                      name:
-                        connectorNameDraft.trim() ||
-                        `${currentWsPlatform} · ${currentWsModel || 'API'}`,
+                      name: finalName,
                       platform: currentWsPlatform,
-                      baseUrl: currentWsUrl,
-                      model: currentWsModel,
+                      baseUrl: cleanBaseUrl,
+                      model: currentWsModel.trim() || 'default',
                       secretEnvVar: currentWsSecretEnv || undefined,
                       customPath: currentWsCustomPath || undefined,
                       discoveredModels: editingConnector.profile.discoveredModels,
@@ -1819,17 +2164,20 @@ export function ControlPanel({
                       activeSavedConnectorId: created.id,
                       aiProvider:
                         created.platform === 'oneai' ? 'oneai' : 'webservice',
+                      ...(created.platform !== 'oneai'
+                        ? { webservicePlatform: created.platform }
+                        : {}),
                     });
                     setEditingScope(created.platform === 'oneai' ? 'oneai' : 'webservice');
                     setConnectorNameDraft('');
                     setSavedConnectorsNotice(
-                      `Nueva conexión "${created.name}" guardada (#${nextList.length}) sin modificar las anteriores.`,
+                      `API "${created.name}" guardada de forma independiente (#${nextList.length}) con llave ${created.secretEnvVar || 'Auto'} y activa en el selector.`,
                     );
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
                 >
-                  <Plus className="h-3 w-3" />
-                  <span>Guardar nueva</span>
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Guardar nueva API</span>
                 </button>
               </div>
 
@@ -1838,13 +2186,13 @@ export function ControlPanel({
                   type="search"
                   value={savedConnectorsSearch}
                   onChange={(e) => setSavedConnectorsSearch(e.target.value)}
-                  placeholder={`Filtrar ${savedConnectors.length} conexiones guardadas...`}
+                  placeholder={`Filtrar ${savedConnectors.length} APIs guardadas...`}
                   className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
                 />
               )}
 
               {savedConnectors.length > 0 && (
-                <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
+                <div className="space-y-1 max-h-56 overflow-y-auto pr-0.5">
                   {savedConnectors
                     .filter((conn) => {
                       const q = savedConnectorsSearch.trim().toLowerCase();
@@ -1853,7 +2201,8 @@ export function ControlPanel({
                         conn.name.toLowerCase().includes(q) ||
                         conn.model.toLowerCase().includes(q) ||
                         conn.platform.toLowerCase().includes(q) ||
-                        conn.baseUrl.toLowerCase().includes(q)
+                        conn.baseUrl.toLowerCase().includes(q) ||
+                        (conn.secretEnvVar || '').toLowerCase().includes(q)
                       );
                     })
                     .map((conn) => {
@@ -1862,7 +2211,7 @@ export function ControlPanel({
                       return (
                         <div
                           key={conn.id}
-                          className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+                          className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-[11px] ${
                             isActiveSaved
                               ? 'border-blue-500 bg-blue-50/70 dark:border-cyan-500 dark:bg-cyan-950/30'
                               : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950'
@@ -1891,12 +2240,14 @@ export function ControlPanel({
                                 });
                               }
                             }}
-                            title={`${conn.platform} · ${conn.baseUrl}`}
+                            title={`${conn.platform} · ${conn.baseUrl} · Llave: ${conn.secretEnvVar || 'Auto'}`}
                             className="min-w-0 flex-1 text-left truncate text-slate-800 hover:text-blue-600 dark:text-slate-200 dark:hover:text-cyan-400"
                           >
-                            <span className="font-medium">{conn.name}</span>{' '}
-                            <span className="font-mono text-[10px] text-slate-400">
-                              · {conn.model}
+                            <span className="font-semibold block truncate">
+                              {conn.name}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 block truncate">
+                              {conn.model || 'REST'} · {conn.secretEnvVar || 'Auto'}
                             </span>
                           </button>
                           <button

@@ -14,6 +14,7 @@ import {
   HeartHandshake,
   History,
   Image as ImageIcon,
+  MessagesSquare,
   Mic,
   MicOff,
   Minus,
@@ -24,6 +25,7 @@ import {
   Smile,
   Sparkles,
   Square,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -114,6 +116,9 @@ interface ChatWorkspaceProps {
   logoSrc?: string;
   webSteps?: WebAgentLogStep[];
   onOpenWebAgentModal?: () => void;
+  groupChatEnabled?: boolean;
+  onToggleGroupChat?: (enabled: boolean) => void;
+  onContinueGroupRound?: () => void;
 }
 
 const SENTIMENT_STYLES: Record<
@@ -228,6 +233,9 @@ export function ChatWorkspace({
   logoSrc,
   webSteps,
   onOpenWebAgentModal,
+  groupChatEnabled = false,
+  onToggleGroupChat,
+  onContinueGroupRound,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -334,15 +342,18 @@ export function ChatWorkspace({
     [allRoles, sessionRoleIds],
   );
 
+  const isGroupChatActive = Boolean(groupChatEnabled) && sessionRoles.length >= 2;
+  const effectiveLaneFilter = isGroupChatActive ? 'all' : laneFilter;
+
   const availableRolesToAdd = useMemo(
     () => allRoles.filter((r) => !sessionRoleIds.includes(r.id)),
     [allRoles, sessionRoleIds],
   );
 
   const visibleMessages = useMemo(() => {
-    if (laneFilter === 'all') return messages;
+    if (effectiveLaneFilter === 'all') return messages;
     return messages.filter((m) => (m.roleId || activeRole.id) === activeRole.id);
-  }, [activeRole.id, laneFilter, messages]);
+  }, [activeRole.id, effectiveLaneFilter, messages]);
 
   const isSessionAtMaxRoles = sessionRoleIds.length >= 5;
 
@@ -534,9 +545,12 @@ export function ChatWorkspace({
               <div className="flex items-center rounded-md bg-slate-100 p-0.5 dark:bg-slate-950">
                 <button
                   type="button"
-                  onClick={() => setLaneFilter('active-role')}
+                  onClick={() => {
+                    onToggleGroupChat?.(false);
+                    setLaneFilter('active-role');
+                  }}
                   className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                    laneFilter === 'active-role'
+                    !isGroupChatActive && laneFilter === 'active-role'
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                       : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
                   }`}
@@ -545,14 +559,33 @@ export function ChatWorkspace({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLaneFilter('all')}
+                  onClick={() => {
+                    onToggleGroupChat?.(false);
+                    setLaneFilter('all');
+                  }}
                   className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                    laneFilter === 'all'
+                    !isGroupChatActive && laneFilter === 'all'
                       ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
                       : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
                   }`}
                 >
                   Toda la sesión
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleGroupChat?.(true);
+                    setLaneFilter('all');
+                  }}
+                  title="Conversación interactiva entre los roles de la sesión y contigo"
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    isGroupChatActive
+                      ? 'bg-blue-600 text-white shadow-xs dark:bg-cyan-600'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <Users className="h-3 w-3" />
+                  <span>Mesa grupal ({sessionRoles.length} IAs + tú)</span>
                 </button>
               </div>
             )}
@@ -666,6 +699,19 @@ export function ChatWorkspace({
             {roleLimitNotice}
           </p>
         )}
+
+        {isGroupChatActive && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200/80 bg-blue-50/70 px-3 py-1.5 text-[11px] text-slate-700 dark:border-cyan-900/60 dark:bg-cyan-950/30 dark:text-cyan-100">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Users className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400 shrink-0" />
+              <span className="font-semibold">Mesa grupal activa:</span>
+              <span>{sessionRoles.map((r) => r.title).join(' ↔ ')} ↔ Tú</span>
+            </div>
+            <span className="text-[10px] text-slate-500 dark:text-slate-300">
+              Las IAs debaten sobre el tema contigo y entre ellas.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Messages Viewport */}
@@ -699,15 +745,19 @@ export function ChatWorkspace({
                   <span>{roleTheme.label}</span>
                 </div>
                 <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
-                  {messages.length === 0
-                    ? 'Inicia esta sesión o elige el rol de Pi'
-                    : `Espacio independiente para ${activeRole.title}`}
+                  {isGroupChatActive
+                    ? `Mesa grupal: ${sessionRoles.map((r) => r.title).join(' ↔ ')}`
+                    : messages.length === 0
+                      ? 'Inicia esta sesión o elige el rol de Pi'
+                      : `Espacio independiente para ${activeRole.title}`}
                 </h1>
               </div>
             </div>
 
             <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-slate-300 max-w-xl">
-              {activeRole.instructions}
+              {isGroupChatActive
+                ? 'Modo conversación grupal: cada mensaje inicia una ronda donde estos roles conversan entre sí sobre el tema y responden directamente a tus intervenciones.'
+                : activeRole.instructions}
             </p>
 
             {messages.length === 0 && (
@@ -764,6 +814,12 @@ export function ChatWorkspace({
                 (msg.content ? detectMessageSentiment(msg.content) : 'neutral');
               const sentimentStyle = SENTIMENT_STYLES[sentiment];
               const sentimentInfo = SENTIMENT_META[sentiment];
+              const msgRoleObj = msg.roleId
+                ? allRoles.find((r) => r.id === msg.roleId)
+                : activeRole;
+              const msgRoleTheme = msgRoleObj
+                ? getRoleVisualTheme(msgRoleObj)
+                : roleTheme;
 
               return (
                 <article
@@ -771,7 +827,15 @@ export function ChatWorkspace({
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                    <span
+                      className={`font-medium ${
+                        isUser
+                          ? 'text-slate-700 dark:text-slate-300'
+                          : isGroupChatActive
+                            ? msgRoleTheme.accentText
+                            : 'text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
                       {isUser
                         ? 'Tú'
                         : `Pi · ${msg.roleTitle || activeRole.title}`}
@@ -794,7 +858,7 @@ export function ChatWorkspace({
                       />
                       <span>{sentimentInfo.label}</span>
                     </span>
-                    {isUser && msg.roleTitle && laneFilter === 'all' && (
+                    {isUser && msg.roleTitle && effectiveLaneFilter === 'all' && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span>Para: {msg.roleTitle}</span>
@@ -1331,7 +1395,9 @@ export function ChatWorkspace({
             placeholder={
               isDraggingFiles
                 ? 'Suelta aquí imágenes, PDF, TXT o CSV...'
-                : `Escribe, dicta o adjunta archivos (Img, PDF, TXT, CSV) para ${activeRole.title}...`
+                : isGroupChatActive
+                  ? `Escribe a la mesa grupal (${sessionRoles.map((r) => r.title).join(', ')}) o opina sobre su diálogo...`
+                  : `Escribe, dicta o adjunta archivos (Img, PDF, TXT, CSV) para ${activeRole.title}...`
             }
             className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
           />
@@ -1468,8 +1534,13 @@ export function ChatWorkspace({
                   },
                 ].filter((item) => item.visible);
 
+                const savedApis = config.savedConnectors || [];
+                const activeSavedApi = config.activeSavedConnectorId
+                  ? savedApis.find((c) => c.id === config.activeSavedConnectorId)
+                  : undefined;
+
                 const activeConn =
-                  config.aiProvider === 'webservice' && !config.activeSavedConnectorId
+                  config.aiProvider === 'webservice' && !activeSavedApi
                     ? getEffectiveChatConnector(config)
                     : null;
                 const activeHost = activeConn
@@ -1478,9 +1549,11 @@ export function ChatWorkspace({
                 const matchedQuick = quickExternalApis.find((q) =>
                   activeHost.includes(q.matchHost),
                 );
-                const providerSelectValue = matchedQuick
-                  ? `quick:${matchedQuick.id}`
-                  : config.aiProvider || 'gemini';
+                const providerSelectValue = activeSavedApi
+                  ? `saved:${activeSavedApi.id}`
+                  : matchedQuick
+                    ? `quick:${matchedQuick.id}`
+                    : config.aiProvider || 'gemini';
 
                 return (
                   <select
@@ -1488,6 +1561,20 @@ export function ChatWorkspace({
                     value={providerSelectValue}
                     onChange={(e) => {
                       const val = e.target.value;
+                      if (val.startsWith('saved:')) {
+                        const savedId = val.slice('saved:'.length);
+                        const chosenSaved = savedApis.find((c) => c.id === savedId);
+                        if (!chosenSaved) return;
+                        onUpdateConfig({
+                          aiProvider:
+                            chosenSaved.platform === 'oneai' ? 'oneai' : 'webservice',
+                          activeSavedConnectorId: chosenSaved.id,
+                          ...(chosenSaved.platform !== 'oneai'
+                            ? { webservicePlatform: chosenSaved.platform }
+                            : {}),
+                        });
+                        return;
+                      }
                       if (val.startsWith('quick:')) {
                         const qId = val.slice('quick:'.length);
                         const chosen = quickExternalApis.find((q) => q.id === qId);
@@ -1526,7 +1613,10 @@ export function ChatWorkspace({
                         return;
                       }
                       const next = val as AiProvider;
-                      onUpdateConfig({ aiProvider: next });
+                      onUpdateConfig({
+                        aiProvider: next,
+                        activeSavedConnectorId: '',
+                      });
                     }}
                     className="rounded-md bg-transparent px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200/60 focus:outline-none dark:text-slate-300 dark:hover:bg-slate-800"
                   >
@@ -1537,6 +1627,16 @@ export function ChatWorkspace({
                         ? 'Motor: One AI (Conectado)'
                         : 'Motor: One AI (aislado)'}
                     </option>
+                    {savedApis.length > 0 && (
+                      <optgroup label="APIs guardadas (individuales)">
+                        {savedApis.map((conn) => (
+                          <option key={conn.id} value={`saved:${conn.id}`}>
+                            API: {conn.name}
+                            {conn.secretEnvVar ? ` [${conn.secretEnvVar}]` : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                     {quickExternalApis.map((q) => (
                       <option key={q.id} value={`quick:${q.id}`}>
                         {q.label}
@@ -1573,13 +1673,15 @@ export function ChatWorkspace({
                     p.baseUrl.replace(/\/+$/, '').toLowerCase() === activeUrl,
                 );
 
-                const selectVal = matchedDiscovered
-                  ? `discovered:${matchedDiscovered}`
-                  : matchedSaved
-                    ? `saved:${matchedSaved.id}`
-                    : matchedPreset
-                      ? `preset:${matchedPreset.id}`
-                      : '__current__';
+                const selectVal = effectiveConn.savedConnector
+                  ? `saved:${effectiveConn.savedConnector.id}`
+                  : matchedDiscovered
+                    ? `discovered:${matchedDiscovered}`
+                    : matchedSaved
+                      ? `saved:${matchedSaved.id}`
+                      : matchedPreset
+                        ? `preset:${matchedPreset.id}`
+                        : '__current__';
 
                 return (
                   <select
@@ -1645,7 +1747,7 @@ export function ChatWorkspace({
                         });
                       }
                     }}
-                    className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300 max-w-[210px]"
+                    className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300 max-w-[230px]"
                   >
                     {selectVal === '__current__' && (
                       <option value="__current__">{activeModel}</option>
@@ -1672,10 +1774,11 @@ export function ChatWorkspace({
                       </optgroup>
                     )}
                     {saved.length > 0 && (
-                      <optgroup label="Conectores guardados">
+                      <optgroup label="APIs guardadas (individuales)">
                         {saved.map((conn) => (
                           <option key={conn.id} value={`saved:${conn.id}`}>
-                            {conn.name} ({conn.model})
+                            {conn.name} ({conn.model || 'REST'}
+                            {conn.secretEnvVar ? ` · ${conn.secretEnvVar}` : ''})
                           </option>
                         ))}
                       </optgroup>
@@ -1743,25 +1846,39 @@ export function ChatWorkspace({
               })()}
             </div>
 
-            {isStreaming ? (
-              <button
-                type="button"
-                onClick={onStopStreaming}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 whitespace-nowrap shrink-0"
-              >
-                <Square className="h-3 w-3 fill-current" />
-                <span>Detener</span>
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!draft.trim() && pendingAttachments.length === 0}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 ${roleTheme.primaryButton}`}
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>Enviar</span>
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {isGroupChatActive && !isStreaming && visibleMessages.length > 0 && onContinueGroupRound && (
+                <button
+                  type="button"
+                  onClick={onContinueGroupRound}
+                  title="Haz que los roles participantes dialoguen una ronda adicional entre ellos sobre el tema actual"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:border-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-200 dark:hover:bg-cyan-900/60 whitespace-nowrap shrink-0"
+                >
+                  <MessagesSquare className="h-3.5 w-3.5" />
+                  <span>Continuar diálogo</span>
+                </button>
+              )}
+
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={onStopStreaming}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 whitespace-nowrap shrink-0"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  <span>Detener</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!draft.trim() && pendingAttachments.length === 0}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 ${roleTheme.primaryButton}`}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Enviar</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </form>

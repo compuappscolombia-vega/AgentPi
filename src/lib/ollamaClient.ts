@@ -143,6 +143,7 @@ export function buildClientSystemInstruction(params: {
   language: string;
   memories: Array<{ content: string; category: string; pinned?: boolean }>;
   userNotes?: string;
+  groupParticipants?: string[];
 }): string {
   const roleTitle = params.roleTitle.trim() || 'Asistente Universal';
   const roleInstructions =
@@ -181,7 +182,9 @@ export function buildClientSystemInstruction(params: {
     `Estilo de respuesta: ${styleGuide}`,
     `Idioma: ${languageRule}`,
     'Formato de código: Cuando generes código de programación, scripts, consultas SQL, configuraciones JSON/YAML o comandos de terminal, colócalo siempre en bloques Markdown con triple acento grave y su lenguaje (ej. ```python) separados del texto explicativo.',
-    `Aislamiento estricto de rol: En una misma sesión pueden convivir varios roles independientes. Cumple EXCLUSIVAMENTE el rol "${roleTitle}" sin mezclar instrucciones, memoria de personaje ni contexto de otros roles.`,
+    Array.isArray(params.groupParticipants) && params.groupParticipants.length >= 2
+      ? `Mesa grupal interactiva activa: Participan el usuario y los roles [${params.groupParticipants.join(', ')}]. Cumple EXCLUSIVAMENTE tu rol "${roleTitle}" (no hables en nombre de otro rol ni adoptes su personalidad), pero SÍ responde al usuario e interactúa directamente con lo que acaban de decir los otros roles sobre el tema.`
+      : `Aislamiento estricto de rol: En una misma sesión pueden convivir varios roles independientes. Cumple EXCLUSIVAMENTE el rol "${roleTitle}" sin mezclar instrucciones, memoria de personaje ni contexto de otros roles.`,
     memoryBlock,
     notesBlock,
   ]
@@ -462,7 +465,7 @@ export async function streamOllamaChat(params: {
   customHeaderName?: string;
   customHeaderValue?: string;
   customHeaders?: ProxyAuthHeader[];
-  roleConfig: { title: string; instructions: string; tone?: string };
+  roleConfig: { title: string; instructions: string; tone?: string; groupParticipants?: string[] };
   memories: Array<{ content: string; category: string; pinned?: boolean }>;
   userNotes?: string;
   responseStyle: ResponseStyle;
@@ -568,6 +571,7 @@ export async function streamOllamaChat(params: {
     roleTitle: params.roleConfig.title,
     roleInstructions: params.roleConfig.instructions,
     roleTone: params.roleConfig.tone,
+    groupParticipants: params.roleConfig.groupParticipants,
     responseStyle: params.responseStyle,
     language: params.language,
     memories: params.memories,
@@ -867,7 +871,7 @@ export async function streamWebserviceChat(params: {
   customHeaderName?: string;
   customHeaderValue?: string;
   customHeaders?: ProxyAuthHeader[];
-  roleConfig: { title: string; instructions: string; tone?: string };
+  roleConfig: { title: string; instructions: string; tone?: string; groupParticipants?: string[] };
   memories: Array<{ content: string; category: string; pinned?: boolean }>;
   userNotes?: string;
   responseStyle: ResponseStyle;

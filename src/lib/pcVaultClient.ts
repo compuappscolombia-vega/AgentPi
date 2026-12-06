@@ -300,6 +300,7 @@ export async function fetchPcWorkspaceSnapshot(
 export async function savePcWorkspaceSnapshot(
   scopeId: string | null | undefined,
   snapshot: PiLocalSnapshot,
+  options?: { keepalive?: boolean },
 ): Promise<boolean> {
   if (!scopeId || !getActiveUserScope()) {
     return false;
@@ -310,6 +311,7 @@ export async function savePcWorkspaceSnapshot(
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ scope, snapshot }),
+      ...(options?.keepalive ? { keepalive: true } : {}),
     });
     return res.ok;
   } catch {

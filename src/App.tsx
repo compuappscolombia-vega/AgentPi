@@ -44,6 +44,7 @@ import {
 import {
   getActiveProfile,
   getLocalAccountExportCredentials,
+  hydrateLocalAccountsFromDiskIfNeeded,
   loginLocalAccount,
   logoutLocalAccount,
   registerLocalAccount,
@@ -102,6 +103,7 @@ import {
 } from './lib/webAgentEngine';
 import type {
   AgentRole,
+  ApiConnectorProfile,
   AppThemeId,
   ChatAttachment,
   ChatMessage,
@@ -173,6 +175,110 @@ function normalizeSessions(
       roleIds,
     };
   });
+}
+
+function getGroupSessionsStorageKey(scopeId: string | null): string {
+  return `pi_group_sessions_v1_${scopeId || 'guest'}`;
+}
+
+function loadGroupSessionMap(scopeId: string | null): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(getGroupSessionsStorageKey(scopeId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, boolean>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveGroupSessionPreference(
+  scopeId: string | null,
+  sessionId: string,
+  enabled: boolean,
+): void {
+  try {
+    const current = loadGroupSessionMap(scopeId);
+    current[sessionId] = enabled;
+    localStorage.setItem(
+      getGroupSessionsStorageKey(scopeId),
+      JSON.stringify(current),
+    );
+  } catch {
+    // ignore storage limits
+  }
+}
+
+function mergeSavedConnectors(
+  primaryList?: ApiConnectorProfile[],
+  secondaryList?: ApiConnectorProfile[],
+): ApiConnectorProfile[] {
+  const byId = new Map<string, ApiConnectorProfile>();
+  for (const item of [...(secondaryList || []), ...(primaryList || [])]) {
+    if (!item || !item.id) continue;
+    const prev = byId.get(item.id);
+    if (!prev || (item.createdAt || 0) >= (prev.createdAt || 0)) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+function buildGroupMessagesForRole(
+  allMsgs: ChatMessage[],
+  targetRole: AgentRole,
+  otherRoleTitles: string[],
+  ecoPruning: boolean,
+  forceContinuationPrompt = false,
+): Array<{
+  role: 'user' | 'assistant';
+  content: string;
+  attachments?: ChatAttachment[];
+}> {
+  const slice = ecoPruning ? allMsgs.slice(-14) : allMsgs.slice(-30);
+  const mapped: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    attachments?: ChatAttachment[];
+  }> = [];
+
+  for (const m of slice) {
+    if (!m.content && !m.attachments?.length) continue;
+    if (m.role === 'user') {
+      mapped.push({
+        role: 'user',
+        content: `[Usuario]: ${m.content}`,
+        ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+      });
+    } else if ((m.roleId || '') === targetRole.id) {
+      mapped.push({
+        role: 'assistant',
+        content: m.content,
+      });
+    } else {
+      mapped.push({
+        role: 'user',
+        content: `[${m.roleTitle || 'Otro rol IA'}]: ${m.content}`,
+      });
+    }
+  }
+
+  if (
+    forceContinuationPrompt ||
+    mapped.length === 0 ||
+    mapped[mapped.length - 1]?.role !== 'user'
+  ) {
+    const peersLabel =
+      otherRoleTitles.length > 0 ? otherRoleTitles.join(', ') : 'el otro rol';
+    mapped.push({
+      role: 'user',
+      content: `[Moderador de Mesa grupal]: Continúa la conversación con ${peersLabel} y el usuario sobre el tema actual. Responde o complementa lo último dicho aportando tu criterio de ${targetRole.title}, con naturalidad y concisión.`,
+    });
+  }
+
+  return mapped;
 }
 
 function formatCloudErrorMessage(err: unknown, fallback: string): string {
@@ -357,8 +463,13 @@ export default function App() {
       if (saved) {
         const loadedRoles = saved.roles?.length ? saved.roles : DEFAULT_ROLES;
         const loadedConfig = { ...DEFAULT_CONFIG, ...saved.config };
+        const groupMap = loadGroupSessionMap(targetScopeId);
         const loadedSessions = saved.sessions?.length
-          ? normalizeSessions(saved.sessions, loadedRoles[0])
+          ? normalizeSessions(saved.sessions, loadedRoles[0]).map((s) =>
+              typeof groupMap[s.id] === 'boolean'
+                ? { ...s, groupChatEnabled: groupMap[s.id] }
+                : s,
+            )
           : [createEmptySession(loadedRoles[0])];
         setRoles(loadedRoles);
         setActiveRoleId(saved.activeRoleId || loadedRoles[0].id);
@@ -489,25 +600,82 @@ export default function App() {
             throw new Error('the client is offline');
           }
           const seedSnap = buildSnapshotRef.current();
-          const { profile, snapshot } = await loadOrCreateCloudWorkspace(
-            firebaseUser,
-            seedSnap,
-          );
+          const [cloudResult, localPlainSnap, diskRes] = await Promise.all([
+            loadOrCreateCloudWorkspace(firebaseUser, seedSnap),
+            loadPlainSnapshot(firebaseUser.uid),
+            fetchPcWorkspaceSnapshot(firebaseUser.uid),
+          ]);
+          const { profile, snapshot } = cloudResult;
           if (!active) return;
+
+          const localDiskSnap =
+            diskRes.available && diskRes.snapshot ? diskRes.snapshot : null;
+          const preferredLocalSnap =
+            localDiskSnap &&
+            (!localPlainSnap ||
+              (localDiskSnap.exportedAt || 0) > (localPlainSnap.exportedAt || 0))
+              ? localDiskSnap
+              : localPlainSnap;
 
           const loadedRoles = snapshot.roles?.length ? snapshot.roles : DEFAULT_ROLES;
           const preservedLocalLogo =
             !snapshot.config?.customLogoDataUrl &&
-            seedSnap.config?.customLogoDataUrl?.startsWith('data:')
-              ? seedSnap.config.customLogoDataUrl
+            (preferredLocalSnap?.config?.customLogoDataUrl?.startsWith('data:') ||
+              seedSnap.config?.customLogoDataUrl?.startsWith('data:'))
+              ? preferredLocalSnap?.config?.customLogoDataUrl ||
+                seedSnap.config?.customLogoDataUrl
               : undefined;
-          const loadedConfig = {
+          const mergedSavedConnectors = mergeSavedConnectors(
+            snapshot.config?.savedConnectors,
+            preferredLocalSnap?.config?.savedConnectors,
+          );
+          const mergedScanDirs =
+            preferredLocalSnap?.config?.localModelScanDirs?.length
+              ? preferredLocalSnap.config.localModelScanDirs
+              : snapshot.config?.localModelScanDirs;
+          const mergedDiscoveredLocal =
+            preferredLocalSnap?.config?.discoveredLocalModels?.length
+              ? preferredLocalSnap.config.discoveredLocalModels
+              : snapshot.config?.discoveredLocalModels;
+          const candidateSavedConnId =
+            snapshot.config?.activeSavedConnectorId ||
+            preferredLocalSnap?.config?.activeSavedConnectorId ||
+            '';
+          const resolvedSavedConnId =
+            candidateSavedConnId &&
+            mergedSavedConnectors.some((c) => c.id === candidateSavedConnId)
+              ? candidateSavedConnId
+              : '';
+          const loadedConfig: PiControlConfig = {
             ...DEFAULT_CONFIG,
+            ...(preferredLocalSnap?.config || {}),
             ...snapshot.config,
+            savedConnectors: mergedSavedConnectors,
+            ...(resolvedSavedConnId ? { activeSavedConnectorId: resolvedSavedConnId } : {}),
+            ...(mergedScanDirs ? { localModelScanDirs: mergedScanDirs } : {}),
+            ...(mergedDiscoveredLocal
+              ? { discoveredLocalModels: mergedDiscoveredLocal }
+              : {}),
             ...(preservedLocalLogo ? { customLogoDataUrl: preservedLocalLogo } : {}),
           };
+
+          const groupMap = loadGroupSessionMap(profile.id);
+          const localGroupLookup = new Map<string, boolean>();
+          for (const ls of preferredLocalSnap?.sessions || []) {
+            if (typeof ls.groupChatEnabled === 'boolean') {
+              localGroupLookup.set(ls.id, ls.groupChatEnabled);
+            }
+          }
           const loadedSessions = snapshot.sessions?.length
-            ? normalizeSessions(snapshot.sessions, loadedRoles[0])
+            ? normalizeSessions(snapshot.sessions, loadedRoles[0]).map((s) => {
+                const persistedGroup =
+                  typeof groupMap[s.id] === 'boolean'
+                    ? groupMap[s.id]
+                    : localGroupLookup.get(s.id);
+                return typeof persistedGroup === 'boolean'
+                  ? { ...s, groupChatEnabled: persistedGroup }
+                  : s;
+              })
             : [createEmptySession(loadedRoles[0])];
           const finalSnap: PiLocalSnapshot = {
             ...snapshot,
@@ -545,7 +713,9 @@ export default function App() {
             ),
           );
           if (firstAuthResolution) {
+            await hydrateLocalAccountsFromDiskIfNeeded();
             const initialUser = getActiveProfile();
+            setActiveUser(initialUser);
             await setActiveUserSessionScope(initialUser?.id ?? null);
             await hydrateVaultForScope(
               initialUser?.id ?? null,
@@ -568,6 +738,7 @@ export default function App() {
       if (firstAuthResolution) {
         firstAuthResolution = false;
         try {
+          await hydrateLocalAccountsFromDiskIfNeeded();
           const initialUser = getActiveProfile();
           if (active) {
             await setActiveUserSessionScope(initialUser?.id ?? null);
@@ -638,7 +809,9 @@ export default function App() {
   useEffect(() => {
     const flush = () => {
       if (!booting && !isLocked && !isSwitchingScopeRef.current && activeSessionId) {
-        savePlainSnapshotSyncMirror(buildSnapshot(), scopeId);
+        const snap = buildSnapshot();
+        savePlainSnapshotSyncMirror(snap, scopeId);
+        void savePcWorkspaceSnapshot(scopeId, snap, { keepalive: true });
       }
     };
     window.addEventListener('beforeunload', flush);
@@ -1146,6 +1319,11 @@ export default function App() {
       const nextActiveId =
         activeRoleId === roleId ? nextRoleIds[0] : activeRoleId;
       const nextRole = roles.find((r) => r.id === nextActiveId) || roles[0];
+      const keepGroup =
+        nextRoleIds.length >= 2 ? Boolean(activeSession.groupChatEnabled) : false;
+      if (nextRoleIds.length < 2 && activeSession.groupChatEnabled) {
+        saveGroupSessionPreference(scopeId, activeSession.id, false);
+      }
 
       setRoleLimitNotice(null);
       setActiveRoleId(nextActiveId);
@@ -1157,12 +1335,28 @@ export default function App() {
                 roleId: nextActiveId,
                 roleTitle: nextRole.title,
                 roleIds: nextRoleIds,
+                groupChatEnabled: keepGroup,
               }
             : s,
         ),
       );
     },
-    [activeRoleId, activeSession, roles],
+    [activeRoleId, activeSession, roles, scopeId],
+  );
+
+  const toggleSessionGroupChat = useCallback(
+    (enabled: boolean) => {
+      if (!activeSession) return;
+      saveGroupSessionPreference(scopeId, activeSession.id, enabled);
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === activeSession.id
+            ? { ...s, groupChatEnabled: enabled, updatedAt: Date.now() }
+            : s,
+        ),
+      );
+    },
+    [activeSession, scopeId],
   );
 
   const replaceEmptySessionRole = useCallback(
@@ -1317,6 +1511,227 @@ export default function App() {
     },
   });
 
+  const runModelTurnStream = useCallback(
+    async ({
+      sessionId,
+      assistantMsgId,
+      role,
+      messagesPayload,
+      memoriesPayload,
+      groupParticipants,
+      signal,
+      onDeltaText,
+    }: {
+      sessionId: string;
+      assistantMsgId: string;
+      role: AgentRole;
+      messagesPayload: Array<{
+        role: 'user' | 'assistant';
+        content: string;
+        attachments?: ChatAttachment[];
+      }>;
+      memoriesPayload: MemoryItem[];
+      groupParticipants?: string[];
+      signal: AbortSignal;
+      onDeltaText?: (accumulated: string) => void;
+    }): Promise<{ accumulated: string; modelUsed: string }> => {
+      let accumulated = '';
+      let modelUsed = '';
+
+      const useOllama = config.aiProvider === 'ollama';
+      const useOneAi = config.aiProvider === 'oneai';
+      const useWebservice = config.aiProvider === 'webservice' || useOneAi;
+      const effectiveChatConnector = useWebservice
+        ? getEffectiveChatConnector(config)
+        : null;
+      const effectiveChatNetwork = effectiveChatConnector
+        ? resolveConnectorNetworkConfig(config, effectiveChatConnector.profile)
+        : null;
+      const effectiveOllama = getEffectiveOllamaConfig(config);
+      const effectiveOllamaNetwork = resolveConnectorNetworkConfig(
+        config,
+        effectiveOllama,
+      );
+      const ollamaBaseUrl = normalizeOllamaUrl(effectiveOllama.baseUrl);
+      const ollamaModel = effectiveOllama.model;
+
+      const pushAccumulated = (delta: string) => {
+        accumulated += delta;
+        onDeltaText?.(accumulated);
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId ? { ...m, content: accumulated } : m,
+                  ),
+                }
+              : s,
+          ),
+        );
+      };
+
+      if (useWebservice && effectiveChatConnector && effectiveChatNetwork) {
+        const result = await streamWebserviceChat({
+          baseUrl: effectiveChatConnector.profile.baseUrl,
+          platform: effectiveChatConnector.profile.platform,
+          model: effectiveChatConnector.profile.model,
+          proxyEnabled: effectiveChatNetwork.proxyEnabled,
+          proxyUrl: effectiveChatNetwork.proxyUrl,
+          secretEnvVar: effectiveChatConnector.profile.secretEnvVar,
+          customPath: effectiveChatConnector.profile.customPath,
+          customHeaderName: effectiveChatNetwork.customHeaderName,
+          customHeaderValue: effectiveChatNetwork.customHeaderValue,
+          customHeaders: effectiveChatNetwork.customHeaders,
+          roleConfig: {
+            title: role.title,
+            instructions: role.instructions,
+            tone: role.tone,
+            ...(groupParticipants?.length ? { groupParticipants } : {}),
+          },
+          memories: memoriesPayload.map((m) => ({
+            content: m.content,
+            category: m.category,
+            pinned: m.pinned,
+          })),
+          userNotes: config.userNotes,
+          responseStyle: config.responseStyle,
+          language: config.voiceLanguage,
+          messages: messagesPayload,
+          signal,
+          onDelta: pushAccumulated,
+        });
+        modelUsed = result.model;
+      } else if (useOllama) {
+        const result = await streamOllamaChat({
+          baseUrl: ollamaBaseUrl,
+          model: ollamaModel,
+          connectionMode: effectiveOllama.connectionMode,
+          secretEnvVar: effectiveOllama.secretEnvVar,
+          proxyEnabled: effectiveOllamaNetwork.proxyEnabled,
+          proxyUrl: effectiveOllamaNetwork.proxyUrl,
+          customHeaderName: effectiveOllamaNetwork.customHeaderName,
+          customHeaderValue: effectiveOllamaNetwork.customHeaderValue,
+          customHeaders: effectiveOllamaNetwork.customHeaders,
+          roleConfig: {
+            title: role.title,
+            instructions: role.instructions,
+            tone: role.tone,
+            ...(groupParticipants?.length ? { groupParticipants } : {}),
+          },
+          memories: memoriesPayload.map((m) => ({
+            content: m.content,
+            category: m.category,
+            pinned: m.pinned,
+          })),
+          userNotes: config.userNotes,
+          responseStyle: config.responseStyle,
+          language: config.voiceLanguage,
+          messages: messagesPayload,
+          signal,
+          onDelta: pushAccumulated,
+        });
+        modelUsed = result.model;
+      } else {
+        const response = await apiFetch('/api/pi/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            messages: messagesPayload,
+            roleConfig: {
+              title: role.title,
+              instructions: role.instructions,
+              tone: role.tone,
+              ...(groupParticipants?.length ? { groupParticipants } : {}),
+            },
+            memories: memoriesPayload.map((m) => ({
+              content: m.content,
+              category: m.category,
+              pinned: m.pinned,
+            })),
+            userNotes: config.userNotes,
+            mode: config.reasoningMode,
+            responseStyle: config.responseStyle,
+            language: config.voiceLanguage,
+          }),
+        });
+
+        if (!response.ok || !response.body) {
+          const errText = await response.text();
+          let parsedErr = errText;
+          try {
+            const parsed = JSON.parse(errText) as { error?: string };
+            if (parsed.error) parsedErr = parsed.error;
+          } catch {
+            // keep raw text
+          }
+          throw new Error(parsedErr || 'Error de conexión con Pi.');
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        const handleSseBlock = (block: string) => {
+          const dataLines = block
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).trim())
+            .filter(Boolean);
+
+          for (const jsonStr of dataLines) {
+            const payload = JSON.parse(jsonStr) as {
+              delta?: string;
+              done?: boolean;
+              model?: string;
+              error?: string;
+            };
+
+            if (payload.error) {
+              throw new Error(payload.error);
+            }
+            if (payload.delta) {
+              pushAccumulated(payload.delta);
+            }
+            if (payload.model) {
+              modelUsed = payload.model;
+            }
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() ?? '';
+
+          for (const block of blocks) {
+            if (block.trim()) {
+              handleSseBlock(block);
+            }
+          }
+        }
+
+        if (buffer.trim()) {
+          handleSseBlock(buffer);
+        }
+      }
+
+      if (!accumulated.trim()) {
+        throw new Error(
+          'El modelo no devolvió contenido. Verifica la conexión o reintenta tu mensaje.',
+        );
+      }
+
+      return { accumulated, modelUsed };
+    },
+    [config],
+  );
+
   const handleSendMessage = useCallback(
     async (
       rawText: string,
@@ -1390,6 +1805,18 @@ export default function App() {
 
       setStreamError(null);
       lastFailedPromptRef.current = null;
+
+      const sessionRoleIds = activeSession.roleIds || [activeSession.roleId];
+      const sessionRoleObjects = sessionRoleIds
+        .map((id) => roles.find((r) => r.id === id))
+        .filter((r): r is AgentRole => Boolean(r));
+      const isGroupMode =
+        Boolean(activeSession.groupChatEnabled) && sessionRoleObjects.length >= 2;
+      const orderedRoles = isGroupMode
+        ? [activeRole, ...sessionRoleObjects.filter((r) => r.id !== activeRole.id)]
+        : [activeRole];
+      const participantTitles = orderedRoles.map((r) => r.title);
+
       const userMsgId = `msg_${Date.now()}_u`;
       const assistantMsgId = `msg_${Date.now()}_a`;
       const effectiveText =
@@ -1405,7 +1832,7 @@ export default function App() {
         content: effectiveText,
         timestamp: Date.now(),
         roleId: activeRole.id,
-        roleTitle: activeRole.title,
+        roleTitle: isGroupMode ? 'Mesa grupal' : activeRole.title,
         inputMode,
         sentiment: userSentiment,
         ...(hasAttachments ? { attachments } : {}),
@@ -1416,15 +1843,17 @@ export default function App() {
         role: 'assistant',
         content: '',
         timestamp: Date.now(),
-        roleId: activeRole.id,
-        roleTitle: activeRole.title,
+        roleId: orderedRoles[0].id,
+        roleTitle: orderedRoles[0].title,
         sentiment: 'neutral',
       };
 
-      // Strict per-role context isolation: Pi never mixes history across roles in the same session
-      const priorMessages = activeSession.messages.filter(
-        (m) => (m.roleId || activeSession.roleId) === activeRole.id,
-      );
+      // Strict per-role context isolation unless Mesa grupal is explicitly active
+      const priorMessages = isGroupMode
+        ? activeSession.messages
+        : activeSession.messages.filter(
+            (m) => (m.roleId || activeSession.roleId) === activeRole.id,
+          );
       const prunedHistory = config.ecoContextPruning
         ? priorMessages.slice(-10)
         : priorMessages.slice(-24);
@@ -1471,17 +1900,11 @@ export default function App() {
       abortControllerRef.current = controller;
       const startTime = performance.now();
       let accumulated = '';
-      let modelUsed = '';
+      let activeTurnAssistantId = assistantMsgId;
 
       const useOllama = config.aiProvider === 'ollama';
       const useOneAi = config.aiProvider === 'oneai';
       const useWebservice = config.aiProvider === 'webservice' || useOneAi;
-      const effectiveChatConnector = useWebservice
-        ? getEffectiveChatConnector(config)
-        : null;
-      const effectiveChatNetwork = effectiveChatConnector
-        ? resolveConnectorNetworkConfig(config, effectiveChatConnector.profile)
-        : null;
       const effectiveOllama = getEffectiveOllamaConfig(config);
       const effectiveOllamaNetwork = resolveConnectorNetworkConfig(config, effectiveOllama);
       const ollamaBaseUrl = normalizeOllamaUrl(effectiveOllama.baseUrl);
@@ -1868,32 +2291,12 @@ export default function App() {
           }
         }
 
-        if (useWebservice && effectiveChatConnector && effectiveChatNetwork) {
-          const result = await streamWebserviceChat({
-            baseUrl: effectiveChatConnector.profile.baseUrl,
-            platform: effectiveChatConnector.profile.platform,
-            model: effectiveChatConnector.profile.model,
-            proxyEnabled: effectiveChatNetwork.proxyEnabled,
-            proxyUrl: effectiveChatNetwork.proxyUrl,
-            secretEnvVar: effectiveChatConnector.profile.secretEnvVar,
-            customPath: effectiveChatConnector.profile.customPath,
-            customHeaderName: effectiveChatNetwork.customHeaderName,
-            customHeaderValue: effectiveChatNetwork.customHeaderValue,
-            customHeaders: effectiveChatNetwork.customHeaders,
-            roleConfig: {
-              title: activeRole.title,
-              instructions: activeRole.instructions,
-              tone: activeRole.tone,
-            },
-            memories: relevantMemories.map((m) => ({
-              content: m.content,
-              category: m.category,
-              pinned: m.pinned,
-            })),
-            userNotes: config.userNotes,
-            responseStyle: config.responseStyle,
-            language: config.voiceLanguage,
-            messages: [
+        if (!isGroupMode) {
+          const turnResult = await runModelTurnStream({
+            sessionId: activeSession.id,
+            assistantMsgId,
+            role: activeRole,
+            messagesPayload: [
               ...prunedHistory.map((m) => ({
                 role: m.role,
                 content: m.content,
@@ -1905,284 +2308,205 @@ export default function App() {
                 ...(hasAttachments ? { attachments } : {}),
               },
             ],
+            memoriesPayload: relevantMemories,
             signal: controller.signal,
-            onDelta: (delta) => {
-              accumulated += delta;
-              setSessions((prev) =>
-                prev.map((s) =>
-                  s.id === activeSession.id
-                    ? {
-                        ...s,
-                        messages: s.messages.map((m) =>
-                          m.id === assistantMsgId ? { ...m, content: accumulated } : m,
-                        ),
-                      }
-                    : s,
-                ),
-              );
+            onDeltaText: (val) => {
+              accumulated = val;
             },
           });
-          modelUsed = result.model;
-        } else if (useOllama) {
-          const result = await streamOllamaChat({
-            baseUrl: ollamaBaseUrl,
-            model: ollamaModel,
-            connectionMode: effectiveOllama.connectionMode,
-            secretEnvVar: effectiveOllama.secretEnvVar,
-            proxyEnabled: effectiveOllamaNetwork.proxyEnabled,
-            proxyUrl: effectiveOllamaNetwork.proxyUrl,
-            customHeaderName: effectiveOllamaNetwork.customHeaderName,
-            customHeaderValue: effectiveOllamaNetwork.customHeaderValue,
-            customHeaders: effectiveOllamaNetwork.customHeaders,
-            roleConfig: {
-              title: activeRole.title,
-              instructions: activeRole.instructions,
-              tone: activeRole.tone,
-            },
-            memories: relevantMemories.map((m) => ({
-              content: m.content,
-              category: m.category,
-              pinned: m.pinned,
-            })),
-            userNotes: config.userNotes,
-            responseStyle: config.responseStyle,
-            language: config.voiceLanguage,
-            messages: [
-              ...prunedHistory.map((m) => ({
-                role: m.role,
-                content: m.content,
-                ...(m.attachments?.length ? { attachments: m.attachments } : {}),
-              })),
-              {
-                role: 'user',
-                content: outboundPrompt,
-                ...(hasAttachments ? { attachments } : {}),
-              },
-            ],
-            signal: controller.signal,
-            onDelta: (delta) => {
-              accumulated += delta;
-              setSessions((prev) =>
-                prev.map((s) =>
-                  s.id === activeSession.id
-                    ? {
-                        ...s,
-                        messages: s.messages.map((m) =>
-                          m.id === assistantMsgId ? { ...m, content: accumulated } : m,
-                        ),
-                      }
-                    : s,
-                ),
-              );
-            },
-          });
-          modelUsed = result.model;
-        } else {
-          const response = await apiFetch('/api/pi/stream', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              messages: [
-                ...prunedHistory.map((m) => ({
-                  role: m.role,
-                  content: m.content,
-                  ...(m.attachments?.length ? { attachments: m.attachments } : {}),
-                })),
-                {
-                  role: 'user',
-                  content: outboundPrompt,
-                  ...(hasAttachments ? { attachments } : {}),
-                },
-              ],
-              roleConfig: {
-                title: activeRole.title,
-                instructions: activeRole.instructions,
-                tone: activeRole.tone,
-              },
-              memories: relevantMemories.map((m) => ({
-                content: m.content,
-                category: m.category,
-                pinned: m.pinned,
-              })),
-              userNotes: config.userNotes,
-              mode: config.reasoningMode,
-              responseStyle: config.responseStyle,
-              language: config.voiceLanguage,
-            }),
-          });
 
-          if (!response.ok || !response.body) {
-            const errText = await response.text();
-            let parsedErr = errText;
-            try {
-              const parsed = JSON.parse(errText) as { error?: string };
-              if (parsed.error) parsedErr = parsed.error;
-            } catch {
-              // keep raw text
-            }
-            throw new Error(parsedErr || 'Error de conexión con Pi.');
-          }
+          accumulated = turnResult.accumulated;
+          const latencyMs = Math.round(performance.now() - startTime);
+          const assistantSentiment = detectMessageSentiment(accumulated);
 
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-
-          const handleSseBlock = (block: string) => {
-            const dataLines = block
-              .split(/\r?\n/)
-              .map((l) => l.trim())
-              .filter((l) => l.startsWith('data:'))
-              .map((l) => l.slice(5).trim())
-              .filter(Boolean);
-
-            for (const jsonStr of dataLines) {
-              const payload = JSON.parse(jsonStr) as {
-                delta?: string;
-                done?: boolean;
-                model?: string;
-                error?: string;
-              };
-
-              if (payload.error) {
-                throw new Error(payload.error);
-              }
-              if (payload.delta) {
-                accumulated += payload.delta;
-                setSessions((prev) =>
-                  prev.map((s) =>
-                    s.id === activeSession.id
-                      ? {
-                          ...s,
-                          messages: s.messages.map((m) =>
-                            m.id === assistantMsgId ? { ...m, content: accumulated } : m,
-                          ),
-                        }
-                      : s,
-                  ),
-                );
-              }
-              if (payload.model) {
-                modelUsed = payload.model;
-              }
-            }
-          };
-
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const blocks = buffer.split(/\r?\n\r?\n/);
-            buffer = blocks.pop() ?? '';
-
-            for (const block of blocks) {
-              if (block.trim()) {
-                handleSseBlock(block);
-              }
-            }
-          }
-
-          if (buffer.trim()) {
-            handleSseBlock(buffer);
-          }
-        }
-
-        if (!accumulated.trim()) {
-          throw new Error(
-            'El modelo no devolvió contenido. Verifica la conexión o reintenta tu mensaje.',
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === activeSession.id
+                ? {
+                    ...s,
+                    messages: s.messages.map((m) =>
+                      m.id === assistantMsgId
+                        ? {
+                            ...m,
+                            content: accumulated,
+                            latencyMs,
+                            modelUsed: turnResult.modelUsed,
+                            memoriesUsed: relevantMemories.length,
+                            sentiment: assistantSentiment,
+                          }
+                        : m,
+                    ),
+                    updatedAt: Date.now(),
+                  }
+                : s,
+            ),
           );
-        }
 
-        const latencyMs = Math.round(performance.now() - startTime);
-        const assistantSentiment = detectMessageSentiment(accumulated);
+          if (accumulated && (config.autoSpeakReplies || inputMode === 'voice')) {
+            voice.speakText(accumulated, assistantMsgId);
+          }
 
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === activeSession.id
-              ? {
-                  ...s,
-                  messages: s.messages.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          content: accumulated,
-                          latencyMs,
-                          modelUsed,
-                          memoriesUsed: relevantMemories.length,
-                          sentiment: assistantSentiment,
-                        }
-                      : m,
-                  ),
-                  updatedAt: Date.now(),
+          // Background self-learning memory extraction & reinforcement
+          if (config.autoLearnMemory && accumulated.length > 15) {
+            const applyLearnedMemories = (
+              learnedList: Array<{ content: string; category: string; importance: number }>,
+            ) => {
+              if (!Array.isArray(learnedList) || learnedList.length === 0) return;
+              setMemories((prev) => {
+                const merged = mergeLearnedMemories(
+                  prev,
+                  learnedList,
+                  activeRole.title,
+                  'auto',
+                );
+                if (merged.addedCount > 0 || merged.reinforcedCount > 0) {
+                  const parts: string[] = [];
+                  if (merged.addedCount > 0) {
+                    parts.push(`${merged.addedCount} nuevo(s)`);
+                  }
+                  if (merged.reinforcedCount > 0) {
+                    parts.push(`${merged.reinforcedCount} reforzado(s)`);
+                  }
+                  setLearnedNotice(`Auto-aprendizaje local: ${parts.join(' · ')}.`);
+                  window.setTimeout(() => setLearnedNotice(null), 4000);
                 }
-              : s,
-          ),
-        );
+                return merged.nextMemories;
+              });
+            };
 
-        if (accumulated && (config.autoSpeakReplies || inputMode === 'voice')) {
-          voice.speakText(accumulated, assistantMsgId);
-        }
-
-        // Background self-learning memory extraction & reinforcement
-        if (config.autoLearnMemory && accumulated.length > 15) {
-          const applyLearnedMemories = (
-            learnedList: Array<{ content: string; category: string; importance: number }>,
-          ) => {
-            if (!Array.isArray(learnedList) || learnedList.length === 0) return;
-            setMemories((prev) => {
-              const merged = mergeLearnedMemories(
-                prev,
-                learnedList,
-                activeRole.title,
-                'auto',
-              );
-              if (merged.addedCount > 0 || merged.reinforcedCount > 0) {
-                const parts: string[] = [];
-                if (merged.addedCount > 0) {
-                  parts.push(`${merged.addedCount} nuevo(s)`);
-                }
-                if (merged.reinforcedCount > 0) {
-                  parts.push(`${merged.reinforcedCount} reforzado(s)`);
-                }
-                setLearnedNotice(`Auto-aprendizaje local: ${parts.join(' · ')}.`);
-                window.setTimeout(() => setLearnedNotice(null), 4000);
-              }
-              return merged.nextMemories;
-            });
-          };
-
-          if (useOllama) {
-            void extractOllamaMemories({
-              baseUrl: ollamaBaseUrl,
-              model: ollamaModel,
-              connectionMode: effectiveOllama.connectionMode,
-              secretEnvVar: effectiveOllama.secretEnvVar,
-              proxyEnabled: effectiveOllamaNetwork.proxyEnabled,
-              proxyUrl: effectiveOllamaNetwork.proxyUrl,
-              customHeaderName: effectiveOllamaNetwork.customHeaderName,
-              customHeaderValue: effectiveOllamaNetwork.customHeaderValue,
-              customHeaders: effectiveOllamaNetwork.customHeaders,
-              userMessage: text,
-              assistantMessage: accumulated,
-              roleTitle: activeRole.title,
-            }).then(applyLearnedMemories);
-          } else if (!useWebservice) {
-            void apiFetch('/api/pi/extract-memory', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
+            if (useOllama) {
+              void extractOllamaMemories({
+                baseUrl: ollamaBaseUrl,
+                model: ollamaModel,
+                connectionMode: effectiveOllama.connectionMode,
+                secretEnvVar: effectiveOllama.secretEnvVar,
+                proxyEnabled: effectiveOllamaNetwork.proxyEnabled,
+                proxyUrl: effectiveOllamaNetwork.proxyUrl,
+                customHeaderName: effectiveOllamaNetwork.customHeaderName,
+                customHeaderValue: effectiveOllamaNetwork.customHeaderValue,
+                customHeaders: effectiveOllamaNetwork.customHeaders,
                 userMessage: text,
                 assistantMessage: accumulated,
                 roleTitle: activeRole.title,
-              }),
-            })
-              .then((r) => r.json())
-              .then((data: { memories?: Array<{ content: string; category: string; importance: number }> }) => {
-                applyLearnedMemories(data.memories || []);
+              }).then(applyLearnedMemories);
+            } else if (!useWebservice) {
+              void apiFetch('/api/pi/extract-memory', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  userMessage: text,
+                  assistantMessage: accumulated,
+                  roleTitle: activeRole.title,
+                }),
               })
-              .catch(() => {
-                // ignore background extraction error
-              });
+                .then((r) => r.json())
+                .then((data: { memories?: Array<{ content: string; category: string; importance: number }> }) => {
+                  applyLearnedMemories(data.memories || []);
+                })
+                .catch(() => {
+                  // ignore background extraction error
+                });
+            }
+          }
+        } else {
+          // Mesa grupal: multiple AI roles + user interacting sequentially on the same topic
+          const workingMessages: ChatMessage[] = [
+            ...activeSession.messages,
+            { ...userMessage, content: outboundPrompt },
+          ];
+          let lastRoundReply = '';
+          let lastSpeakerId = assistantMsgId;
+
+          for (let idx = 0; idx < orderedRoles.length; idx++) {
+            if (controller.signal.aborted) break;
+            const speakerRole = orderedRoles[idx];
+            const turnAssistantId =
+              idx === 0 ? assistantMsgId : `msg_${Date.now()}_${idx}_a`;
+            activeTurnAssistantId = turnAssistantId;
+            accumulated = '';
+
+            if (idx > 0) {
+              const nextPlaceholder: ChatMessage = {
+                id: turnAssistantId,
+                role: 'assistant',
+                content: '',
+                timestamp: Date.now(),
+                roleId: speakerRole.id,
+                roleTitle: speakerRole.title,
+                sentiment: 'neutral',
+              };
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id === activeSession.id
+                    ? { ...s, messages: [...s.messages, nextPlaceholder] }
+                    : s,
+                ),
+              );
+            }
+
+            const turnMemories = retrieveRelevantMemories(
+              effectiveText,
+              memories,
+              config.maxInjectedMemories,
+              speakerRole.title,
+            );
+            const turnStart = performance.now();
+            const turnMessagesPayload = buildGroupMessagesForRole(
+              workingMessages,
+              speakerRole,
+              participantTitles.filter((t) => t !== speakerRole.title),
+              config.ecoContextPruning,
+            );
+
+            const turnResult = await runModelTurnStream({
+              sessionId: activeSession.id,
+              assistantMsgId: turnAssistantId,
+              role: speakerRole,
+              messagesPayload: turnMessagesPayload,
+              memoriesPayload: turnMemories,
+              groupParticipants: participantTitles,
+              signal: controller.signal,
+              onDeltaText: (val) => {
+                accumulated = val;
+              },
+            });
+
+            const turnLatency = Math.round(performance.now() - turnStart);
+            const turnSentiment = detectMessageSentiment(turnResult.accumulated);
+            const completedTurn: ChatMessage = {
+              id: turnAssistantId,
+              role: 'assistant',
+              content: turnResult.accumulated,
+              timestamp: Date.now(),
+              roleId: speakerRole.id,
+              roleTitle: speakerRole.title,
+              latencyMs: turnLatency,
+              modelUsed: turnResult.modelUsed,
+              memoriesUsed: turnMemories.length,
+              sentiment: turnSentiment,
+            };
+
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === activeSession.id
+                  ? {
+                      ...s,
+                      messages: s.messages.map((m) =>
+                        m.id === turnAssistantId ? completedTurn : m,
+                      ),
+                      updatedAt: Date.now(),
+                    }
+                  : s,
+              ),
+            );
+
+            workingMessages.push(completedTurn);
+            lastRoundReply = turnResult.accumulated;
+            lastSpeakerId = turnAssistantId;
+          }
+
+          if (lastRoundReply && (config.autoSpeakReplies || inputMode === 'voice')) {
+            voice.speakText(lastRoundReply, lastSpeakerId);
           }
         }
       } catch (err) {
@@ -2191,19 +2515,21 @@ export default function App() {
             err instanceof Error ? err.message : 'No se pudo completar la respuesta.';
           setStreamError(message);
           if (!accumulated) {
-            lastFailedPromptRef.current = {
-              sessionId: activeSession.id,
-              userMsgId,
-              text,
-              mode: inputMode,
-              attachments,
-            };
+            if (activeTurnAssistantId === assistantMsgId) {
+              lastFailedPromptRef.current = {
+                sessionId: activeSession.id,
+                userMsgId,
+                text,
+                mode: inputMode,
+                attachments,
+              };
+            }
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === activeSession.id
                   ? {
                       ...s,
-                      messages: s.messages.filter((m) => m.id !== assistantMsgId),
+                      messages: s.messages.filter((m) => m.id !== activeTurnAssistantId),
                     }
                   : s,
               ),
@@ -2225,9 +2551,161 @@ export default function App() {
       isStreaming,
       memories,
       requireAuthForAction,
+      roles,
+      runModelTurnStream,
       voice,
     ],
   );
+
+  const handleContinueGroupRound = useCallback(async () => {
+    if (isStreaming || !activeSession?.groupChatEnabled) return;
+    if (!requireAuthForAction('continuar la conversación grupal de roles')) {
+      return;
+    }
+    const sessionRoleIds = activeSession.roleIds || [activeSession.roleId];
+    const sessionRoleObjects = sessionRoleIds
+      .map((id) => roles.find((r) => r.id === id))
+      .filter((r): r is AgentRole => Boolean(r));
+    if (sessionRoleObjects.length < 2) return;
+
+    const lastAssistant = [...activeSession.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant');
+    const orderedRoles = lastAssistant?.roleId
+      ? [
+          ...sessionRoleObjects.filter((r) => r.id !== lastAssistant.roleId),
+          ...sessionRoleObjects.filter((r) => r.id === lastAssistant.roleId),
+        ]
+      : sessionRoleObjects;
+    const participantTitles = orderedRoles.map((r) => r.title);
+    const topicSeed =
+      [...activeSession.messages]
+        .reverse()
+        .find((m) => m.role === 'user')?.content || activeSession.title;
+
+    setStreamError(null);
+    setIsStreaming(true);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const workingMessages = [...activeSession.messages];
+    let currentTurnId = '';
+    let currentAccumulated = '';
+
+    try {
+      for (let idx = 0; idx < orderedRoles.length; idx++) {
+        if (controller.signal.aborted) break;
+        const speakerRole = orderedRoles[idx];
+        const turnAssistantId = `msg_${Date.now()}_grp_${idx}_a`;
+        currentTurnId = turnAssistantId;
+        currentAccumulated = '';
+
+        const placeholder: ChatMessage = {
+          id: turnAssistantId,
+          role: 'assistant',
+          content: '',
+          timestamp: Date.now(),
+          roleId: speakerRole.id,
+          roleTitle: speakerRole.title,
+          sentiment: 'neutral',
+        };
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeSession.id
+              ? { ...s, messages: [...s.messages, placeholder] }
+              : s,
+          ),
+        );
+
+        const turnMemories = retrieveRelevantMemories(
+          topicSeed,
+          memories,
+          config.maxInjectedMemories,
+          speakerRole.title,
+        );
+        const turnStart = performance.now();
+        const turnPayload = buildGroupMessagesForRole(
+          workingMessages,
+          speakerRole,
+          participantTitles.filter((t) => t !== speakerRole.title),
+          config.ecoContextPruning,
+          true,
+        );
+
+        const turnResult = await runModelTurnStream({
+          sessionId: activeSession.id,
+          assistantMsgId: turnAssistantId,
+          role: speakerRole,
+          messagesPayload: turnPayload,
+          memoriesPayload: turnMemories,
+          groupParticipants: participantTitles,
+          signal: controller.signal,
+          onDeltaText: (val) => {
+            currentAccumulated = val;
+          },
+        });
+
+        const completedTurn: ChatMessage = {
+          id: turnAssistantId,
+          role: 'assistant',
+          content: turnResult.accumulated,
+          timestamp: Date.now(),
+          roleId: speakerRole.id,
+          roleTitle: speakerRole.title,
+          latencyMs: Math.round(performance.now() - turnStart),
+          modelUsed: turnResult.modelUsed,
+          memoriesUsed: turnMemories.length,
+          sentiment: detectMessageSentiment(turnResult.accumulated),
+        };
+
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeSession.id
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === turnAssistantId ? completedTurn : m,
+                  ),
+                  updatedAt: Date.now(),
+                }
+              : s,
+          ),
+        );
+        workingMessages.push(completedTurn);
+      }
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'No se pudo continuar la mesa grupal.';
+        setStreamError(message);
+        if (!currentAccumulated && currentTurnId) {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === activeSession.id
+                ? {
+                    ...s,
+                    messages: s.messages.filter((m) => m.id !== currentTurnId),
+                  }
+                : s,
+            ),
+          );
+        }
+      }
+    } finally {
+      setIsStreaming(false);
+      abortControllerRef.current = null;
+    }
+  }, [
+    activeSession,
+    config.ecoContextPruning,
+    config.maxInjectedMemories,
+    isStreaming,
+    memories,
+    requireAuthForAction,
+    roles,
+    runModelTurnStream,
+  ]);
 
   useEffect(() => {
     sendMessageRef.current = handleSendMessage;
@@ -2546,6 +3024,9 @@ export default function App() {
                     logoSrc={activeLogoSrc}
                     webSteps={webSteps}
                     onOpenWebAgentModal={() => setWebAgentModalOpen(true)}
+                    groupChatEnabled={Boolean(activeSession.groupChatEnabled)}
+                    onToggleGroupChat={toggleSessionGroupChat}
+                    onContinueGroupRound={handleContinueGroupRound}
                   />
                 </div>
               </div>

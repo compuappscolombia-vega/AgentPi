@@ -39,6 +39,7 @@ function getOrCreateMasterKeyBase64(userDataDir) {
     }
     fs.mkdirSync(userDataDir, { recursive: true });
     const masterFile = path.join(userDataDir, 'vault.master.bin');
+    const legacyKeyFile = path.join(userDataDir, 'vault.key');
     if (fs.existsSync(masterFile)) {
       const encryptedBuf = fs.readFileSync(masterFile);
       const decryptedB64 = safeStorage.decryptString(encryptedBuf).trim();
@@ -46,11 +47,26 @@ function getOrCreateMasterKeyBase64(userDataDir) {
       if (raw.length === 32) {
         return decryptedB64;
       }
+      console.warn(
+        '[electron] vault.master.bin existente no tiene 32 bytes; se conserva sin sobrescribir y se usa fallback seguro.',
+      );
+      return '';
     }
-    const freshKeyB64 = crypto.randomBytes(32).toString('base64');
-    const encrypted = safeStorage.encryptString(freshKeyB64);
+    // If the user previously created secrets using vault.key (e.g. local server/Node mode),
+    // adopt that exact key into vault.master.bin so keys persist seamlessly across modes/updates.
+    let keyToProtectB64 = '';
+    if (fs.existsSync(legacyKeyFile)) {
+      const existingRaw = fs.readFileSync(legacyKeyFile, 'utf8').trim();
+      if (Buffer.from(existingRaw, 'base64').length === 32) {
+        keyToProtectB64 = existingRaw;
+      }
+    }
+    if (!keyToProtectB64) {
+      keyToProtectB64 = crypto.randomBytes(32).toString('base64');
+    }
+    const encrypted = safeStorage.encryptString(keyToProtectB64);
     fs.writeFileSync(masterFile, encrypted, { mode: 0o600 });
-    return freshKeyB64;
+    return keyToProtectB64;
   } catch (err) {
     console.warn(
       '[electron] safeStorage unavailable, falling back to local 0600 vault.key:',
@@ -75,8 +91,17 @@ function tryBindPort(port) {
 }
 
 async function resolveLoopbackPort() {
-  const preferred = await tryBindPort(3000);
-  if (preferred) return preferred;
+  // Retry preferred port 3000 briefly after auto-update restarts so Chromium keeps the exact same
+  // localStorage / IndexedDB origin without falling back prematurely to a random port.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const preferred = await tryBindPort(3000);
+    if (preferred) return preferred;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  for (const stablePort of [31416, 31417, 31418, 31419]) {
+    const chosen = await tryBindPort(stablePort);
+    if (chosen) return chosen;
+  }
   const fallback = await tryBindPort(0);
   return fallback || 3416;
 }

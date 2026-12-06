@@ -239,6 +239,7 @@ export interface ConversationSession {
   roleId: string;
   roleTitle: string;
   roleIds: string[];
+  groupChatEnabled?: boolean;
   messages: ChatMessage[];
   createdAt: number;
   updatedAt: number;
@@ -294,6 +295,7 @@ export interface PiControlConfig {
 
 export type LocalModelSource =
   | 'gguf'
+  | 'safetensors'
   | 'ollama-disk'
   | 'ollama-live'
   | 'lmstudio-live'
