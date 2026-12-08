@@ -70,6 +70,113 @@ export function detectTextLanguageBcp47(text: string, fallback: VoiceLanguage): 
   return resolveBrowserLang(fallback);
 }
 
+function formatTextForNaturalSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, '. Aquí tienes el bloque de código en pantalla. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/[^\s)]+/gi, ' enlace web ')
+    .replace(/^\s*[-*•]\s+/gm, '')
+    .replace(/^\s*\d+[.)]\s+/gm, '')
+    .replace(/[#*_>~|]/g, ' ')
+    .replace(/\s*\n+\s*/g, '. ')
+    .replace(/([.!?]){2,}/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitSpeechIntoNaturalPhrases(text: string, maxChunkLen = 195): string[] {
+  const sentences = text
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  for (const s of sentences) {
+    if (s.length <= maxChunkLen) {
+      chunks.push(s);
+      continue;
+    }
+    const clauses = s.split(/(?<=[,;:])\s+/).filter(Boolean);
+    let current = '';
+    for (const c of clauses) {
+      if ((current ? `${current} ${c}` : c).length <= maxChunkLen) {
+        current = current ? `${current} ${c}` : c;
+      } else {
+        if (current) chunks.push(current);
+        if (c.length <= maxChunkLen) {
+          current = c;
+        } else {
+          const words = c.split(/\s+/);
+          let line = '';
+          for (const w of words) {
+            if ((line ? `${line} ${w}` : w).length <= maxChunkLen) {
+              line = line ? `${line} ${w}` : w;
+            } else {
+              if (line) chunks.push(line);
+              line = w;
+            }
+          }
+          current = line;
+        }
+      }
+    }
+    if (current) chunks.push(current);
+  }
+  return chunks.length > 0 ? chunks : [text];
+}
+
+function scoreNaturalVoice(voice: SpeechSynthesisVoice, targetLang: string): number {
+  const vLang = voice.lang.toLowerCase();
+  const target = targetLang.toLowerCase();
+  const prefix = target.split('-')[0];
+
+  if (!vLang.startsWith(prefix)) return -1000;
+
+  let score = vLang === target ? 50 : 25;
+  const name = voice.name.toLowerCase();
+
+  if (/natural|neural|online \(natural\)|wavenet|chirp|studio|enhanced|premium/.test(name)) {
+    score += 120;
+  }
+  if (/dalia|alvaro|elvira|jorge|paloma|tomas|camila|salome|gonzalo|sebastian|andrea|valeria/.test(name)) {
+    score += 45;
+  }
+  if (/google/.test(name)) {
+    score += 55;
+  }
+  if (/microsoft/.test(name) && /online|natural/.test(name)) {
+    score += 65;
+  }
+  if (/samantha|daniel|karen|aria|jenny|guy|monica|paulina/.test(name)) {
+    score += 35;
+  }
+  if (!voice.localService) {
+    score += 22;
+  }
+  if (/espeak|festival|legacy|robot/.test(name)) {
+    score -= 90;
+  }
+  return score;
+}
+
+function pickBestNaturalVoice(
+  voices: SpeechSynthesisVoice[],
+  targetLang: string,
+): SpeechSynthesisVoice | null {
+  if (!voices.length) return null;
+  let best: SpeechSynthesisVoice | null = null;
+  let bestScore = -999;
+  for (const v of voices) {
+    const s = scoreNaturalVoice(v, targetLang);
+    if (s > bestScore) {
+      bestScore = s;
+      best = v;
+    }
+  }
+  return bestScore > -500 ? best : voices[0];
+}
+
 interface UseVoiceEngineOptions {
   language: VoiceLanguage;
   rate: number;
@@ -97,9 +204,33 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
   const analyserStreamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
 
+  const speechGenIdRef = useRef(0);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioObjectUrlRef = useRef<string | null>(null);
+  const chunkPauseTimerRef = useRef<number | null>(null);
+  const voicesCacheRef = useRef<SpeechSynthesisVoice[]>([]);
+
   useEffect(() => {
     onFinalRef.current = onFinalTranscript;
   }, [onFinalTranscript]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      try {
+        const list = window.speechSynthesis.getVoices();
+        if (list.length > 0) voicesCacheRef.current = list;
+      } catch {
+        // ignore
+      }
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
+    };
+  }, []);
 
   const stopMicAnalyser = useCallback((stopStream = true) => {
     if (rafRef.current !== null) {
@@ -192,61 +323,187 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
     return () => window.clearInterval(interval);
   }, [interimTranscript, isListening, isSpeaking, isTranscribingFallback]);
 
+  const cleanupAudioElement = useCallback(() => {
+    if (chunkPauseTimerRef.current !== null) {
+      window.clearTimeout(chunkPauseTimerRef.current);
+      chunkPauseTimerRef.current = null;
+    }
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (audioElRef.current) {
+      try {
+        audioElRef.current.pause();
+        audioElRef.current.src = '';
+      } catch {
+        // ignore
+      }
+      audioElRef.current = null;
+    }
+    if (audioObjectUrlRef.current) {
+      URL.revokeObjectURL(audioObjectUrlRef.current);
+      audioObjectUrlRef.current = null;
+    }
+  }, []);
+
   const stopSpeaking = useCallback(() => {
+    speechGenIdRef.current += 1;
+    cleanupAudioElement();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
     setSpeakingMessageId(null);
-  }, []);
+  }, [cleanupAudioElement]);
 
-  const speakText = useCallback(
-    (text: string, messageId?: string) => {
+  const speakWithNaturalBrowserQueue = useCallback(
+    (cleanedText: string, targetLang: string, genId: number, messageId?: string) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setIsSpeaking(false);
+        setSpeakingMessageId(null);
         setVoiceError('La síntesis de voz no está disponible en este navegador.');
         return;
       }
 
       window.speechSynthesis.cancel();
-      const cleaned = text
-        .replace(/```[\s\S]*?```/g, ' bloque de código ')
-        .replace(/`([^`]+)`/g, '$1')
-        .replace(/[#*_>~]/g, '')
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-        .trim();
+      const voices =
+        voicesCacheRef.current.length > 0
+          ? voicesCacheRef.current
+          : window.speechSynthesis.getVoices();
+      const chosenVoice = pickBestNaturalVoice(voices, targetLang);
+      const phrases = splitSpeechIntoNaturalPhrases(cleanedText);
 
+      let idx = 0;
+      setIsSpeaking(true);
+      setSpeakingMessageId(messageId ?? null);
+
+      const speakNext = () => {
+        if (speechGenIdRef.current !== genId) return;
+        if (idx >= phrases.length) {
+          setIsSpeaking(false);
+          setSpeakingMessageId(null);
+          return;
+        }
+        const phrase = phrases[idx++];
+        const utterance = new SpeechSynthesisUtterance(phrase);
+        utterance.lang = chosenVoice?.lang || targetLang;
+        if (chosenVoice) {
+          utterance.voice = chosenVoice;
+        }
+        const clampedRate = Math.max(0.85, Math.min(1.28, rate));
+        utterance.rate = clampedRate;
+        utterance.pitch = phrase.endsWith('?') ? 1.04 : 0.99;
+
+        utterance.onend = () => {
+          if (speechGenIdRef.current !== genId) return;
+          if (idx >= phrases.length) {
+            setIsSpeaking(false);
+            setSpeakingMessageId(null);
+            return;
+          }
+          chunkPauseTimerRef.current = window.setTimeout(speakNext, 75);
+        };
+        utterance.onerror = () => {
+          if (speechGenIdRef.current !== genId) return;
+          setIsSpeaking(false);
+          setSpeakingMessageId(null);
+        };
+
+        window.speechSynthesis.speak(utterance);
+      };
+
+      speakNext();
+    },
+    [rate],
+  );
+
+  const speakText = useCallback(
+    (text: string, messageId?: string) => {
+      if (typeof window === 'undefined') return;
+      stopSpeaking();
+      const genId = speechGenIdRef.current;
+
+      const cleaned = formatTextForNaturalSpeech(text);
       if (!cleaned) return;
 
-      const utterance = new SpeechSynthesisUtterance(cleaned);
       const targetLang = detectTextLanguageBcp47(cleaned, language);
-      utterance.lang = targetLang;
-      utterance.rate = rate;
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
 
-      const voices = window.speechSynthesis.getVoices();
-      const langPrefix = targetLang.split('-')[0].toLowerCase();
-      const matchedVoice =
-        voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
-      if (matchedVoice) {
-        utterance.voice = matchedVoice;
-      }
+      setIsSpeaking(true);
+      setSpeakingMessageId(messageId ?? null);
 
-      utterance.onstart = () => {
-        setIsSpeaking(true);
-        setSpeakingMessageId(messageId ?? null);
-      };
-      utterance.onend = () => {
-        setIsSpeaking(false);
-        setSpeakingMessageId(null);
-      };
-      utterance.onerror = () => {
-        setIsSpeaking(false);
-        setSpeakingMessageId(null);
-      };
+      void (async () => {
+        try {
+          const resp = await apiFetch('/api/pi/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              text: cleaned,
+              language: targetLang,
+              rate,
+            }),
+          });
 
-      window.speechSynthesis.speak(utterance);
+          if (speechGenIdRef.current !== genId) return;
+
+          if (resp.ok) {
+            const payload = (await resp.json()) as {
+              ok?: boolean;
+              audioBase64?: string;
+              mimeType?: string;
+              fallbackToBrowser?: boolean;
+            };
+            if (payload.ok && payload.audioBase64) {
+              const binaryStr = atob(payload.audioBase64);
+              const bytes = new Uint8Array(binaryStr.length);
+              for (let i = 0; i < binaryStr.length; i++) {
+                bytes[i] = binaryStr.charCodeAt(i);
+              }
+              const blob = new Blob([bytes], {
+                type: payload.mimeType || 'audio/wav',
+              });
+              const objUrl = URL.createObjectURL(blob);
+              if (speechGenIdRef.current !== genId) {
+                URL.revokeObjectURL(objUrl);
+                return;
+              }
+              audioObjectUrlRef.current = objUrl;
+              const audio = new Audio(objUrl);
+              audio.playbackRate = Math.max(0.8, Math.min(1.4, rate));
+              (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+              audioElRef.current = audio;
+
+              audio.onended = () => {
+                if (speechGenIdRef.current !== genId) return;
+                cleanupAudioElement();
+                setIsSpeaking(false);
+                setSpeakingMessageId(null);
+              };
+              audio.onerror = () => {
+                if (speechGenIdRef.current !== genId) return;
+                cleanupAudioElement();
+                speakWithNaturalBrowserQueue(cleaned, targetLang, genId, messageId);
+              };
+
+              await audio.play();
+              return;
+            }
+          }
+        } catch {
+          if (controller.signal.aborted || speechGenIdRef.current !== genId) {
+            return;
+          }
+        }
+
+        if (speechGenIdRef.current === genId) {
+          speakWithNaturalBrowserQueue(cleaned, targetLang, genId, messageId);
+        }
+      })();
     },
-    [language, rate],
+    [cleanupAudioElement, language, rate, speakWithNaturalBrowserQueue, stopSpeaking],
   );
 
   const stopListening = useCallback(() => {

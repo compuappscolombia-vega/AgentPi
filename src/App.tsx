@@ -705,14 +705,42 @@ export default function App() {
       if (firebaseUser) {
         isSwitchingScopeRef.current = true;
         setIsSwitchingScope(true);
-        setCloudSyncStatus('syncing');
         setCloudSyncError(null);
+        const activateLocalFallbackForFirebaseUser = async () => {
+          const fallbackProfile = restoreProfileFromSnapshot({
+            id: firebaseUser.uid,
+            name:
+              firebaseUser.displayName ||
+              firebaseUser.email?.split('@')[0] ||
+              'Usuario Google',
+            email: firebaseUser.email || `${firebaseUser.uid}@google.local`,
+            photoURL: firebaseUser.photoURL || undefined,
+            preferredTheme:
+              loadLocalConfigPrefs(firebaseUser.uid).theme || DEFAULT_CONFIG.theme,
+            authSource: 'local',
+          });
+          await setActiveUserSessionScope(fallbackProfile.id);
+          await hydrateVaultForScope(
+            fallbackProfile.id,
+            fallbackProfile.preferredTheme,
+          );
+          if (!active) return;
+          setActiveUser(fallbackProfile);
+          setAuthGateReason(null);
+          setAuthGateModalReason(null);
+          setCloudSyncStatus('idle');
+          setCloudSyncError(null);
+          window.dispatchEvent(new CustomEvent('pi:auth-changed'));
+        };
+
         try {
           await setActiveUserSessionScope(firebaseUser.uid);
           const cloudReady = await ensureFirestoreNetworkReady();
           if (!cloudReady) {
-            throw new Error('the client is offline');
+            await activateLocalFallbackForFirebaseUser();
+            return;
           }
+          setCloudSyncStatus('syncing');
           const seedSnap = buildSnapshotRef.current();
           const [cloudResult, localPlainSnap, diskRes] = await Promise.all([
             loadOrCreateCloudWorkspace(firebaseUser, seedSnap),
@@ -842,25 +870,22 @@ export default function App() {
           setCloudSyncStatus('synced');
           await savePlainSnapshot(finalSnap, profile.id);
           window.dispatchEvent(new CustomEvent('pi:auth-changed'));
-        } catch (err) {
+        } catch {
           if (!active) return;
-          setCloudSyncStatus('error');
-          setCloudSyncError(
-            formatCloudErrorMessage(
-              err,
-              'No se pudo sincronizar con Cloud Firestore.',
-            ),
-          );
-          if (firstAuthResolution) {
-            await hydrateLocalAccountsFromDiskIfNeeded();
-            const initialUser = getActiveProfile();
-            setActiveUser(initialUser);
-            await setActiveUserSessionScope(initialUser?.id ?? null);
-            await hydrateVaultForScope(
-              initialUser?.id ?? null,
-              initialUser?.preferredTheme,
-            );
-            window.dispatchEvent(new CustomEvent('pi:auth-changed'));
+          try {
+            await activateLocalFallbackForFirebaseUser();
+          } catch {
+            if (firstAuthResolution) {
+              await hydrateLocalAccountsFromDiskIfNeeded();
+              const initialUser = getActiveProfile();
+              setActiveUser(initialUser);
+              await setActiveUserSessionScope(initialUser?.id ?? null);
+              await hydrateVaultForScope(
+                initialUser?.id ?? null,
+                initialUser?.preferredTheme,
+              );
+              window.dispatchEvent(new CustomEvent('pi:auth-changed'));
+            }
           }
         } finally {
           firstAuthResolution = false;
@@ -1167,9 +1192,247 @@ export default function App() {
     saveLocalBoardroomProjects(scopeId, boardroomProjects);
   }, [boardroomProjects, booting, isSwitchingScope, scopeId]);
 
+  const activateDirectGoogleUser = useCallback(
+    async (googleUser: {
+      id: string;
+      name: string;
+      email: string;
+      photoURL?: string;
+    }) => {
+      isSwitchingScopeRef.current = true;
+      setIsSwitchingScope(true);
+      setCloudSyncError(null);
+      try {
+        if (!booting && !isLocked && activeSessionId) {
+          await savePlainSnapshot(buildSnapshot(), scopeId);
+        }
+        const profile = restoreProfileFromSnapshot({
+          id: googleUser.id,
+          name: googleUser.name,
+          email: googleUser.email,
+          photoURL: googleUser.photoURL,
+          preferredTheme: config.theme,
+          authSource: 'local',
+        });
+        await setActiveUserSessionScope(profile.id);
+        await hydrateVaultForScope(profile.id, profile.preferredTheme);
+        setActiveUser(profile);
+        setCloudSyncStatus('idle');
+        setAuthGateReason(null);
+        setAuthGateModalReason(null);
+        window.dispatchEvent(new CustomEvent('pi:auth-changed'));
+      } finally {
+        isSwitchingScopeRef.current = false;
+        setIsSwitchingScope(false);
+      }
+    },
+    [
+      activeSessionId,
+      booting,
+      buildSnapshot,
+      config.theme,
+      hydrateVaultForScope,
+      isLocked,
+      scopeId,
+    ],
+  );
+
   const handleCloudGoogleLogin = useCallback(
     async (mode: 'popup' | 'redirect' = 'popup') => {
       setCloudSyncError(null);
+      const isDesktop = Boolean(
+        typeof window !== 'undefined' &&
+          window.piDesktop?.isDesktopApp &&
+          window.piDesktop?.openExternalAuth,
+      );
+
+      const waitForDirectGoogleResult = (
+        state: string,
+        popupWindow: Window | null,
+      ) =>
+        new Promise<{
+          id: string;
+          name: string;
+          email: string;
+          photoURL?: string;
+        }>((resolve, reject) => {
+          let settled = false;
+          let closedSince: number | null = null;
+
+          const cleanup = () => {
+            window.removeEventListener('message', onMsg);
+            window.clearInterval(pollTimer);
+            window.clearTimeout(maxTimeout);
+          };
+
+          const finishOk = (user: {
+            id: string;
+            name: string;
+            email: string;
+            photoURL?: string;
+          }) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            try {
+              if (popupWindow && !popupWindow.closed) popupWindow.close();
+            } catch {
+              // ignore cross-window close errors
+            }
+            resolve(user);
+          };
+
+          const finishErr = (message: string) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error(message));
+          };
+
+          const onMsg = (ev: MessageEvent) => {
+            if (ev.origin !== window.location.origin) return;
+            const d = ev.data as {
+              type?: string;
+              ok?: boolean;
+              state?: string;
+              user?: { id: string; name: string; email: string; photoURL?: string };
+              error?: string;
+            };
+            if (!d || d.type !== 'PI_GOOGLE_OAUTH_RESULT') return;
+            if (d.state && d.state !== state) return;
+            if (d.ok && d.user) {
+              finishOk(d.user);
+            } else {
+              finishErr(d.error || 'No se pudo completar el acceso con Google.');
+            }
+          };
+
+          window.addEventListener('message', onMsg);
+
+          const pollTimer = window.setInterval(() => {
+            if (settled) return;
+            void fetch(
+              `/api/auth/google/poll?state=${encodeURIComponent(state)}`,
+              { credentials: 'same-origin' },
+            )
+              .then((r) => r.json())
+              .then(
+                (p: {
+                  ok?: boolean;
+                  status?: string;
+                  user?: {
+                    id: string;
+                    name: string;
+                    email: string;
+                    photoURL?: string;
+                  };
+                  error?: string;
+                }) => {
+                  if (settled) return;
+                  if (p.status === 'success' && p.user) {
+                    finishOk(p.user);
+                    return;
+                  }
+                  if (p.status === 'error' || p.status === 'expired') {
+                    finishErr(
+                      p.error || 'La sesión de Google fue cancelada o expiró.',
+                    );
+                    return;
+                  }
+                  if (popupWindow && popupWindow.closed) {
+                    if (closedSince === null) {
+                      closedSince = Date.now();
+                    } else if (Date.now() - closedSince > 3500) {
+                      finishErr(
+                        'Cerraste la ventana de Google antes de finalizar el acceso.',
+                      );
+                    }
+                  }
+                },
+              )
+              .catch(() => {
+                // ignore transient local polling errors
+              });
+          }, 1200);
+
+          const maxTimeout = window.setTimeout(() => {
+            finishErr(
+              'Tiempo de espera agotado al autenticar con Google. Inténtalo nuevamente.',
+            );
+          }, 150000);
+        });
+
+      // 1. Desktop Electron flow: open system browser directly (works offline from Firestore)
+      if (isDesktop && window.piDesktop?.openExternalAuth) {
+        const startRes = await fetch('/api/auth/google/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ appOrigin: window.location.origin }),
+        });
+        const startData = (await startRes.json()) as {
+          ok?: boolean;
+          authUrl?: string;
+          state?: string;
+          error?: string;
+        };
+        if (!startRes.ok || !startData.ok || !startData.authUrl || !startData.state) {
+          throw new Error(
+            startData.error ||
+              'No se pudo iniciar Google OAuth en la aplicación de escritorio.',
+          );
+        }
+        const openRes = await window.piDesktop.openExternalAuth(startData.authUrl);
+        if (!openRes.ok) {
+          throw new Error(
+            openRes.error || 'No se pudo abrir el navegador externo para Google.',
+          );
+        }
+        const verifiedUser = await waitForDirectGoogleResult(startData.state, null);
+        await activateDirectGoogleUser(verifiedUser);
+        return;
+      }
+
+      // 2. Direct multi-environment Google OAuth popup (works on localhost, 127.0.0.1, preview & web without Firestore)
+      if (mode === 'popup') {
+        try {
+          const startRes = await fetch('/api/auth/google/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ appOrigin: window.location.origin }),
+          });
+          const startData = (await startRes.json()) as {
+            ok?: boolean;
+            authUrl?: string;
+            state?: string;
+            error?: string;
+          };
+          if (startRes.ok && startData.ok && startData.authUrl && startData.state) {
+            const popup = window.open(
+              startData.authUrl,
+              'piagent_google_oauth',
+              'width=520,height=680,menubar=no,toolbar=no,status=no,resizable=yes,scrollbars=yes',
+            );
+            if (popup) {
+              const verifiedUser = await waitForDirectGoogleResult(
+                startData.state,
+                popup,
+              );
+              await activateDirectGoogleUser(verifiedUser);
+              return;
+            }
+          }
+        } catch (directErr) {
+          const msg =
+            directErr instanceof Error ? directErr.message : String(directErr || '');
+          // If the user explicitly closed/cancelled the OAuth window, surface that cleanly
+          if (/cerraste|cancelad|expiró/i.test(msg)) {
+            throw directErr;
+          }
+          // Otherwise fall through gracefully to Firebase Auth fallback
+        }
+      }
+
+      // 3. Firebase Auth secondary fallback (no Firestore dependency in onAuthStateChanged)
       if (mode === 'redirect') {
         await signInWithRedirect(auth, googleProvider);
         return;
@@ -1178,13 +1441,9 @@ export default function App() {
         await signInWithPopup(auth, googleProvider);
       } catch (err) {
         const code = (err as { code?: string })?.code || '';
-        const isDesktop = Boolean(
-          typeof window !== 'undefined' && window.piDesktop?.isDesktopApp,
-        );
         if (
           code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment' ||
-          (isDesktop && code === 'auth/internal-error')
+          code === 'auth/operation-not-supported-in-this-environment'
         ) {
           await signInWithRedirect(auth, googleProvider);
           return;
@@ -1192,7 +1451,7 @@ export default function App() {
         throw new Error(formatGoogleAuthError(err));
       }
     },
-    [],
+    [activateDirectGoogleUser],
   );
 
   const handleForceCloudSync = useCallback(async () => {
@@ -1376,13 +1635,13 @@ export default function App() {
       if (!booting && !isLocked && activeSessionId) {
         await savePlainSnapshot(buildSnapshot(), scopeId);
       }
-      if (activeUser?.authSource === 'cloud') {
-        await signOut(auth);
-        cloudTrackRef.current.uid = null;
-        setCloudSyncStatus('idle');
-      } else {
-        logoutLocalAccount();
+      logoutLocalAccount();
+      if (auth.currentUser) {
+        await signOut(auth).catch(() => {});
       }
+      cloudTrackRef.current.uid = null;
+      setCloudSyncStatus('idle');
+      setCloudSyncError(null);
       clearActiveUserSessionScope();
       await hydrateVaultForScope(null);
       setActiveUser(null);

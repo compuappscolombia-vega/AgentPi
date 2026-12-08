@@ -128,6 +128,45 @@ function getGeminiClient(allowTranslatePlatformFallback = false): GoogleGenAI {
   });
 }
 
+function getGeminiTtsClient(): GoogleGenAI | null {
+  const userKey = resolveUserSecretValue('GEMINI_API_KEY');
+  const apiKey = userKey || (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function buildPcm16MonoWavBuffer(pcmBuffer: Buffer, sampleRate = 24000): Buffer {
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmBuffer.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcmBuffer.length, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
 interface IncomingAttachment {
   name?: string;
   mimeType?: string;
@@ -892,6 +931,146 @@ async function startServer() {
     } catch (err) {
       const formatted = formatGeminiError(err);
       res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/pi/tts', async (req, res) => {
+    try {
+      const { text, language, voiceName } = (req.body || {}) as {
+        text?: string;
+        language?: string;
+        voiceName?: string;
+      };
+
+      const rawText = typeof text === 'string' ? text.trim() : '';
+      if (!rawText) {
+        res.status(400).json({ ok: false, error: 'No se recibió texto para locutar.' });
+        return;
+      }
+
+      const cleanedSpeech = rawText
+        .replace(/```[\s\S]*?```/g, ' bloque de código. ')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/https?:\/\/[^\s]+/gi, ' enlace web ')
+        .replace(/[#*_>~|]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 2200);
+
+      if (!cleanedSpeech) {
+        res.json({ ok: false, fallbackToBrowser: true, reason: 'Texto vacío tras limpiar formato.' });
+        return;
+      }
+
+      const allowedVoices = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
+      const chosenVoice =
+        voiceName && allowedVoices.has(voiceName)
+          ? voiceName
+          : language && language.startsWith('en')
+            ? 'Zephyr'
+            : 'Kore';
+
+      const ttsAi = getGeminiTtsClient();
+      if (ttsAi) {
+        try {
+          const ttsConfig: Record<string, unknown> = {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: chosenVoice,
+                },
+              },
+            },
+            speechMetadata: {
+              style:
+                'Speak with a warm, natural, expressive, human conversational cadence, smooth breathing pauses, and clear natural intonation—never robotic.',
+            },
+          };
+
+          const response = await ttsAi.models.generateContent({
+            model: 'gemini-3.8-flash-lite-tts',
+            contents: [{ parts: [{ text: cleanedSpeech }] }],
+            config: ttsConfig as never,
+          });
+
+          const parts = response.candidates?.[0]?.content?.parts || [];
+          const audioPart = parts.find((p) => p?.inlineData?.data);
+          if (audioPart?.inlineData?.data) {
+            let finalMime = audioPart.inlineData.mimeType || 'audio/wav';
+            let finalB64 = audioPart.inlineData.data;
+            if (/audio\/(l16|pcm)/i.test(finalMime)) {
+              const rateMatch = /rate=(\d+)/i.exec(finalMime);
+              const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+              const wavBuf = buildPcm16MonoWavBuffer(Buffer.from(finalB64, 'base64'), sampleRate);
+              finalMime = 'audio/wav';
+              finalB64 = wavBuf.toString('base64');
+            }
+            res.json({
+              ok: true,
+              provider: 'gemini-tts',
+              voiceName: chosenVoice,
+              mimeType: finalMime,
+              audioBase64: finalB64,
+            });
+            return;
+          }
+        } catch (geminiTtsErr) {
+          console.warn(
+            '[pi-tts] Gemini TTS fallback:',
+            geminiTtsErr instanceof Error ? geminiTtsErr.message : String(geminiTtsErr),
+          );
+        }
+      }
+
+      const openAiKey =
+        resolveUserSecretValue('OPENAI_API_KEY') || (process.env.OPENAI_API_KEY || '').trim();
+      if (openAiKey) {
+        try {
+          const oaRes = await fetch('https://api.openai.com/v1/audio/speech', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${openAiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model: 'tts-1',
+              voice: 'nova',
+              input: cleanedSpeech,
+              response_format: 'mp3',
+            }),
+          });
+          if (oaRes.ok) {
+            const audioBuf = Buffer.from(await oaRes.arrayBuffer());
+            res.json({
+              ok: true,
+              provider: 'openai-tts',
+              voiceName: 'nova',
+              mimeType: 'audio/mpeg',
+              audioBase64: audioBuf.toString('base64'),
+            });
+            return;
+          }
+        } catch (oaErr) {
+          console.warn(
+            '[pi-tts] OpenAI TTS fallback:',
+            oaErr instanceof Error ? oaErr.message : String(oaErr),
+          );
+        }
+      }
+
+      res.json({
+        ok: false,
+        fallbackToBrowser: true,
+        reason: 'Usando motor de voz natural del sistema.',
+      });
+    } catch (err) {
+      res.json({
+        ok: false,
+        fallbackToBrowser: true,
+        reason: err instanceof Error ? err.message : 'TTS neuronal no disponible.',
+      });
     }
   });
 
@@ -4158,16 +4337,25 @@ async function startServer() {
           }),
         };
       } else {
+        const isGptImageModel = /^gpt-image/i.test(model);
+        const gptImageSize =
+          body.aspectRatio === '16:9'
+            ? '1536x1024'
+            : body.aspectRatio === '9:16'
+              ? '1024x1536'
+              : '1024x1024';
         requestPayload = {
           ...(model ? { model } : {}),
           prompt: effectivePrompt,
           ...(kind === 'video'
             ? { aspect_ratio: body.aspectRatio || '16:9', duration: Number(body.durationSec || 5) }
-            : { size: dims.sizeStr, n: 1, response_format: 'b64_json' }),
+            : isGptImageModel
+              ? { size: gptImageSize, n: 1 }
+              : { size: dims.sizeStr, n: 1, response_format: 'b64_json' }),
         };
       }
 
-      const upstreamRes = await outboundRequest(target.url, {
+      let upstreamRes = await outboundRequest(target.url, {
         method: 'POST',
         headers,
         body: JSON.stringify(requestPayload),
@@ -4175,6 +4363,36 @@ async function startServer() {
         proxyUrl: proxyResolved.url,
         proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
       });
+
+      if (!upstreamRes.ok && 'response_format' in requestPayload) {
+        const peekErr = await upstreamRes.text().catch(() => '');
+        if (/unknown parameter.*response_format/i.test(peekErr)) {
+          const { response_format: _ignored, ...retryPayload } = requestPayload;
+          upstreamRes = await outboundRequest(target.url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(retryPayload),
+            signal: controller.signal,
+            proxyUrl: proxyResolved.url,
+            proxyAuthHeader: resolvedHdrs.proxyAuthHeader,
+          });
+        } else {
+          let cleanErr = peekErr;
+          try {
+            const parsedErr = JSON.parse(peekErr) as { error?: string | { message?: string }; detail?: string; message?: string };
+            cleanErr =
+              (typeof parsedErr.error === 'string' ? parsedErr.error : parsedErr.error?.message) ||
+              parsedErr.detail ||
+              parsedErr.message ||
+              peekErr;
+          } catch {
+            // keep raw
+          }
+          throw new Error(
+            cleanErr || `La plataforma respondió con estado ${upstreamRes.status}.`,
+          );
+        }
+      }
 
       const ct = (upstreamRes.contentType || '').toLowerCase();
       if (!upstreamRes.ok) {
@@ -4483,9 +4701,38 @@ async function startServer() {
     );
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 90000);
+    const timer = setTimeout(() => controller.abort(), body.kind === 'video' ? 180_000 : 90_000);
 
     try {
+      type GradioEndpointSpec = {
+        parameters?: Array<{
+          parameter_name?: string;
+          label?: string;
+          parameter_has_default?: boolean;
+          parameter_default?: unknown;
+          type?: { type?: string; enum?: unknown[] };
+        }>;
+        returns?: Array<{
+          label?: string;
+          component?: string;
+        }>;
+      };
+
+      const detectGradioOutputKind = (
+        spec?: GradioEndpointSpec,
+      ): { outputKind: 'video' | 'image' | 'other'; returnComponents: string[] } => {
+        const comps = (spec?.returns || [])
+          .map((r) => (typeof r.component === 'string' ? r.component.trim() : ''))
+          .filter(Boolean);
+        if (comps.some((c) => /video/i.test(c))) {
+          return { outputKind: 'video', returnComponents: comps };
+        }
+        if (comps.some((c) => /image|gallery/i.test(c))) {
+          return { outputKind: 'image', returnComponents: comps };
+        }
+        return { outputKind: 'other', returnComponents: comps };
+      };
+
       const fetchInfo = async () => {
         for (const infoPath of ['/gradio_api/info', '/info']) {
           const r = await fetch(`${target.url}${infoPath}`, {
@@ -4496,18 +4743,7 @@ async function startServer() {
             return {
               prefix: infoPath === '/gradio_api/info' ? '/gradio_api' : '',
               info: (await r.json()) as {
-                named_endpoints?: Record<
-                  string,
-                  {
-                    parameters?: Array<{
-                      parameter_name?: string;
-                      label?: string;
-                      parameter_has_default?: boolean;
-                      parameter_default?: unknown;
-                      type?: { type?: string };
-                    }>;
-                  }
-                >;
+                named_endpoints?: Record<string, GradioEndpointSpec>;
               },
             };
           }
@@ -4523,15 +4759,24 @@ async function startServer() {
           );
         }
         const endpoints = Object.entries(infoResult.info.named_endpoints || {}).map(
-          ([name, spec]) => ({
-            name,
-            parameters: (spec.parameters || []).map((p) => ({
-              name: p.parameter_name || p.label || 'param',
-              type: p.type?.type || 'any',
-              hasDefault: Boolean(p.parameter_has_default),
-              defaultValue: p.parameter_default,
-            })),
-          }),
+          ([name, spec]) => {
+            const { outputKind, returnComponents } = detectGradioOutputKind(spec);
+            return {
+              name,
+              outputKind,
+              returnComponents,
+              parameters: (spec.parameters || []).map((p) => ({
+                name: p.parameter_name || p.label || 'param',
+                label: p.label || p.parameter_name || undefined,
+                type: p.type?.type || 'any',
+                enumValues: Array.isArray(p.type?.enum)
+                  ? p.type!.enum!.map((v) => String(v))
+                  : undefined,
+                hasDefault: Boolean(p.parameter_has_default),
+                defaultValue: p.parameter_default,
+              })),
+            };
+          },
         );
         res.json({
           ok: true,
@@ -4543,12 +4788,46 @@ async function startServer() {
       }
 
       const apiPrefix = infoResult?.prefix ?? '/gradio_api';
-      const namedEntries = Object.entries(infoResult?.info.named_endpoints || {});
-      const chosenName =
-        (body.fnName || '').trim() ||
-        namedEntries.find(([n]) => /infer|generate|predict|txt2/i.test(n))?.[0] ||
-        namedEntries[0]?.[0] ||
-        '/predict';
+      const namedMap = infoResult?.info.named_endpoints || {};
+      const namedEntries = Object.entries(namedMap);
+      const requestedFn = (body.fnName || '').trim();
+      const requestedFnMatches =
+        requestedFn &&
+        (namedEntries.length === 0 ||
+          Boolean(namedMap[requestedFn]) ||
+          Boolean(namedMap[`/${requestedFn.replace(/^\/+/, '')}`]));
+
+      let chosenName = requestedFnMatches ? requestedFn : '';
+      if (!chosenName) {
+        if (body.kind === 'video') {
+          chosenName =
+            namedEntries.find(
+              ([n, spec]) =>
+                detectGradioOutputKind(spec).outputKind === 'video' &&
+                /text_to_video|t2v|video|infer|generate|predict/i.test(n),
+            )?.[0] ||
+            namedEntries.find(([, spec]) => detectGradioOutputKind(spec).outputKind === 'video')?.[0] ||
+            namedEntries.find(([n]) => /text_to_video|t2v|video|infer|generate|predict/i.test(n))?.[0] ||
+            namedEntries[0]?.[0] ||
+            '/predict';
+        } else {
+          chosenName =
+            namedEntries.find(([n]) => /infer|generate|predict|txt2/i.test(n))?.[0] ||
+            namedEntries[0]?.[0] ||
+            '/predict';
+        }
+      }
+      const normalizedChosenKey = chosenName.startsWith('/') ? chosenName : `/${chosenName}`;
+      const chosenSpec = namedMap[chosenName] || namedMap[normalizedChosenKey];
+      if (body.kind === 'video' && chosenSpec) {
+        const outMeta = detectGradioOutputKind(chosenSpec);
+        if (outMeta.outputKind === 'image') {
+          throw new Error(
+            `El Space conectado (${target.url} → ${chosenName}) solo genera imágenes (${outMeta.returnComponents.join(', ') || 'Image'}), no videos. Cambia a un Space de Video en Puente Gradio (ej. LTX-Video Distilled o Wan 2.1).`,
+          );
+        }
+      }
+
       const cleanFn = chosenName.replace(/^\/+/, '');
       const dataArray = Array.isArray(body.inputs) ? body.inputs : [];
 
@@ -4739,60 +5018,118 @@ async function startServer() {
         throw new Error('El Space finalizó sin emitir un resultado multimedia completo.');
       }
 
-      // Find relative /file= or full url inside Gradio response
-      let resolvedFileUrl: string | undefined;
-      const walkGradio = (node: unknown, depth: number) => {
-        if (depth > 6 || resolvedFileUrl || !node) return;
+      // Find relative /file= or full url inside Gradio response, prioritizing video when requested
+      interface GradioCandidate {
+        url: string;
+        isVideo: boolean;
+        isImage: boolean;
+      }
+      const candidates: GradioCandidate[] = [];
+      const urlHasVideoExt = (u: string) => /\.(mp4|webm|mov|m4v|mkv)(?:$|\?|#)/i.test(u);
+      const urlHasImageExt = (u: string) => /\.(png|jpe?g|webp|bmp|avif)(?:$|\?|#)/i.test(u);
+
+      const walkGradio = (node: unknown, depth: number, hintVideo = false, hintImage = false) => {
+        if (depth > 6 || !node) return;
         if (typeof node === 'string') {
+          let resolved: string | null = null;
           if (/^https?:\/\//i.test(node) || node.startsWith('data:')) {
-            resolvedFileUrl = node;
+            resolved = node;
           } else if (node.startsWith('/')) {
-            resolvedFileUrl = `${target.url}${node}`;
+            resolved = `${target.url}${node}`;
+          }
+          if (resolved) {
+            candidates.push({
+              url: resolved,
+              isVideo: hintVideo || urlHasVideoExt(resolved) || resolved.startsWith('data:video/'),
+              isImage: hintImage || urlHasImageExt(resolved) || resolved.startsWith('data:image/'),
+            });
           }
           return;
         }
         if (Array.isArray(node)) {
-          for (const item of node) walkGradio(item, depth + 1);
+          for (const item of node) walkGradio(item, depth + 1, hintVideo, hintImage);
           return;
         }
         if (typeof node === 'object') {
           const rec = node as Record<string, unknown>;
+          const mimeStr = typeof rec.mime_type === 'string' ? rec.mime_type.toLowerCase() : '';
+          const nextVideo = hintVideo || mimeStr.startsWith('video/');
+          const nextImage = hintImage || mimeStr.startsWith('image/');
+
           if (typeof rec.url === 'string' && rec.url) {
-            resolvedFileUrl = rec.url.startsWith('/') ? `${target.url}${rec.url}` : rec.url;
+            const fullUrl = rec.url.startsWith('/') ? `${target.url}${rec.url}` : rec.url;
+            candidates.push({
+              url: fullUrl,
+              isVideo: nextVideo || urlHasVideoExt(fullUrl) || fullUrl.startsWith('data:video/'),
+              isImage: nextImage || urlHasImageExt(fullUrl) || fullUrl.startsWith('data:image/'),
+            });
             return;
           }
           if (typeof rec.path === 'string' && rec.path) {
-            resolvedFileUrl = rec.path.startsWith('http')
+            const fullUrl = rec.path.startsWith('http')
               ? rec.path
               : `${target.url}${apiPrefix}/file=${rec.path.replace(/^\/+/, '')}`;
+            candidates.push({
+              url: fullUrl,
+              isVideo: nextVideo || urlHasVideoExt(fullUrl),
+              isImage: nextImage || urlHasImageExt(fullUrl),
+            });
             return;
           }
           if (rec.video && typeof rec.video === 'object') {
-            walkGradio(rec.video, depth + 1);
-            return;
+            walkGradio(rec.video, depth + 1, true, false);
           }
-          for (const v of Object.values(rec)) walkGradio(v, depth + 1);
+          for (const [k, v] of Object.entries(rec)) {
+            if (k === 'video') continue;
+            const kVideo = nextVideo || /video/i.test(k);
+            const kImage = nextImage || /image|thumb|preview/i.test(k);
+            walkGradio(v, depth + 1, kVideo, kImage);
+          }
         }
       };
 
       walkGradio(completePayload, 0);
+      const resolvedFileUrl =
+        body.kind === 'video'
+          ? (candidates.find((c) => c.isVideo) ||
+              candidates.find((c) => !c.isImage) ||
+              candidates[0])?.url
+          : (candidates.find((c) => !c.isVideo) || candidates[0])?.url;
       if (!resolvedFileUrl) {
         throw new Error('El Space respondió pero no incluyó archivo de imagen o video.');
       }
+
+      const fallbackDownloadKind = urlHasImageExt(resolvedFileUrl)
+        ? 'image'
+        : urlHasVideoExt(resolvedFileUrl)
+          ? 'video'
+          : body.kind || 'image';
 
       const downloaded = await downloadMediaToDataUrl(
         resolvedFileUrl,
         allowLocal,
         null,
         buildMediaAuthHeaders(secret.key, secret.key ? 'bearer' : 'none', {}, false),
-        body.kind || 'image',
+        fallbackDownloadKind,
         controller.signal,
       );
+
+      if (body.kind === 'video' && !downloaded.mimeType.startsWith('video/')) {
+        throw new Error(
+          `El Space de Gradio devolvió una imagen (${downloaded.mimeType}) en lugar de un video. Selecciona un Space de Video real (como LTX-Video Distilled o Wan 2.1) en Puente Gradio.`,
+        );
+      }
+
+      const resolvedKind = downloaded.mimeType.startsWith('video/')
+        ? 'video'
+        : downloaded.mimeType === 'image/gif'
+          ? 'gif'
+          : 'image';
 
       res.json({
         ok: true,
         status: 'completed',
-        kind: downloaded.mimeType.startsWith('video/') ? 'video' : body.kind || 'image',
+        kind: resolvedKind,
         mimeType: downloaded.mimeType,
         dataUrl: downloaded.dataUrl,
         sourceUrl: resolvedFileUrl,
@@ -8797,6 +9134,513 @@ async function startServer() {
     }
 
     res.json(stopManagedLlamaServer());
+  });
+
+  // ============================================================================
+  // Direct Multi-Environment Google Sign-In (Zero Firestore / Cloud Dependency)
+  // ============================================================================
+  interface GoogleAuthVerifiedUser {
+    id: string;
+    name: string;
+    email: string;
+    photoURL?: string;
+    provider: 'google-direct';
+  }
+
+  interface PendingGoogleAuthFlow {
+    state: string;
+    codeVerifier: string;
+    redirectUri: string;
+    clientId: string;
+    clientSecret: string;
+    createdAt: number;
+    expiresAt: number;
+    status: 'pending' | 'success' | 'error';
+    user?: GoogleAuthVerifiedUser;
+    error?: string;
+  }
+
+  const pendingGoogleAuthFlows = new Map<string, PendingGoogleAuthFlow>();
+
+  function getBundledGoogleOAuthClientId(): string {
+    const candidates = [
+      path.resolve(__dirname, 'firebase-applet-config.json'),
+      path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    ];
+    for (const filePath of candidates) {
+      try {
+        if (fs.existsSync(filePath)) {
+          const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+            oAuthClientId?: string;
+          };
+          if (typeof parsed.oAuthClientId === 'string' && parsed.oAuthClientId.trim()) {
+            return parsed.oAuthClientId.trim();
+          }
+        }
+      } catch {
+        // ignore malformed config
+      }
+    }
+    return '';
+  }
+
+  function resolveGoogleOAuthConfig(req: express.Request, appOrigin?: string): {
+    clientId: string;
+    clientSecret: string;
+    redirectUri: string;
+    isDesktopApp: boolean;
+  } {
+    const clientId =
+      resolveUserSecretValue('GOOGLE_CLIENT_ID') ||
+      (process.env.GOOGLE_CLIENT_ID || '').trim() ||
+      getBundledGoogleOAuthClientId();
+    const clientSecret =
+      resolveUserSecretValue('GOOGLE_CLIENT_SECRET') ||
+      (process.env.GOOGLE_CLIENT_SECRET || '').trim();
+    const isDesktopApp = process.env.PIAGENT_DESKTOP_APP === '1';
+
+    let redirectOrigin = '';
+    const envAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (!isDesktopApp && envAppUrl && !isRequestLocal(req)) {
+      redirectOrigin = envAppUrl;
+    } else if (appOrigin) {
+      try {
+        const u = new URL(appOrigin.trim());
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          redirectOrigin = u.origin;
+        }
+      } catch {
+        // ignore invalid origin
+      }
+    }
+    if (!redirectOrigin) {
+      if (isDesktopApp) {
+        redirectOrigin = `http://localhost:${PORT}`;
+      } else if (envAppUrl) {
+        redirectOrigin = envAppUrl;
+      } else {
+        const proto =
+          (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() ||
+          req.protocol ||
+          'http';
+        const host =
+          (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim() ||
+          req.get('host') ||
+          `localhost:${PORT}`;
+        redirectOrigin = `${proto}://${host}`;
+      }
+    }
+
+    return {
+      clientId,
+      clientSecret,
+      redirectUri: `${redirectOrigin}/api/auth/google/callback`,
+      isDesktopApp,
+    };
+  }
+
+  function pruneExpiredGoogleAuthFlows() {
+    const now = Date.now();
+    for (const [k, v] of pendingGoogleAuthFlows.entries()) {
+      if (v.expiresAt < now) {
+        pendingGoogleAuthFlows.delete(k);
+      }
+    }
+  }
+
+  async function verifyGoogleTokenWithGoogleServers(params: {
+    idToken?: string;
+    accessToken?: string;
+    expectedClientIds: string[];
+  }): Promise<GoogleAuthVerifiedUser> {
+    let sub = '';
+    let email = '';
+    let emailVerified = false;
+    let name = '';
+    let picture = '';
+
+    if (params.idToken) {
+      const infoRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(params.idToken)}`,
+      );
+      if (!infoRes.ok) {
+        throw new Error('Token de Google inválido o expirado.');
+      }
+      const info = (await infoRes.json()) as {
+        aud?: string;
+        sub?: string;
+        email?: string;
+        email_verified?: string | boolean;
+        name?: string;
+        picture?: string;
+      };
+      if (
+        params.expectedClientIds.length > 0 &&
+        info.aud &&
+        !params.expectedClientIds.includes(info.aud)
+      ) {
+        throw new Error('El token de Google no corresponde al Client ID configurado.');
+      }
+      sub = (info.sub || '').trim();
+      email = (info.email || '').trim().toLowerCase();
+      emailVerified = info.email_verified === true || info.email_verified === 'true';
+      name = (info.name || '').trim();
+      picture = (info.picture || '').trim();
+    } else if (params.accessToken) {
+      const tokenCheckRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(params.accessToken)}`,
+      );
+      if (tokenCheckRes.ok) {
+        const tc = (await tokenCheckRes.json()) as { aud?: string };
+        if (
+          params.expectedClientIds.length > 0 &&
+          tc.aud &&
+          !params.expectedClientIds.includes(tc.aud)
+        ) {
+          throw new Error('El access_token de Google no corresponde a esta aplicación.');
+        }
+      }
+      const uiRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${params.accessToken}` },
+      });
+      if (!uiRes.ok) {
+        throw new Error('No se pudo verificar el perfil de Google.');
+      }
+      const ui = (await uiRes.json()) as {
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+        picture?: string;
+      };
+      sub = (ui.sub || '').trim();
+      email = (ui.email || '').trim().toLowerCase();
+      emailVerified = ui.email_verified !== false;
+      name = (ui.name || '').trim();
+      picture = (ui.picture || '').trim();
+    } else {
+      throw new Error('Falta idToken o accessToken para verificar con Google.');
+    }
+
+    if (!sub || !email || !emailVerified) {
+      throw new Error('La cuenta de Google no tiene un correo verificado.');
+    }
+
+    return {
+      id: `google_${sub}`,
+      name: name || email.split('@')[0],
+      email,
+      ...(picture ? { photoURL: picture } : {}),
+      provider: 'google-direct',
+    };
+  }
+
+  app.get('/api/auth/google/status', (req, res) => {
+    const appOrigin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
+    const cfg = resolveGoogleOAuthConfig(req, appOrigin);
+    res.json({
+      ok: true,
+      configured: Boolean(cfg.clientId),
+      clientId: cfg.clientId,
+      hasClientSecret: Boolean(cfg.clientSecret),
+      redirectUri: cfg.redirectUri,
+      isDesktopApp: cfg.isDesktopApp,
+    });
+  });
+
+  app.post('/api/auth/google/start', (req, res) => {
+    pruneExpiredGoogleAuthFlows();
+    const body = (req.body || {}) as { appOrigin?: string; preferTokenFlow?: boolean };
+    const cfg = resolveGoogleOAuthConfig(req, body.appOrigin);
+    if (!cfg.clientId) {
+      res.status(400).json({
+        ok: false,
+        error: 'Falta GOOGLE_CLIENT_ID en .env o en Configuración → Llaves y Bóveda.',
+      });
+      return;
+    }
+
+    const state = crypto.randomBytes(24).toString('base64url');
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto
+      .createHash('sha256')
+      .update(codeVerifier)
+      .digest('base64url');
+
+    const useCodeFlow = Boolean(cfg.clientSecret) && !body.preferTokenFlow;
+
+    pendingGoogleAuthFlows.set(state, {
+      state,
+      codeVerifier,
+      redirectUri: cfg.redirectUri,
+      clientId: cfg.clientId,
+      clientSecret: cfg.clientSecret,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      status: 'pending',
+    });
+
+    const params = new URLSearchParams({
+      client_id: cfg.clientId,
+      redirect_uri: cfg.redirectUri,
+      response_type: useCodeFlow ? 'code' : 'token',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+      include_granted_scopes: 'true',
+    });
+    if (useCodeFlow) {
+      params.set('code_challenge', codeChallenge);
+      params.set('code_challenge_method', 'S256');
+      params.set('access_type', 'offline');
+    }
+
+    res.json({
+      ok: true,
+      authUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      state,
+      redirectUri: cfg.redirectUri,
+      flowMode: useCodeFlow ? 'code' : 'token',
+      clientId: cfg.clientId,
+      hasClientSecret: Boolean(cfg.clientSecret),
+      isDesktopApp: cfg.isDesktopApp,
+    });
+  });
+
+  app.post('/api/auth/google/verify-token', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        idToken?: string;
+        accessToken?: string;
+        state?: string;
+      };
+      const cfg = resolveGoogleOAuthConfig(req);
+      const bundledId = getBundledGoogleOAuthClientId();
+      const expectedIds = Array.from(new Set([cfg.clientId, bundledId].filter(Boolean)));
+
+      const user = await verifyGoogleTokenWithGoogleServers({
+        idToken: typeof body.idToken === 'string' ? body.idToken.trim() : undefined,
+        accessToken: typeof body.accessToken === 'string' ? body.accessToken.trim() : undefined,
+        expectedClientIds: expectedIds,
+      });
+
+      if (typeof body.state === 'string' && body.state.trim()) {
+        const flow = pendingGoogleAuthFlows.get(body.state.trim());
+        if (flow && flow.expiresAt >= Date.now()) {
+          flow.status = 'success';
+          flow.user = user;
+        }
+      }
+
+      res.json({ ok: true, user });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo verificar la sesión de Google.',
+      });
+    }
+  });
+
+  app.get('/api/auth/google/poll', (req, res) => {
+    pruneExpiredGoogleAuthFlows();
+    const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+    if (!state) {
+      res.status(400).json({ ok: false, error: 'Falta parámetro state.' });
+      return;
+    }
+    const flow = pendingGoogleAuthFlows.get(state);
+    if (!flow) {
+      res.json({ ok: false, status: 'expired', error: 'La sesión OAuth expiró o no existe.' });
+      return;
+    }
+    if (flow.status === 'pending') {
+      res.json({ ok: true, status: 'pending' });
+      return;
+    }
+    pendingGoogleAuthFlows.delete(state);
+    if (flow.status === 'error') {
+      res.json({ ok: false, status: 'error', error: flow.error || 'Error en Google OAuth.' });
+      return;
+    }
+    res.json({ ok: true, status: 'success', user: flow.user });
+  });
+
+  app.get(['/api/auth/google/callback', '/api/auth/google/callback/'], async (req, res) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
+    const oauthErrDesc =
+      typeof req.query.error_description === 'string' ? req.query.error_description : '';
+
+    const renderCallbackHtml = (payload: {
+      ok: boolean;
+      state?: string;
+      user?: GoogleAuthVerifiedUser;
+      error?: string;
+      needsHashExtraction?: boolean;
+    }) => {
+      const serialized = JSON.stringify({
+        type: 'PI_GOOGLE_OAUTH_RESULT',
+        ok: payload.ok,
+        state: payload.state || state,
+        user: payload.user,
+        error: payload.error,
+      }).replace(/</g, '\\u003c');
+
+      const heading = payload.needsHashExtraction
+        ? 'Completando acceso con Google...'
+        : payload.ok
+          ? `Sesión verificada: ${escapeHtmlText(payload.user?.name || payload.user?.email || 'Google')}`
+          : 'No se pudo completar el acceso con Google';
+      const sub = payload.needsHashExtraction
+        ? 'Validando credenciales seguras con el servidor local de PiAgent...'
+        : payload.ok
+          ? 'Ya puedes regresar a la ventana principal de PiAgent.'
+          : escapeHtmlText(payload.error || 'Error de autenticación.');
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(`<!doctype html>
+<html lang="es">
+  <head><meta charset="utf-8" /><title>Google Login · PiAgent</title></head>
+  <body style="font-family:system-ui,-apple-system,sans-serif;padding:28px;background:#0b1220;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:85vh;margin:0;">
+    <div style="max-width:440px;background:#111c33;border:1px solid #22d3ee55;border-radius:16px;padding:24px;box-shadow:0 12px 32px rgba(0,0,0,0.4);">
+      <h2 id="title" style="margin:0 0 8px 0;font-size:18px;color:#38bdf8;">${heading}</h2>
+      <p id="desc" style="margin:0;font-size:13px;line-height:1.5;color:#cbd5e1;">${sub}</p>
+    </div>
+    <script>
+      (function() {
+        var initialMsg = ${serialized};
+        var needsHash = ${payload.needsHashExtraction ? 'true' : 'false'};
+        function finish(msg) {
+          try {
+            if (window.opener && typeof window.opener.postMessage === 'function') {
+              window.opener.postMessage(msg, window.location.origin);
+            }
+          } catch (e) {}
+          if (msg.ok) {
+            setTimeout(function() { try { window.close(); } catch (e) {} }, 900);
+          }
+        }
+        if (!needsHash) {
+          finish(initialMsg);
+          return;
+        }
+        var hash = (window.location.hash || '').replace(/^#/, '');
+        var hp = new URLSearchParams(hash);
+        var accessToken = hp.get('access_token') || '';
+        var hashState = hp.get('state') || initialMsg.state || '';
+        var hashErr = hp.get('error') || '';
+        if (hashErr) {
+          document.getElementById('title').textContent = 'Acceso cancelado';
+          document.getElementById('desc').textContent = hashErr;
+          finish({ type: 'PI_GOOGLE_OAUTH_RESULT', ok: false, state: hashState, error: hashErr });
+          return;
+        }
+        if (!accessToken) {
+          document.getElementById('title').textContent = 'Sesión incompleta';
+          document.getElementById('desc').textContent = 'Google no devolvió token ni código de autorización.';
+          finish({ type: 'PI_GOOGLE_OAUTH_RESULT', ok: false, state: hashState, error: 'Google no devolvió token de acceso.' });
+          return;
+        }
+        fetch('/api/auth/google/verify-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accessToken: accessToken, state: hashState })
+        })
+          .then(function(r) { return r.json(); })
+          .then(function(data) {
+            if (data && data.ok && data.user) {
+              document.getElementById('title').textContent = 'Sesión verificada: ' + (data.user.name || data.user.email);
+              document.getElementById('desc').textContent = 'Listo. Puedes cerrar esta pestaña y volver a PiAgent.';
+              finish({ type: 'PI_GOOGLE_OAUTH_RESULT', ok: true, state: hashState, user: data.user });
+            } else {
+              var errText = (data && data.error) || 'No se pudo verificar el token con Google.';
+              document.getElementById('title').textContent = 'Error verificando Google';
+              document.getElementById('desc').textContent = errText;
+              finish({ type: 'PI_GOOGLE_OAUTH_RESULT', ok: false, state: hashState, error: errText });
+            }
+          })
+          .catch(function() {
+            document.getElementById('title').textContent = 'Error de conexión';
+            document.getElementById('desc').textContent = 'No se pudo contactar el servidor local de PiAgent.';
+            finish({ type: 'PI_GOOGLE_OAUTH_RESULT', ok: false, state: hashState, error: 'Error verificando sesión de Google.' });
+          });
+      })();
+    </script>
+  </body>
+</html>`);
+    };
+
+    if (oauthErr) {
+      const errMsg = oauthErrDesc ? `${oauthErr}: ${oauthErrDesc}` : oauthErr;
+      if (state && pendingGoogleAuthFlows.has(state)) {
+        const flow = pendingGoogleAuthFlows.get(state)!;
+        flow.status = 'error';
+        flow.error = errMsg;
+      }
+      renderCallbackHtml({ ok: false, error: errMsg });
+      return;
+    }
+
+    if (!code) {
+      renderCallbackHtml({ ok: false, needsHashExtraction: true });
+      return;
+    }
+
+    const flow = state ? pendingGoogleAuthFlows.get(state) : undefined;
+    if (!flow || flow.expiresAt < Date.now()) {
+      renderCallbackHtml({
+        ok: false,
+        error: 'Sesión OAuth expirada o inválida. Intenta iniciar sesión nuevamente.',
+      });
+      return;
+    }
+
+    try {
+      const form = new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: flow.clientId,
+        client_secret: flow.clientSecret,
+        redirect_uri: flow.redirectUri,
+        code_verifier: flow.codeVerifier,
+      });
+
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      });
+      if (!tokenRes.ok) {
+        const errBody = await tokenRes.text().catch(() => '');
+        throw new Error(
+          `Google rechazó el intercambio de código (${tokenRes.status}). ${errBody.slice(0, 160)}`,
+        );
+      }
+
+      const tokenJson = (await tokenRes.json()) as {
+        id_token?: string;
+        access_token?: string;
+      };
+      const user = await verifyGoogleTokenWithGoogleServers({
+        idToken: tokenJson.id_token,
+        accessToken: tokenJson.access_token,
+        expectedClientIds: [flow.clientId],
+      });
+
+      flow.status = 'success';
+      flow.user = user;
+      renderCallbackHtml({ ok: true, state, user });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Error completando Google OAuth.';
+      flow.status = 'error';
+      flow.error = msg;
+      renderCallbackHtml({ ok: false, state, error: msg });
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {

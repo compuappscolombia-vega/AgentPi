@@ -27,23 +27,27 @@
 }
 
 /* ============================================================================
-   9 Ergonomic Themes + Unified Gradient Neon Tokens
-   (Claro, Oscuro, Plata Mate, Papel Cálido, Bosque Sereno, Ártico Nord,
-    Glaciar Menta, Aurora Nocturna, Crepúsculo Amatista)
+   13 Distinctive Gradient Themes + Living Pulsing Neon System (Zero Blinding White)
    ============================================================================ */
 
-/* Theme 1: Claro (Default Light) */
+/* Theme 1: Claro (Soft Pearl Slate — zero pure #ffffff glare) */
 :root {
-  --pi-surface-bg: #f8fafc;
-  --pi-card-bg: #ffffff;
-  --pi-subtle-bg: #ffffff;
-  --pi-field-bg: #ffffff;
-  --pi-active-tint: #eff6ff;
-  --pi-neon-1: #06b6d4;
-  --pi-neon-2: #2563eb;
-  --pi-neon-3: #10b981;
-  --pi-neon-glow-1: rgba(37, 99, 235, 0.34);
-  --pi-neon-glow-2: rgba(6, 182, 212, 0.26);
+  --color-slate-50: #e5eaf1;
+  --color-slate-100: #d8e0eb;
+  --color-slate-200: #c3cede;
+  --color-slate-300: #a6b4c8;
+  --pi-surface-bg: #e2e8f0;
+  --pi-card-bg: #edf1f7;
+  --pi-subtle-bg: #e6ecf4;
+  --pi-field-bg: #eef2f7;
+  --pi-active-tint: #dbeafe;
+  --pi-canvas-grad: linear-gradient(145deg, #e7ecf3 0%, #dbe3ee 52%, #cfd9e7 100%);
+  --pi-card-grad: linear-gradient(155deg, #f0f4f9 0%, #e5ebf3 100%);
+  --pi-neon-1: #0284c7;
+  --pi-neon-2: #6366f1;
+  --pi-neon-3: #06b6d4;
+  --pi-neon-glow-1: rgba(2, 132, 199, 0.42);
+  --pi-neon-glow-2: rgba(99, 102, 241, 0.30);
   --pi-neon-grad: linear-gradient(
     125deg,
     var(--pi-neon-1),
@@ -51,38 +55,61 @@
     var(--pi-neon-3),
     var(--pi-neon-1)
   );
-  --pi-btn-bg: #0f172a;
-  --pi-btn-hover: #1e293b;
-  --pi-btn-text: #ffffff;
-  --pi-btn-border: transparent;
+  --pi-btn-bg: linear-gradient(135deg, #0284c7 0%, #4338ca 100%);
+  --pi-btn-hover: linear-gradient(135deg, #0ea5e9 0%, #4f46e5 100%);
+  --pi-btn-text: #f8fafc;
+  --pi-btn-border: rgba(2, 132, 199, 0.45);
   --pi-btn-radius: 0.5rem;
-  --pi-btn-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
-  --pi-btn-sec-bg: #ffffff;
-  --pi-btn-sec-hover: #f1f5f9;
-  --pi-btn-sec-text: #334155;
-  --pi-btn-sec-border: #cbd5e1;
+  --pi-btn-shadow: 0 3px 10px -2px rgba(2, 132, 199, 0.32);
+  --pi-btn-sec-bg: #e9eef5;
+  --pi-btn-sec-hover: #dde5f0;
+  --pi-btn-sec-text: #1e293b;
+  --pi-btn-sec-border: #b8c4d6;
   color-scheme: light;
 }
 
-/* Theme 2: Oscuro (Default Dark) */
+html[data-theme="light"] body,
+html[data-theme="light"] .bg-slate-50,
+html[data-theme="light"] .bg-slate-50\/40,
+html[data-theme="light"] .bg-slate-50\/50,
+html[data-theme="light"] .bg-slate-50\/60,
+html[data-theme="light"] .bg-slate-50\/70,
+html[data-theme="light"] .bg-slate-50\/80,
+html[data-theme="light"] .bg-slate-100 {
+  background-color: var(--pi-surface-bg);
+  background-image: var(--pi-canvas-grad);
+}
+
+html[data-theme="light"] .bg-white,
+html[data-theme="light"] .bg-white\/95,
+html[data-theme="light"] .bg-white\/90,
+html[data-theme="light"] .bg-white\/80 {
+  background-color: var(--pi-card-bg);
+  background-image: var(--pi-card-grad);
+}
+
+/* Theme 2: Oscuro (Deep Carbon Void + Electric Cyan/Mint Neon) */
 .dark,
 html[data-theme="dark"].dark {
-  --pi-surface-bg: #020617;
-  --pi-card-bg: #0f172a;
-  --pi-subtle-bg: #0f172a;
-  --pi-field-bg: #080f20;
-  --pi-active-tint: #0c233a;
+  --pi-surface-bg: #070b12;
+  --pi-card-bg: #101826;
+  --pi-subtle-bg: #121c2d;
+  --pi-field-bg: #0a101b;
+  --pi-active-tint: #0d2638;
+  --pi-canvas-grad: radial-gradient(circle at 12% 10%, rgba(34, 211, 238, 0.08), transparent 45%),
+    linear-gradient(150deg, #06090f 0%, #0b1220 60%, #09131d 100%);
+  --pi-card-grad: linear-gradient(160deg, #111a2b 0%, #0c1422 100%);
   --pi-neon-1: #22d3ee;
   --pi-neon-2: #3b82f6;
   --pi-neon-3: #34d399;
-  --pi-neon-glow-1: rgba(34, 211, 238, 0.38);
-  --pi-neon-glow-2: rgba(59, 130, 246, 0.28);
-  --pi-btn-bg: linear-gradient(135deg, #2563eb, #0284c7);
-  --pi-btn-hover: linear-gradient(135deg, #3b82f6, #06b6d4);
-  --pi-btn-text: #ffffff;
-  --pi-btn-border: rgba(34, 211, 238, 0.45);
+  --pi-neon-glow-1: rgba(34, 211, 238, 0.46);
+  --pi-neon-glow-2: rgba(52, 211, 153, 0.34);
+  --pi-btn-bg: linear-gradient(135deg, #0284c7, #0d9488);
+  --pi-btn-hover: linear-gradient(135deg, #06b6d4, #10b981);
+  --pi-btn-text: #f8fafc;
+  --pi-btn-border: rgba(34, 211, 238, 0.55);
   --pi-btn-radius: 0.5rem;
-  --pi-btn-shadow: 0 4px 14px -4px rgba(34, 211, 238, 0.35);
+  --pi-btn-shadow: 0 4px 16px -3px rgba(34, 211, 238, 0.42);
   --pi-btn-sec-bg: #0f172a;
   --pi-btn-sec-hover: #1e293b;
   --pi-btn-sec-text: #e2e8f0;
@@ -90,465 +117,518 @@ html[data-theme="dark"].dark {
   color-scheme: dark;
 }
 
-/* Theme 2B: Plata Mate (Opaque off-white -> rat-gray -> metallic silver light theme) */
+/* Theme 3: Plata Mate (Brushed Aluminum Smoke + Steel-Violet Neon) */
 html[data-theme="silver"] {
-  --color-slate-50: #e1e5eb;
-  --color-slate-100: #d3d8e0;
-  --color-slate-200: #bcc3cf;
-  --color-slate-300: #a3acb9;
-  --color-slate-400: #6b7585;
-  --color-slate-500: #525c6c;
-  --color-slate-600: #3d4654;
-  --color-slate-700: #2b3340;
-  --color-slate-800: #1e242e;
-  --color-slate-900: #151a23;
-  --color-slate-950: #0e1218;
+  --color-slate-50: #d8dee7;
+  --color-slate-100: #cbd2dc;
+  --color-slate-200: #b4becb;
+  --color-slate-300: #99a5b6;
+  --color-slate-400: #616d7e;
+  --color-slate-500: #495466;
+  --color-slate-600: #36404f;
+  --color-slate-700: #252e3b;
+  --color-slate-800: #1a212b;
+  --color-slate-900: #11161f;
+  --color-slate-950: #0a0e14;
   --color-blue-600: #0284c7;
   --color-blue-700: #0369a1;
-  --color-blue-50: #d3e2ef;
+  --color-blue-50: #cfdceb;
 
-  --pi-surface-bg: #d9dee6;
-  --pi-card-bg: #e3e7ee;
-  --pi-subtle-bg: #dce1e9;
-  --pi-field-bg: #e8ecf1;
-  --pi-active-tint: #cbd6e4;
-  --pi-silver-canvas-grad: linear-gradient(145deg, #e7eaef 0%, #d2d7df 52%, #bec5d1 100%);
-  --pi-silver-card-grad: linear-gradient(155deg, #eceff3 0%, #dce1e8 56%, #cdd4de 100%);
-  --pi-silver-subtle-grad: linear-gradient(155deg, #e5e9ef 0%, #d4dae3 58%, #c5ccd8 100%);
-  --pi-neon-1: #64748b;
-  --pi-neon-2: #0284c7;
-  --pi-neon-3: #94a3b8;
-  --pi-neon-glow-1: rgba(2, 132, 199, 0.30);
-  --pi-neon-glow-2: rgba(100, 116, 139, 0.28);
+  --pi-surface-bg: #ccd3dd;
+  --pi-card-bg: #dde2ea;
+  --pi-subtle-bg: #d4dae4;
+  --pi-field-bg: #e3e7ee;
+  --pi-active-tint: #c5d2e4;
+  --pi-canvas-grad: linear-gradient(145deg, #dce1e8 0%, #c8d0dc 52%, #b6bfce 100%);
+  --pi-card-grad: linear-gradient(155deg, #e5e9f0 0%, #d4dbe5 56%, #c6cedb 100%);
+  --pi-neon-1: #0ea5e9;
+  --pi-neon-2: #8b5cf6;
+  --pi-neon-3: #64748b;
+  --pi-neon-glow-1: rgba(139, 92, 246, 0.36);
+  --pi-neon-glow-2: rgba(14, 165, 233, 0.34);
   color-scheme: light;
 }
 
 html[data-theme="silver"] body,
 html[data-theme="silver"] .bg-slate-50,
+html[data-theme="silver"] .bg-slate-50\/40,
 html[data-theme="silver"] .bg-slate-50\/50,
 html[data-theme="silver"] .bg-slate-50\/60,
 html[data-theme="silver"] .bg-slate-50\/70,
 html[data-theme="silver"] .bg-slate-50\/80,
 html[data-theme="silver"] .bg-slate-100 {
-  background-color: #d6dce4;
-  background-image: var(--pi-silver-canvas-grad);
+  background-color: var(--pi-surface-bg);
+  background-image: var(--pi-canvas-grad);
 }
 
 html[data-theme="silver"] .bg-white,
 html[data-theme="silver"] .bg-white\/95,
 html[data-theme="silver"] .bg-white\/90,
 html[data-theme="silver"] .bg-white\/80 {
-  background-color: #dfe4ec;
-  background-image: var(--pi-silver-card-grad);
+  background-color: var(--pi-card-bg);
+  background-image: var(--pi-card-grad);
 }
 
-html[data-theme="silver"] .pi-neon-card {
-  background-image:
-    var(--pi-silver-card-grad),
-    var(--pi-neon-grad);
-}
-
-html[data-theme="silver"] .pi-neon-surface {
-  background-image:
-    var(--pi-silver-canvas-grad),
-    var(--pi-neon-grad);
-}
-
-html[data-theme="silver"] .pi-neon-subtle {
-  background-image:
-    var(--pi-silver-subtle-grad),
-    var(--pi-neon-grad);
-}
-
-/* Theme 3: Papel Cálido (Sepia low-glare reading paper, light-base) */
+/* Theme 4: Papel Cálido (Tuscan Parchment — warm sepia, zero white flash) */
 html[data-theme="paper"] {
-  --color-slate-50: #f6f1e7;
-  --color-slate-100: #eee6d7;
-  --color-slate-200: #dfd5c2;
-  --color-slate-300: #cbbda5;
-  --color-slate-400: #8a7b66;
-  --color-slate-500: #6f614f;
-  --color-slate-600: #564a3b;
-  --color-slate-700: #41372b;
-  --color-slate-800: #2f271e;
-  --color-slate-900: #231d16;
-  --color-slate-950: #1a1510;
+  --color-slate-50: #ede3d1;
+  --color-slate-100: #e3d6c0;
+  --color-slate-200: #d1c1a7;
+  --color-slate-300: #bba788;
+  --color-slate-400: #7f6d55;
+  --color-slate-500: #64543f;
+  --color-slate-600: #4c3f2e;
+  --color-slate-700: #382e21;
+  --color-slate-800: #271f15;
+  --color-slate-900: #1c160f;
+  --color-slate-950: #120e09;
   --color-blue-600: #b45309;
   --color-blue-700: #92400e;
-  --color-blue-50: #fef3c7;
+  --color-blue-50: #f3dfc1;
 
-  --pi-surface-bg: #f6f1e7;
-  --pi-card-bg: #fcf9f2;
-  --pi-subtle-bg: #fcf9f2;
-  --pi-field-bg: #fcf9f2;
-  --pi-active-tint: #fef3c7;
-  --pi-neon-1: #f59e0b;
+  --pi-surface-bg: #e9dfc9;
+  --pi-card-bg: #f1e9d7;
+  --pi-subtle-bg: #ebe1cc;
+  --pi-field-bg: #f3ecdd;
+  --pi-active-tint: #f2dcba;
+  --pi-canvas-grad: linear-gradient(145deg, #efe6d4 0%, #e4d7be 55%, #d9c9ac 100%);
+  --pi-card-grad: linear-gradient(155deg, #f4ede0 0%, #e9dec7 100%);
+  --pi-neon-1: #d97706;
   --pi-neon-2: #0d9488;
   --pi-neon-3: #ea580c;
-  --pi-neon-glow-1: rgba(217, 119, 6, 0.32);
-  --pi-neon-glow-2: rgba(13, 148, 136, 0.24);
+  --pi-neon-glow-1: rgba(217, 119, 6, 0.38);
+  --pi-neon-glow-2: rgba(13, 148, 136, 0.28);
   color-scheme: light;
 }
 
-html[data-theme="paper"] .bg-white {
-  background-color: #fcf9f2;
+html[data-theme="paper"] body,
+html[data-theme="paper"] .bg-slate-50,
+html[data-theme="paper"] .bg-slate-50\/40,
+html[data-theme="paper"] .bg-slate-50\/50,
+html[data-theme="paper"] .bg-slate-50\/60,
+html[data-theme="paper"] .bg-slate-50\/70,
+html[data-theme="paper"] .bg-slate-100 {
+  background-color: var(--pi-surface-bg);
+  background-image: var(--pi-canvas-grad);
 }
 
+html[data-theme="paper"] .bg-white,
+html[data-theme="paper"] .bg-white\/95,
 html[data-theme="paper"] .bg-white\/90,
-html[data-theme="paper"] .bg-white\/95 {
-  background-color: rgba(252, 249, 242, 0.94);
-}
-
 html[data-theme="paper"] .bg-white\/80 {
-  background-color: rgba(252, 249, 242, 0.85);
+  background-color: var(--pi-card-bg);
+  background-image: var(--pi-card-grad);
 }
 
-/* Theme 4: Bosque Sereno (Botanical sage night, low-fatigue dark-base) */
+/* Theme 5: Bosque Sereno (Bioluminescent Moss Night + Emerald-Lime Neon) */
 html[data-theme="sage"].dark {
-  --color-slate-950: #0c1512;
-  --color-slate-900: #13201b;
-  --color-slate-800: #21342c;
-  --color-slate-700: #2e473d;
-  --color-slate-600: #4a6b5d;
-  --color-slate-500: #789487;
-  --color-slate-400: #9bb5a8;
-  --color-slate-300: #c3d7cd;
-  --color-slate-200: #dce9e2;
-  --color-slate-100: #edf5f0;
-  --color-slate-50: #f5faf7;
-  --color-blue-600: #0f766e;
-  --color-blue-500: #14b8a6;
-  --color-cyan-400: #34d399;
-  --color-cyan-300: #6ee7b7;
+  --color-slate-950: #081711;
+  --color-slate-900: #10261c;
+  --color-slate-800: #1c3c2d;
+  --color-slate-700: #29523f;
+  --color-slate-600: #44745d;
+  --color-slate-500: #729c88;
+  --color-slate-400: #97bfab;
+  --color-slate-300: #c2ded0;
+  --color-slate-200: #dceee5;
+  --color-slate-100: #edf7f2;
+  --color-slate-50: #f4faf7;
+  --color-blue-600: #059669;
+  --color-blue-500: #10b981;
+  --color-cyan-400: #4ade80;
+  --color-cyan-300: #bef264;
 
-  --pi-surface-bg: #0c1512;
-  --pi-card-bg: #13201b;
-  --pi-subtle-bg: #13201b;
-  --pi-field-bg: #0e1915;
-  --pi-active-tint: #153127;
+  --pi-surface-bg: #081711;
+  --pi-card-bg: #10261c;
+  --pi-subtle-bg: #122c20;
+  --pi-field-bg: #0b1d15;
+  --pi-active-tint: #133626;
+  --pi-canvas-grad: radial-gradient(circle at 80% 15%, rgba(163, 230, 53, 0.08), transparent 45%),
+    linear-gradient(155deg, #07140f 0%, #0c2017 60%, #091b16 100%);
+  --pi-card-grad: linear-gradient(155deg, #122b20 0%, #0c1f17 100%);
   --pi-neon-1: #10b981;
-  --pi-neon-2: #06b6d4;
-  --pi-neon-3: #84cc16;
-  --pi-neon-glow-1: rgba(16, 185, 129, 0.36);
-  --pi-neon-glow-2: rgba(52, 211, 153, 0.25);
+  --pi-neon-2: #a3e635;
+  --pi-neon-3: #14b8a6;
+  --pi-neon-glow-1: rgba(16, 185, 129, 0.45);
+  --pi-neon-glow-2: rgba(163, 230, 53, 0.34);
   color-scheme: dark;
 }
 
-/* Theme 5: Ártico Nord (Nordic twilight slate-blue, ergonomic dark-base) */
+/* Theme 6: Ártico Nord (Glacial Fjord Dusk + Frost Sky & Indigo-Mint Neon) */
 html[data-theme="nord"].dark {
-  --color-slate-950: #191e28;
-  --color-slate-900: #212734;
-  --color-slate-800: #313a4c;
-  --color-slate-700: #404c63;
-  --color-slate-600: #5d6c87;
-  --color-slate-500: #8291ad;
-  --color-slate-400: #a3b1ca;
-  --color-slate-300: #cbd4e6;
-  --color-slate-200: #dde4f0;
-  --color-slate-100: #ebeff7;
-  --color-slate-50: #f4f7fb;
-  --color-blue-600: #4c74a8;
-  --color-blue-500: #5e81ac;
-  --color-cyan-400: #88c0d0;
-  --color-cyan-300: #8fbcbb;
+  --color-slate-950: #151d2b;
+  --color-slate-900: #1e293d;
+  --color-slate-800: #2d3c56;
+  --color-slate-700: #3d4f70;
+  --color-slate-600: #5b7096;
+  --color-slate-500: #8094b8;
+  --color-slate-400: #a5b6d6;
+  --color-slate-300: #cedaf0;
+  --color-slate-200: #e0e8f7;
+  --color-slate-100: #edf2fb;
+  --color-slate-50: #f4f7fd;
+  --color-blue-600: #6366f1;
+  --color-blue-500: #818cf8;
+  --color-cyan-400: #7dd3fc;
+  --color-cyan-300: #5eead4;
 
-  --pi-surface-bg: #191e28;
-  --pi-card-bg: #212734;
-  --pi-subtle-bg: #212734;
-  --pi-field-bg: #1b212c;
-  --pi-active-tint: #283347;
-  --pi-neon-1: #88c0d0;
-  --pi-neon-2: #5e81ac;
-  --pi-neon-3: #a3be8c;
-  --pi-neon-glow-1: rgba(136, 192, 208, 0.34);
-  --pi-neon-glow-2: rgba(94, 129, 172, 0.26);
+  --pi-surface-bg: #151d2b;
+  --pi-card-bg: #1e293d;
+  --pi-subtle-bg: #222e44;
+  --pi-field-bg: #182132;
+  --pi-active-tint: #253452;
+  --pi-canvas-grad: radial-gradient(circle at 20% 15%, rgba(125, 211, 252, 0.10), transparent 45%),
+    linear-gradient(155deg, #131a27 0%, #1c273b 55%, #172235 100%);
+  --pi-card-grad: linear-gradient(155deg, #212e45 0%, #192437 100%);
+  --pi-neon-1: #7dd3fc;
+  --pi-neon-2: #818cf8;
+  --pi-neon-3: #5eead4;
+  --pi-neon-glow-1: rgba(125, 211, 252, 0.42);
+  --pi-neon-glow-2: rgba(129, 140, 248, 0.34);
   color-scheme: dark;
 }
 
-/* Theme 6: Glaciar Menta (Cool botanical mint daylight, crisp contrast) */
+/* Theme 7: Glaciar Menta (Frosted Pistachio Mist — zero pure white!) */
 html[data-theme="mint"] {
-  --color-slate-50: #eefaf6;
-  --color-slate-100: #dff4ec;
-  --color-slate-200: #c5e8dc;
-  --color-slate-300: #9fd7c5;
-  --color-slate-400: #5b8779;
-  --color-slate-500: #3e695c;
-  --color-slate-600: #2b5045;
-  --color-slate-700: #1e3c33;
-  --color-slate-800: #142d26;
-  --color-slate-900: #0f2922;
-  --color-slate-950: #091d18;
+  --color-slate-50: #d5ece2;
+  --color-slate-100: #c5e3d6;
+  --color-slate-200: #a8d4c1;
+  --color-slate-300: #83bfa6;
+  --color-slate-400: #42705e;
+  --color-slate-500: #2e5949;
+  --color-slate-600: #1f4437;
+  --color-slate-700: #153328;
+  --color-slate-800: #0c241b;
+  --color-slate-900: #071b14;
+  --color-slate-950: #04110c;
   --color-blue-600: #059669;
   --color-blue-700: #047857;
-  --color-blue-50: #d1fae5;
+  --color-blue-50: #bcead6;
 
-  --pi-surface-bg: #eefaf6;
-  --pi-card-bg: #ffffff;
-  --pi-subtle-bg: #f6fdfb;
-  --pi-field-bg: #ffffff;
-  --pi-active-tint: #d1fae5;
-  --pi-neon-1: #10b981;
-  --pi-neon-2: #06b6d4;
-  --pi-neon-3: #2563eb;
-  --pi-neon-glow-1: rgba(16, 185, 129, 0.34);
-  --pi-neon-glow-2: rgba(6, 182, 212, 0.26);
+  --pi-surface-bg: #cde5da;
+  --pi-card-bg: #dcedea;
+  --pi-subtle-bg: #d3e8df;
+  --pi-field-bg: #e2f1ea;
+  --pi-active-tint: #b8e6d2;
+  --pi-canvas-grad: linear-gradient(145deg, #d7ede3 0%, #c6e2d5 55%, #b5d8c8 100%);
+  --pi-card-grad: linear-gradient(155deg, #e2f2eb 0%, #d1e8dd 100%);
+  --pi-neon-1: #059669;
+  --pi-neon-2: #0284c7;
+  --pi-neon-3: #10b981;
+  --pi-neon-glow-1: rgba(5, 150, 105, 0.42);
+  --pi-neon-glow-2: rgba(2, 132, 199, 0.30);
   color-scheme: light;
 }
 
-html[data-theme="mint"] .bg-white {
-  background-color: #ffffff;
+html[data-theme="mint"] body,
+html[data-theme="mint"] .bg-slate-50,
+html[data-theme="mint"] .bg-slate-50\/40,
+html[data-theme="mint"] .bg-slate-50\/50,
+html[data-theme="mint"] .bg-slate-50\/60,
+html[data-theme="mint"] .bg-slate-50\/70,
+html[data-theme="mint"] .bg-slate-100 {
+  background-color: var(--pi-surface-bg);
+  background-image: var(--pi-canvas-grad);
 }
 
-/* Theme 7: Aurora Nocturna (Deep indigo + electric cyan/violet/emerald neon) */
+html[data-theme="mint"] .bg-white,
+html[data-theme="mint"] .bg-white\/95,
+html[data-theme="mint"] .bg-white\/90,
+html[data-theme="mint"] .bg-white\/80 {
+  background-color: var(--pi-card-bg);
+  background-image: var(--pi-card-grad);
+}
+
+/* Theme 8: Aurora Nocturna (Cosmic Ultraviolet Night + Purple/Cyan/Magenta Neon) */
 html[data-theme="aurora"].dark {
-  --color-slate-950: #080d1a;
-  --color-slate-900: #10192e;
-  --color-slate-800: #1d2a4a;
-  --color-slate-700: #2a3b64;
-  --color-slate-600: #4c6191;
-  --color-slate-500: #7c8eb8;
-  --color-slate-400: #a2b2d6;
-  --color-slate-300: #cbd5ee;
-  --color-slate-200: #e0e7f8;
-  --color-slate-100: #eff3fc;
-  --color-slate-50: #f7f9fe;
-  --color-blue-600: #7c3aed;
-  --color-blue-500: #8b5cf6;
+  --color-slate-950: #120826;
+  --color-slate-900: #1e103d;
+  --color-slate-800: #2e1b59;
+  --color-slate-700: #412978;
+  --color-slate-600: #6547a8;
+  --color-slate-500: #8e74c9;
+  --color-slate-400: #b29ce2;
+  --color-slate-300: #d5c8f3;
+  --color-slate-200: #e7dff9;
+  --color-slate-100: #f3effc;
+  --color-slate-50: #f9f7fe;
+  --color-blue-600: #9333ea;
+  --color-blue-500: #a855f7;
   --color-cyan-400: #22d3ee;
-  --color-cyan-300: #67e8f9;
+  --color-cyan-300: #f472b6;
 
-  --pi-surface-bg: #080d1a;
-  --pi-card-bg: #10192e;
-  --pi-subtle-bg: #121c34;
-  --pi-field-bg: #0b1224;
-  --pi-active-tint: #1d1b44;
-  --pi-neon-1: #22d3ee;
-  --pi-neon-2: #a855f7;
-  --pi-neon-3: #34d399;
-  --pi-neon-glow-1: rgba(168, 85, 247, 0.42);
-  --pi-neon-glow-2: rgba(34, 211, 238, 0.32);
+  --pi-surface-bg: #120826;
+  --pi-card-bg: #1e103d;
+  --pi-subtle-bg: #231347;
+  --pi-field-bg: #160a2e;
+  --pi-active-tint: #2d1659;
+  --pi-canvas-grad: radial-gradient(circle at 18% 12%, rgba(192, 132, 252, 0.16), transparent 45%),
+    radial-gradient(circle at 82% 80%, rgba(34, 211, 238, 0.12), transparent 48%),
+    linear-gradient(145deg, #100622 0%, #1c0e3a 55%, #121036 100%);
+  --pi-card-grad: linear-gradient(155deg, #24134a 0%, #190d35 100%);
+  --pi-neon-1: #c084fc;
+  --pi-neon-2: #22d3ee;
+  --pi-neon-3: #f472b6;
+  --pi-neon-glow-1: rgba(192, 132, 252, 0.50);
+  --pi-neon-glow-2: rgba(34, 211, 238, 0.36);
+  --pi-btn-bg: linear-gradient(135deg, #9333ea, #06b6d4);
+  --pi-btn-hover: linear-gradient(135deg, #a855f7, #22d3ee);
+  --pi-btn-text: #f8fafc;
+  --pi-btn-border: rgba(192, 132, 252, 0.55);
+  --pi-btn-radius: 0.65rem;
+  --pi-btn-shadow: 0 5px 18px -4px rgba(192, 132, 252, 0.48);
   color-scheme: dark;
 }
 
-/* Theme 8: Crepúsculo Amatista (Warm twilight plum + neon rose/magenta/amber) */
+/* Theme 9: Crepúsculo Amatista (Molten Crimson-Plum Dusk + Coral/Amber Neon) */
 html[data-theme="sakura"].dark {
-  --color-slate-950: #140f1d;
-  --color-slate-900: #1e172c;
-  --color-slate-800: #332649;
-  --color-slate-700: #473663;
-  --color-slate-600: #6e5791;
-  --color-slate-500: #9681b5;
-  --color-slate-400: #b7a4d1;
-  --color-slate-300: #d8cbe8;
-  --color-slate-200: #eae1f5;
-  --color-slate-100: #f4effb;
-  --color-slate-50: #faf7fd;
-  --color-blue-600: #db2777;
-  --color-blue-500: #ec4899;
-  --color-cyan-400: #f472b6;
-  --color-cyan-300: #f9a8d4;
+  --color-slate-950: #210b19;
+  --color-slate-900: #331226;
+  --color-slate-800: #4c1d3a;
+  --color-slate-700: #66294e;
+  --color-slate-600: #8f4772;
+  --color-slate-500: #b5729b;
+  --color-slate-400: #d199bb;
+  --color-slate-300: #e9c4db;
+  --color-slate-200: #f4deec;
+  --color-slate-100: #faeff6;
+  --color-slate-50: #fdf7fb;
+  --color-blue-600: #e11d48;
+  --color-blue-500: #f43f5e;
+  --color-cyan-400: #fb7185;
+  --color-cyan-300: #fbbf24;
 
-  --pi-surface-bg: #140f1d;
-  --pi-card-bg: #1e172c;
-  --pi-subtle-bg: #221a32;
-  --pi-field-bg: #161022;
-  --pi-active-tint: #351b3a;
+  --pi-surface-bg: #210b19;
+  --pi-card-bg: #331226;
+  --pi-subtle-bg: #3b152c;
+  --pi-field-bg: #260d1d;
+  --pi-active-tint: #4e1a37;
+  --pi-canvas-grad: radial-gradient(circle at 80% 15%, rgba(251, 191, 36, 0.10), transparent 42%),
+    linear-gradient(150deg, #1d0916 0%, #2f1023 55%, #240c1f 100%);
+  --pi-card-grad: linear-gradient(155deg, #3a152b 0%, #2a0e1f 100%);
   --pi-neon-1: #fb7185;
-  --pi-neon-2: #e879f9;
+  --pi-neon-2: #fb923c;
   --pi-neon-3: #fbbf24;
-  --pi-neon-glow-1: rgba(232, 121, 249, 0.40);
-  --pi-neon-glow-2: rgba(251, 113, 133, 0.30);
-  --pi-btn-bg: linear-gradient(135deg, #db2777, #9333ea);
-  --pi-btn-hover: linear-gradient(135deg, #ec4899, #a855f7);
-  --pi-btn-text: #ffffff;
-  --pi-btn-border: rgba(244, 114, 182, 0.5);
+  --pi-neon-glow-1: rgba(251, 113, 133, 0.48);
+  --pi-neon-glow-2: rgba(251, 191, 36, 0.34);
+  --pi-btn-bg: linear-gradient(135deg, #e11d48, #ea580c);
+  --pi-btn-hover: linear-gradient(135deg, #f43f5e, #f97316);
+  --pi-btn-text: #fff7ed;
+  --pi-btn-border: rgba(251, 113, 133, 0.55);
   --pi-btn-radius: 0.75rem;
-  --pi-btn-shadow: 0 6px 18px -5px rgba(232, 121, 249, 0.42);
+  --pi-btn-shadow: 0 6px 18px -4px rgba(251, 113, 133, 0.46);
   color-scheme: dark;
 }
 
-/* Theme 9: Titanio Ejecutivo (3D beveled metallic buttons + cool matte titanium surfaces) */
+/* Theme 10: Titanio Ejecutivo (Anodized Gunmetal Mist + 3D Bevel Indigo-Cyan) */
 html[data-theme="titanium"] {
-  --color-slate-50: #d9dfe8;
-  --color-slate-100: #cbd2de;
-  --color-slate-200: #b2bccb;
-  --color-slate-300: #95a2b4;
-  --color-slate-400: #5c6778;
-  --color-slate-500: #465161;
-  --color-slate-600: #333c4a;
-  --color-slate-700: #232a35;
-  --color-slate-800: #171d26;
-  --color-slate-900: #0f141c;
-  --color-slate-950: #090c12;
+  --color-slate-50: #cfd7e2;
+  --color-slate-100: #c1cbd9;
+  --color-slate-200: #a8b4c6;
+  --color-slate-300: #8c9aad;
+  --color-slate-400: #556275;
+  --color-slate-500: #404c5e;
+  --color-slate-600: #2e3848;
+  --color-slate-700: #1f2734;
+  --color-slate-800: #141a24;
+  --color-slate-900: #0c1118;
+  --color-slate-950: #070a0f;
   --color-blue-600: #0369a1;
   --color-blue-700: #075985;
-  --color-blue-50: #d1e3f2;
+  --color-blue-50: #c7d9ec;
 
-  --pi-surface-bg: #ced5df;
-  --pi-card-bg: #dce1e9;
-  --pi-subtle-bg: #d3d9e3;
-  --pi-field-bg: #e4e8ef;
-  --pi-active-tint: #c3d3e4;
-  --pi-neon-1: #475569;
-  --pi-neon-2: #0369a1;
-  --pi-neon-3: #94a3b8;
-  --pi-neon-glow-1: rgba(3, 105, 161, 0.34);
-  --pi-neon-glow-2: rgba(71, 85, 105, 0.30);
-  --pi-btn-bg: linear-gradient(180deg, #1e3a5f 0%, #0f172a 100%);
-  --pi-btn-hover: linear-gradient(180deg, #0369a1 0%, #1e293b 100%);
-  --pi-btn-text: #f8fafc;
+  --pi-surface-bg: #c3ccd9;
+  --pi-card-bg: #d4dce6;
+  --pi-subtle-bg: #cad3df;
+  --pi-field-bg: #dce2eb;
+  --pi-active-tint: #b8cbe1;
+  --pi-canvas-grad: linear-gradient(145deg, #d7dfe9 0%, #c1cad7 55%, #b0bac9 100%);
+  --pi-card-grad: linear-gradient(160deg, #dfe5ee 0%, #cdd5e0 100%);
+  --pi-neon-1: #0369a1;
+  --pi-neon-2: #4f46e5;
+  --pi-neon-3: #06b6d4;
+  --pi-neon-glow-1: rgba(79, 70, 229, 0.36);
+  --pi-neon-glow-2: rgba(3, 105, 161, 0.34);
+  --pi-btn-bg: linear-gradient(180deg, #1d4ed8 0%, #0f172a 100%);
+  --pi-btn-hover: linear-gradient(180deg, #2563eb 0%, #1e293b 100%);
+  --pi-btn-text: #f1f5f9;
   --pi-btn-border: #64748b;
   --pi-btn-radius: 0.375rem;
-  --pi-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 3px 6px rgba(15, 23, 42, 0.25);
-  --pi-btn-sec-bg: linear-gradient(180deg, #edf1f6 0%, #d3dae5 100%);
-  --pi-btn-sec-hover: linear-gradient(180deg, #ffffff 0%, #dce2ec 100%);
-  --pi-btn-sec-text: #171d26;
-  --pi-btn-sec-border: #94a3b8;
+  --pi-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 3px 8px rgba(15, 23, 42, 0.28);
+  --pi-btn-sec-bg: linear-gradient(180deg, #e2e7ef 0%, #c8d1de 100%);
+  --pi-btn-sec-hover: linear-gradient(180deg, #eaeef4 0%, #d2dae5 100%);
+  --pi-btn-sec-text: #141a24;
+  --pi-btn-sec-border: #8c9aad;
   color-scheme: light;
 }
 
 html[data-theme="titanium"] body,
 html[data-theme="titanium"] .bg-slate-50,
+html[data-theme="titanium"] .bg-slate-50\/40,
+html[data-theme="titanium"] .bg-slate-50\/50,
 html[data-theme="titanium"] .bg-slate-100 {
-  background-color: #ced5df;
-  background-image: linear-gradient(145deg, #e0e5ec 0%, #cbd2dc 55%, #b9c2cf 100%);
+  background-color: var(--pi-surface-bg);
+  background-image: var(--pi-canvas-grad);
 }
 
 html[data-theme="titanium"] .bg-white,
 html[data-theme="titanium"] .bg-white\/95,
-html[data-theme="titanium"] .bg-white\/90 {
-  background-color: #dce1e9;
-  background-image: linear-gradient(160deg, #e7ebf1 0%, #d7dde7 100%);
+html[data-theme="titanium"] .bg-white\/90,
+html[data-theme="titanium"] .bg-white\/80 {
+  background-color: var(--pi-card-bg);
+  background-image: var(--pi-card-grad);
 }
 
-/* Theme 10: Obsidiana Filo (Sharp geometric carbon & glowing edge-cut buttons) */
+/* Theme 11: Obsidiana Filo (Pure Matte Charcoal + Acid Gold & Lime Edge Neon) */
 html[data-theme="obsidian"].dark {
-  --color-slate-950: #07080b;
-  --color-slate-900: #111319;
-  --color-slate-800: #222633;
-  --color-slate-700: #343b4e;
-  --color-slate-600: #525d78;
-  --color-slate-500: #7f8ca8;
-  --color-slate-400: #a6b2cc;
-  --color-slate-300: #ced7ea;
-  --color-slate-200: #e2e8f5;
-  --color-slate-100: #f1f5fc;
-  --color-slate-50: #f8fafc;
-  --color-blue-600: #0891b2;
-  --color-blue-500: #06b6d4;
-  --color-cyan-400: #22d3ee;
+  --color-slate-950: #09090b;
+  --color-slate-900: #141418;
+  --color-slate-800: #26262e;
+  --color-slate-700: #383844;
+  --color-slate-600: #555566;
+  --color-slate-500: #828296;
+  --color-slate-400: #a8a8ba;
+  --color-slate-300: #d1d1de;
+  --color-slate-200: #e6e6ef;
+  --color-slate-100: #f3f3f8;
+  --color-slate-50: #fafafa;
+  --color-blue-600: #ca8a04;
+  --color-blue-500: #eab308;
+  --color-cyan-400: #facc15;
+  --color-cyan-300: #a3e635;
 
-  --pi-surface-bg: #07080b;
-  --pi-card-bg: #111319;
-  --pi-subtle-bg: #141720;
-  --pi-field-bg: #0a0c10;
-  --pi-active-tint: #102a36;
-  --pi-neon-1: #06b6d4;
-  --pi-neon-2: #22d3ee;
-  --pi-neon-3: #e2e8f0;
-  --pi-neon-glow-1: rgba(6, 182, 212, 0.42);
-  --pi-neon-glow-2: rgba(34, 211, 238, 0.25);
-  --pi-btn-bg: linear-gradient(135deg, #0e7490 0%, #155e75 100%);
-  --pi-btn-hover: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%);
-  --pi-btn-text: #ffffff;
-  --pi-btn-border: #22d3ee;
+  --pi-surface-bg: #09090b;
+  --pi-card-bg: #141418;
+  --pi-subtle-bg: #18181e;
+  --pi-field-bg: #0d0d10;
+  --pi-active-tint: #26210c;
+  --pi-canvas-grad: radial-gradient(circle at 85% 12%, rgba(250, 204, 21, 0.08), transparent 42%),
+    linear-gradient(155deg, #070709 0%, #101014 60%, #0b0b0e 100%);
+  --pi-card-grad: linear-gradient(155deg, #17171c 0%, #101014 100%);
+  --pi-neon-1: #facc15;
+  --pi-neon-2: #84cc16;
+  --pi-neon-3: #f59e0b;
+  --pi-neon-glow-1: rgba(250, 204, 21, 0.44);
+  --pi-neon-glow-2: rgba(132, 204, 22, 0.30);
+  --pi-btn-bg: linear-gradient(135deg, #ca8a04 0%, #a16207 100%);
+  --pi-btn-hover: linear-gradient(135deg, #eab308 0%, #ca8a04 100%);
+  --pi-btn-text: #09090b;
+  --pi-btn-border: #fde047;
   --pi-btn-radius: 0.25rem;
-  --pi-btn-shadow: 0 0 0 1px rgba(34, 211, 238, 0.35), 0 4px 12px rgba(6, 182, 212, 0.24);
-  --pi-btn-sec-bg: #111319;
-  --pi-btn-sec-hover: #1b202b;
-  --pi-btn-sec-text: #e2e8f5;
-  --pi-btn-sec-border: #334155;
+  --pi-btn-shadow: 0 0 0 1px rgba(250, 204, 21, 0.40), 0 4px 14px rgba(250, 204, 21, 0.28);
+  --pi-btn-sec-bg: #141418;
+  --pi-btn-sec-hover: #202026;
+  --pi-btn-sec-text: #f3f3f8;
+  --pi-btn-sec-border: #383844;
   color-scheme: dark;
 }
 
-/* Theme 11: Cobalto Técnico (Deep engineering navy + tactile cobalt elevated buttons) */
+/* Theme 12: Cobalto Técnico (Deep Royal Sapphire + Electric Azure/Indigo Neon) */
 html[data-theme="cobalt"].dark {
-  --color-slate-950: #091326;
-  --color-slate-900: #11203d;
-  --color-slate-800: #1f345e;
-  --color-slate-700: #2e487d;
-  --color-slate-600: #4c6ba8;
-  --color-slate-500: #7c97cc;
-  --color-slate-400: #a4b9e3;
-  --color-slate-300: #cddaf5;
-  --color-slate-200: #e2ebfc;
-  --color-slate-100: #f0f5fe;
-  --color-slate-50: #f8faff;
+  --color-slate-950: #07183b;
+  --color-slate-900: #102a61;
+  --color-slate-800: #1d4088;
+  --color-slate-700: #2b55aa;
+  --color-slate-600: #4975cc;
+  --color-slate-500: #7aa0e3;
+  --color-slate-400: #a4c0f0;
+  --color-slate-300: #cde0fa;
+  --color-slate-200: #e3eefe;
+  --color-slate-100: #f0f6ff;
+  --color-slate-50: #f8fbff;
   --color-blue-600: #2563eb;
   --color-blue-500: #3b82f6;
-  --color-cyan-400: #60a5fa;
+  --color-cyan-400: #38bdf8;
 
-  --pi-surface-bg: #091326;
-  --pi-card-bg: #11203d;
-  --pi-subtle-bg: #142547;
-  --pi-field-bg: #0c1830;
-  --pi-active-tint: #1b3668;
-  --pi-neon-1: #3b82f6;
-  --pi-neon-2: #60a5fa;
-  --pi-neon-3: #38bdf8;
-  --pi-neon-glow-1: rgba(59, 130, 246, 0.44);
-  --pi-neon-glow-2: rgba(56, 189, 248, 0.30);
+  --pi-surface-bg: #07183b;
+  --pi-card-bg: #102a61;
+  --pi-subtle-bg: #13316f;
+  --pi-field-bg: #0a1f4b;
+  --pi-active-tint: #1b418e;
+  --pi-canvas-grad: radial-gradient(circle at 15% 15%, rgba(56, 189, 248, 0.14), transparent 45%),
+    linear-gradient(155deg, #061432 0%, #0d2352 55%, #091b42 100%);
+  --pi-card-grad: linear-gradient(155deg, #13316e 0%, #0c214d 100%);
+  --pi-neon-1: #38bdf8;
+  --pi-neon-2: #6366f1;
+  --pi-neon-3: #60a5fa;
+  --pi-neon-glow-1: rgba(56, 189, 248, 0.48);
+  --pi-neon-glow-2: rgba(99, 102, 241, 0.36);
   --pi-btn-bg: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
   --pi-btn-hover: linear-gradient(180deg, #60a5fa 0%, #2563eb 100%);
-  --pi-btn-text: #ffffff;
+  --pi-btn-text: #f8fafc;
   --pi-btn-border: #60a5fa;
   --pi-btn-radius: 0.625rem;
-  --pi-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 14px -2px rgba(37, 99, 235, 0.52);
-  --pi-btn-sec-bg: #15284c;
-  --pi-btn-sec-hover: #1e3766;
-  --pi-btn-sec-text: #e2ebfc;
-  --pi-btn-sec-border: #2e487d;
+  --pi-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 16px -2px rgba(56, 189, 248, 0.46);
+  --pi-btn-sec-bg: #13316f;
+  --pi-btn-sec-hover: #1d428e;
+  --pi-btn-sec-text: #e3eefe;
+  --pi-btn-sec-border: #2b55aa;
   color-scheme: dark;
 }
 
-/* Theme 12: Cristal Esmeralda (Soft pearl-jade frosted glass buttons + smooth edges) */
+/* Theme 13: Cristal Esmeralda (Soft Celadon Jade — zero white glare, frosted teal neon) */
 html[data-theme="emerald-glass"] {
-  --color-slate-50: #e3eee8;
-  --color-slate-100: #d4e5dc;
-  --color-slate-200: #b8d3c5;
-  --color-slate-300: #93bca8;
-  --color-slate-400: #4c7462;
-  --color-slate-500: #375c4b;
-  --color-slate-600: #254638;
-  --color-slate-700: #173428;
-  --color-slate-800: #0d251b;
-  --color-slate-900: #071c14;
-  --color-slate-950: #04120c;
+  --color-slate-50: #d1e5db;
+  --color-slate-100: #c0dbcd;
+  --color-slate-200: #a2c9b6;
+  --color-slate-300: #7eb29a;
+  --color-slate-400: #3d6b57;
+  --color-slate-500: #2b5442;
+  --color-slate-600: #1b4031;
+  --color-slate-700: #112f23;
+  --color-slate-800: #082017;
+  --color-slate-900: #041710;
+  --color-slate-950: #020e09;
   --color-blue-600: #047857;
   --color-blue-700: #065f46;
-  --color-blue-50: #cceee0;
+  --color-blue-50: #b7e2cd;
 
-  --pi-surface-bg: #e3eee8;
-  --pi-card-bg: #eff7f3;
-  --pi-subtle-bg: #e7f2ec;
-  --pi-field-bg: #f6fbf8;
-  --pi-active-tint: #cbead9;
-  --pi-neon-1: #059669;
-  --pi-neon-2: #0d9488;
-  --pi-neon-3: #34d399;
-  --pi-neon-glow-1: rgba(5, 150, 105, 0.34);
-  --pi-neon-glow-2: rgba(13, 148, 136, 0.26);
-  --pi-btn-bg: linear-gradient(135deg, #059669 0%, #0f766e 100%);
-  --pi-btn-hover: linear-gradient(135deg, #10b981 0%, #0d9488 100%);
-  --pi-btn-text: #ffffff;
-  --pi-btn-border: rgba(16, 185, 129, 0.45);
+  --pi-surface-bg: #cce1d6;
+  --pi-card-bg: #dbece4;
+  --pi-subtle-bg: #d2e6dc;
+  --pi-field-bg: #e3f0ea;
+  --pi-active-tint: #b8e2ce;
+  --pi-canvas-grad: linear-gradient(145deg, #d7eae0 0%, #c5dfd2 55%, #b5d4c4 100%);
+  --pi-card-grad: linear-gradient(155deg, #e2efe8 0%, #cee4d9 100%);
+  --pi-neon-1: #047857;
+  --pi-neon-2: #0891b2;
+  --pi-neon-3: #10b981;
+  --pi-neon-glow-1: rgba(4, 120, 87, 0.38);
+  --pi-neon-glow-2: rgba(8, 145, 178, 0.30);
+  --pi-btn-bg: linear-gradient(135deg, #059669 0%, #0e7490 100%);
+  --pi-btn-hover: linear-gradient(135deg, #10b981 0%, #0891b2 100%);
+  --pi-btn-text: #ecfdf5;
+  --pi-btn-border: rgba(16, 185, 129, 0.50);
   --pi-btn-radius: 0.75rem;
-  --pi-btn-shadow: 0 5px 14px -4px rgba(5, 150, 105, 0.38);
-  --pi-btn-sec-bg: rgba(246, 251, 248, 0.85);
-  --pi-btn-sec-hover: #ffffff;
-  --pi-btn-sec-text: #0d251b;
-  --pi-btn-sec-border: #8ec1ab;
+  --pi-btn-shadow: 0 5px 15px -4px rgba(5, 150, 105, 0.40);
+  --pi-btn-sec-bg: rgba(226, 239, 232, 0.90);
+  --pi-btn-sec-hover: #d4e8de;
+  --pi-btn-sec-text: #082017;
+  --pi-btn-sec-border: #7eb29a;
   color-scheme: light;
+}
+
+html[data-theme="emerald-glass"] body,
+html[data-theme="emerald-glass"] .bg-slate-50,
+html[data-theme="emerald-glass"] .bg-slate-50\/40,
+html[data-theme="emerald-glass"] .bg-slate-50\/50,
+html[data-theme="emerald-glass"] .bg-slate-100 {
+  background-color: var(--pi-surface-bg);
+  background-image: var(--pi-canvas-grad);
 }
 
 html[data-theme="emerald-glass"] .bg-white,
 html[data-theme="emerald-glass"] .bg-white\/95,
-html[data-theme="emerald-glass"] .bg-white\/90 {
-  background-color: #eff7f3;
-  background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.82), rgba(223, 240, 231, 0.88));
+html[data-theme="emerald-glass"] .bg-white\/90,
+html[data-theme="emerald-glass"] .bg-white\/80 {
+  background-color: var(--pi-card-bg);
+  background-image: var(--pi-card-grad);
 }
 
-/* Global Theme-Reactive Button Chrome (for themes that define custom button styles) */
+/* Global Theme-Reactive Button Chrome (applies across gradient & custom button themes) */
+html[data-theme="light"] button[class*="bg-slate-900"],
+html[data-theme="light"] button[class*="bg-blue-600"],
+html[data-theme="dark"] button[class*="bg-blue-600"],
 html[data-theme="titanium"] button[class*="bg-slate-900"],
 html[data-theme="titanium"] button[class*="bg-blue-600"],
 html[data-theme="obsidian"] button[class*="bg-slate-900"],
@@ -568,6 +648,9 @@ html[data-theme="sakura"] button[class*="bg-blue-600"],
   transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
 }
 
+html[data-theme="light"] button[class*="bg-slate-900"]:hover:not(:disabled),
+html[data-theme="light"] button[class*="bg-blue-600"]:hover:not(:disabled),
+html[data-theme="dark"] button[class*="bg-blue-600"]:hover:not(:disabled),
 html[data-theme="titanium"] button[class*="bg-slate-900"]:hover:not(:disabled),
 html[data-theme="titanium"] button[class*="bg-blue-600"]:hover:not(:disabled),
 html[data-theme="obsidian"] button[class*="bg-slate-900"]:hover:not(:disabled),
@@ -576,6 +659,8 @@ html[data-theme="cobalt"] button[class*="bg-slate-900"]:hover:not(:disabled),
 html[data-theme="cobalt"] button[class*="bg-blue-600"]:hover:not(:disabled),
 html[data-theme="emerald-glass"] button[class*="bg-slate-900"]:hover:not(:disabled),
 html[data-theme="emerald-glass"] button[class*="bg-blue-600"]:hover:not(:disabled),
+html[data-theme="aurora"] button[class*="bg-blue-600"]:hover:not(:disabled),
+html[data-theme="sakura"] button[class*="bg-blue-600"]:hover:not(:disabled),
 .pi-theme-btn-primary:hover:not(:disabled) {
   background: var(--pi-btn-hover) !important;
   transform: translateY(-1px);
@@ -589,33 +674,33 @@ html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"]
 }
 
 /* ============================================================================
-   Pulsing ("Palpitación") Neon Gradient Border System — All Borders & Themes
+   Living Pulsing ("Palpitación") Neon Gradient Border System — All Borders & Themes
    ============================================================================ */
 @keyframes pi-neon-palpitate {
   0%, 100% {
     background-position: 0% 50%;
     box-shadow:
-      0 0 10px -4px var(--pi-neon-glow-1),
-      0 0 4px -2px var(--pi-neon-glow-2);
+      0 0 12px -4px var(--pi-neon-glow-1),
+      0 0 5px -2px var(--pi-neon-glow-2);
   }
   50% {
     background-position: 100% 50%;
     box-shadow:
-      0 0 24px -2px var(--pi-neon-glow-1),
-      0 0 10px -1px var(--pi-neon-glow-2);
+      0 0 28px -1px var(--pi-neon-glow-1),
+      0 0 14px 0px var(--pi-neon-glow-2);
   }
 }
 
 @keyframes pi-neon-palpitate-soft {
   0%, 100% {
     background-position: 0% 50%;
-    box-shadow: 0 0 6px -4px var(--pi-neon-glow-1);
+    box-shadow: 0 0 8px -4px var(--pi-neon-glow-1);
   }
   50% {
     background-position: 100% 50%;
     box-shadow:
-      0 0 15px -3px var(--pi-neon-glow-1),
-      0 0 6px -2px var(--pi-neon-glow-2);
+      0 0 18px -2px var(--pi-neon-glow-1),
+      0 0 8px -1px var(--pi-neon-glow-2);
   }
 }
 
@@ -624,30 +709,30 @@ html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"]
     filter: drop-shadow(0 0 2px var(--pi-neon-glow-2));
   }
   50% {
-    filter: drop-shadow(0 0 6px var(--pi-neon-glow-1));
+    filter: drop-shadow(0 0 8px var(--pi-neon-glow-1));
   }
 }
 
 .pi-neon-card {
   border: 1.5px solid transparent !important;
   background-image:
-    linear-gradient(var(--pi-card-bg), var(--pi-card-bg)),
+    var(--pi-card-grad, linear-gradient(var(--pi-card-bg), var(--pi-card-bg))),
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 240% 240%;
-  animation: pi-neon-palpitate 3.8s ease-in-out infinite;
+  background-size: 100% 100%, 260% 260%;
+  animation: pi-neon-palpitate 3.1s ease-in-out infinite;
 }
 
 .pi-neon-surface {
   border: 1.5px solid transparent !important;
   background-image:
-    linear-gradient(var(--pi-surface-bg), var(--pi-surface-bg)),
+    var(--pi-canvas-grad, linear-gradient(var(--pi-surface-bg), var(--pi-surface-bg))),
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 240% 240%;
-  animation: pi-neon-palpitate 4.2s ease-in-out infinite;
+  background-size: 100% 100%, 260% 260%;
+  animation: pi-neon-palpitate 3.4s ease-in-out infinite;
 }
 
 .pi-neon-subtle {
@@ -657,8 +742,8 @@ html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"]
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 220% 220%;
-  animation: pi-neon-palpitate-soft 4.0s ease-in-out infinite;
+  background-size: 100% 100%, 240% 240%;
+  animation: pi-neon-palpitate-soft 3.3s ease-in-out infinite;
 }
 
 /* Form controls (inputs, selects, textareas) carry theme neon gradient borders */
@@ -671,16 +756,16 @@ textarea {
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 220% 220%;
-  animation: pi-neon-palpitate-soft 4.6s ease-in-out infinite;
+  background-size: 100% 100%, 240% 240%;
+  animation: pi-neon-palpitate-soft 3.8s ease-in-out infinite;
 }
 
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
 select:focus,
 textarea:focus {
   box-shadow:
-    0 0 18px -2px var(--pi-neon-glow-1),
-    0 0 8px -1px var(--pi-neon-glow-2);
+    0 0 22px -1px var(--pi-neon-glow-1),
+    0 0 10px 0px var(--pi-neon-glow-2);
 }
 
 /* Straight structural borders & dividers across header, sidebars, panels & sections */
@@ -692,7 +777,7 @@ hr,
 .divide-y > :not(:first-child) {
   border-image-source: var(--pi-neon-grad);
   border-image-slice: 1;
-  animation: pi-neon-line-palpitate 3.8s ease-in-out infinite;
+  animation: pi-neon-line-palpitate 3.2s ease-in-out infinite;
 }
 
 /* Neutral rounded cards, panels, lists & outlined buttons (works in both light and dark modes) */
@@ -714,12 +799,12 @@ hr,
 ):not([class*="border-dashed"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-amber-"]):not([class*="bg-red-"]):not([class*="bg-cyan-"]) {
   border-color: transparent;
   background-image:
-    linear-gradient(var(--pi-card-bg), var(--pi-card-bg)),
+    var(--pi-card-grad, linear-gradient(var(--pi-card-bg), var(--pi-card-bg))),
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 240% 240%;
-  animation: pi-neon-palpitate-soft 4.3s ease-in-out infinite;
+  background-size: 100% 100%, 260% 260%;
+  animation: pi-neon-palpitate-soft 3.6s ease-in-out infinite;
 }
 
 /* Dark terminal / JSON pre viewers keep dark inner ground + neon gradient border */
@@ -731,14 +816,14 @@ pre[class*="rounded-"].bg-slate-950 {
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 240% 240%;
-  animation: pi-neon-palpitate-soft 4.5s ease-in-out infinite;
+  background-size: 100% 100%, 260% 260%;
+  animation: pi-neon-palpitate-soft 3.8s ease-in-out infinite;
 }
 
 /* Dashed dropzones / empty states inherit theme neon color */
 [class*="border-dashed"] {
-  border-color: color-mix(in srgb, var(--pi-neon-2) 55%, transparent);
-  animation: pi-neon-line-palpitate 4.4s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--pi-neon-2) 60%, transparent);
+  animation: pi-neon-line-palpitate 3.6s ease-in-out infinite;
 }
 
 /* Highlighted / active selection cards preserve tinted interior + glowing pulsing neon edge */
@@ -758,8 +843,8 @@ pre[class*="rounded-"].bg-slate-950 {
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 240% 240%;
-  animation: pi-neon-palpitate 3.4s ease-in-out infinite;
+  background-size: 100% 100%, 260% 260%;
+  animation: pi-neon-palpitate 2.9s ease-in-out infinite;
 }
 
 /* Playback waveform fallback cadence */

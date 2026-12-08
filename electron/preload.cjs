@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('piDesktop', {
   openDataFolder: () => ipcRenderer.invoke('pi-desktop:open-data-dir'),
   pickModelFolder: () => ipcRenderer.invoke('pi-desktop:pick-model-dir'),
   pickModelFile: () => ipcRenderer.invoke('pi-desktop:pick-model-file'),
+  openExternalAuth: (url) => ipcRenderer.invoke('pi-desktop:open-external-auth', url),
   updates: {
     getState: () => ipcRenderer.invoke('pi-updater:get-state'),
     setFeedUrl: (feedUrl) => ipcRenderer.invoke('pi-updater:set-feed', feedUrl),

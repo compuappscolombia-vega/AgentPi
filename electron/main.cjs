@@ -587,6 +587,19 @@ function registerDesktopIpcHandlers() {
     return { canceled: false, path: res.filePaths[0] };
   });
 
+  ipcMain.handle('pi-desktop:open-external-auth', async (_event, rawUrl) => {
+    try {
+      const parsed = new URL(typeof rawUrl === 'string' ? rawUrl : '');
+      if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'accounts.google.com') {
+        return { ok: false, error: 'URL de autenticación externa no permitida.' };
+      }
+      await shell.openExternal(parsed.toString());
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'URL de autenticación inválida.' };
+    }
+  });
+
   ipcMain.handle('pi-updater:get-state', () => ({ ...updaterState }));
 
   ipcMain.handle('pi-updater:set-feed', (_event, rawUrl) => {

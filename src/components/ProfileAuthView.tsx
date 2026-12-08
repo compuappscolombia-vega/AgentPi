@@ -228,8 +228,8 @@ export function ProfileAuthView({
                 )}
                 <span>
                   {activeUser?.authSource === 'cloud'
-                    ? 'Perfil sincronizado en Cloud Firestore (Gratis)'
-                    : 'Perfiles en la nube (Firestore) y respaldo local'}
+                    ? 'Perfil sincronizado en Cloud Firestore + bóveda local'
+                    : 'Acceso universal (Google sin Firestore y bóveda local en PC/Web)'}
                 </span>
               </div>
               <h1 className="mt-2 font-display text-2xl font-semibold text-slate-900 dark:text-white">
@@ -238,7 +238,7 @@ export function ProfileAuthView({
                   : 'Iniciar sesión o registrarse'}
               </h1>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                Guarda tus chats, sesiones, roles personalizados, recuerdos, tema y configuración en Cloud Firestore gratis o trabaja localmente en tu navegador.
+                Inicia sesión con Google en local, PC o web sin depender de Firestore ni nube, o crea una cuenta local cifrada en tu dispositivo.
               </p>
             </div>
 
@@ -297,19 +297,29 @@ export function ProfileAuthView({
 
           {!activeUser ? (
             <div className="space-y-6">
-              {/* Primary Cloud Firestore Auth Card */}
+              {/* Universal Google OAuth Card (works on localhost, PC desktop, preview & web without Firestore) */}
               <div className="pi-neon-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1.5">
                   <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-cyan-400">
                     <Cloud className="h-4 w-4" />
-                    <span>Base de datos en la nube gratis (Firebase Firestore)</span>
+                    <span>Acceso Google Universal (Localhost, PC y Web — Sin Firestore)</span>
                   </div>
                   <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                    Registro y login automático con Google
+                    Registro e inicio de sesión directo con Google
                   </h2>
                   <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400 max-w-xl">
-                    Al entrar con Google creamos o cargamos tu espacio privado en Cloud Firestore. Los usuarios nuevos inician con sus conexiones limpias para parametrizar por separado sus APIs, Frameo y servidores MCP.
+                    Verifica tu cuenta directamente con Google OAuth2 en cualquier entorno (localhost, app de escritorio PC o web) sin depender de Cloud Firestore. Tus chats, llaves, APIs y roles quedan aislados y guardados en tu bóveda local.
                   </p>
+                  <details className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
+                    <summary className="cursor-pointer hover:text-slate-700 dark:hover:text-slate-300">
+                      URI de redirección OAuth si usas tu propio GOOGLE_CLIENT_ID
+                    </summary>
+                    <code className="mt-1 block rounded bg-slate-100 px-2 py-1 font-mono text-[10px] text-slate-700 dark:bg-slate-900 dark:text-cyan-300 select-all">
+                      {typeof window !== 'undefined'
+                        ? `${window.location.origin}/api/auth/google/callback`
+                        : 'http://localhost:3000/api/auth/google/callback'}
+                    </code>
+                  </details>
                 </div>
                 <div className="flex flex-col items-stretch sm:items-end gap-1.5 shrink-0">
                   <button
@@ -333,29 +343,37 @@ export function ProfileAuthView({
                     className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
                   >
                     <Cloud className="h-4 w-4" />
-                    <span>{busy ? 'Conectando nube...' : 'Continuar con Google'}</span>
+                    <span>
+                      {busy
+                        ? 'Conectando con Google...'
+                        : typeof window !== 'undefined' && window.piDesktop?.isDesktopApp
+                          ? 'Continuar con Google (Navegador)'
+                          : 'Continuar con Google'}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setAuthError(null);
-                      setBusy(true);
-                      try {
-                        await onCloudGoogleLogin('redirect');
-                      } catch (err) {
-                        setAuthError(
-                          err instanceof Error
-                            ? err.message
-                            : 'No se pudo redirigir a Google.',
-                        );
-                        setBusy(false);
-                      }
-                    }}
-                    className="text-[11px] font-medium text-blue-700 hover:underline dark:text-cyan-400 text-center sm:text-right"
-                  >
-                    ¿Falla la ventana emergente en PC? Usar redirección directa
-                  </button>
+                  {!(typeof window !== 'undefined' && window.piDesktop?.isDesktopApp) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setAuthError(null);
+                        setBusy(true);
+                        try {
+                          await onCloudGoogleLogin('redirect');
+                        } catch (err) {
+                          setAuthError(
+                            err instanceof Error
+                              ? err.message
+                              : 'No se pudo redirigir a Google.',
+                          );
+                          setBusy(false);
+                        }
+                      }}
+                      className="text-[11px] font-medium text-blue-700 hover:underline dark:text-cyan-400 text-center sm:text-right"
+                    >
+                      ¿Falla la ventana emergente? Usar redirección directa
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -824,7 +842,7 @@ export function ProfileAuthView({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
                 <Cloud className="h-3.5 w-3.5" />
-                <span>Activar respaldo con Google</span>
+                <span>Vincular cuenta con Google</span>
               </button>
             )}
           </div>

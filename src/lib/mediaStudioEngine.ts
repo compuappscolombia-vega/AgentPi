@@ -216,12 +216,20 @@ export const WEB_PLATFORM_CATALOG: WebPlatformCatalogItem[] = [
     note: 'Space de Hugging Face; usable en visor integrado o mediante Puente Ligero sin cargar la web pesada.',
   },
   {
+    id: 'hf-ltx-video',
+    name: 'LTX-Video Distilled (HF Space · Video)',
+    url: 'https://lightricks-ltx-video-distilled.hf.space',
+    gradioSpaceUrl: 'https://lightricks-ltx-video-distilled.hf.space',
+    category: 'gradio',
+    note: 'Generación de video gratuita en HF Space (Text-to-Video e Image-to-Video); ideal con Puente Ligero.',
+  },
+  {
     id: 'hf-wan',
     name: 'Wan 2.1 Video (HF Space)',
-    url: 'https://wan-ai-wan2-1.hf.space',
-    gradioSpaceUrl: 'https://wan-ai-wan2-1.hf.space',
+    url: 'https://fffiloni-wan2-1.hf.space',
+    gradioSpaceUrl: 'https://fffiloni-wan2-1.hf.space',
     category: 'gradio',
-    note: 'Generación de video gratuita en HF Space; ideal con Puente Ligero para evitar consumo alto de RAM.',
+    note: 'Generación de video gratuita en HF Space con modelo Wan 2.1 mediante Puente Ligero.',
   },
   {
     id: 'local-comfy',
@@ -440,11 +448,51 @@ export async function pollMediaJobViaBackend(params: {
   };
 }
 
+export interface GradioSpacePreset {
+  id: string;
+  label: string;
+  kind: 'image' | 'video';
+  spaceUrl: string;
+  fnName: string;
+  note: string;
+}
+
+export const GRADIO_SPACE_PRESETS: GradioSpacePreset[] = [
+  {
+    id: 'ltx-video-distilled',
+    label: 'LTX-Video Distilled (Video)',
+    kind: 'video',
+    spaceUrl: 'https://lightricks-ltx-video-distilled.hf.space',
+    fnName: '/text_to_video',
+    note: 'Genera video real MP4 (Text-to-Video / Image-to-Video).',
+  },
+  {
+    id: 'wan-2-1',
+    label: 'Wan 2.1 (Video)',
+    kind: 'video',
+    spaceUrl: 'https://fffiloni-wan2-1.hf.space',
+    fnName: '/infer',
+    note: 'Texto a video con Wan 2.1.',
+  },
+  {
+    id: 'flux-1-schnell',
+    label: 'FLUX.1 Schnell (Imagen)',
+    kind: 'image',
+    spaceUrl: 'https://black-forest-labs-flux-1-schnell.hf.space',
+    fnName: '/infer',
+    note: 'Solo imágenes rápidas (no genera video).',
+  },
+];
+
 export interface GradioEndpointInfo {
   name: string;
+  outputKind?: 'video' | 'image' | 'other';
+  returnComponents?: string[];
   parameters: Array<{
     name: string;
+    label?: string;
     type: string;
+    enumValues?: string[];
     hasDefault: boolean;
     defaultValue?: unknown;
   }>;

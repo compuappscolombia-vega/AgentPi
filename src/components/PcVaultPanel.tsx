@@ -49,6 +49,7 @@ interface PiDesktopBridge {
   openDataFolder?: () => Promise<{ ok: boolean; path?: string }>;
   pickModelFolder?: () => Promise<{ canceled: boolean; path: string }>;
   pickModelFile?: () => Promise<{ canceled: boolean; path: string }>;
+  openExternalAuth?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   updates?: {
     getState: () => Promise<DesktopUpdaterState>;
     setFeedUrl: (

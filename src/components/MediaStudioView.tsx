@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Download,
@@ -45,6 +46,7 @@ import {
 } from '../lib/mcpClient';
 import { McpServerRegistryView } from './McpServerRegistryView';
 import {
+  GRADIO_SPACE_PRESETS,
   MEDIA_ENGINE_CATALOG,
   MEDIA_SECRET_SUGGESTIONS,
   WEB_PLATFORM_CATALOG,
@@ -65,7 +67,13 @@ import {
   type FrameoModelInfo,
   type GifMotionEffect,
   type GradioEndpointInfo,
+  type GradioSpacePreset,
 } from '../lib/mediaStudioEngine';
+import {
+  assessModelMediaCapabilitiesSync,
+  queryConfiguredModelMediaCapabilities,
+  type ModelMediaCapabilityResult,
+} from '../lib/webAgentEngine';
 import type {
   ChatAttachment,
   GeneratedMediaItem,
@@ -167,6 +175,7 @@ export function MediaStudioView({
 
   // Gradio inspection state
   const [gradioEndpoints, setGradioEndpoints] = useState<GradioEndpointInfo[]>([]);
+  const [gradioInspectedUrl, setGradioInspectedUrl] = useState('');
   const [gradioFnName, setGradioFnName] = useState('/infer');
   const [gradioRawInputs, setGradioRawInputs] = useState('');
   const [isInspectingGradio, setIsInspectingGradio] = useState(false);
@@ -315,6 +324,72 @@ export function MediaStudioView({
     [frameoModels, model],
   );
 
+  const [mediaCapability, setMediaCapability] = useState<ModelMediaCapabilityResult>(() =>
+    assessModelMediaCapabilitiesSync({
+      config,
+      studioEngine: initialPreset.engine,
+      studioModel: initialPreset.defaultModel,
+      studioEndpointUrl: initialPreset.defaultUrl,
+      studioSecretEnvVar: initialPreset.defaultSecretEnvVar,
+    }),
+  );
+  const [probingCapability, setProbingCapability] = useState(false);
+
+  useEffect(() => {
+    const syncCap = assessModelMediaCapabilitiesSync({
+      config,
+      studioEngine: engine,
+      studioModel: model,
+      studioEndpointUrl: endpointUrl,
+      studioSecretEnvVar: secretEnvVar,
+      gradioFnName,
+      gradioEndpoints,
+      frameoModel: selectedFrameoModel,
+      frameoModels,
+    });
+    setMediaCapability(syncCap);
+
+    const controller = new AbortController();
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setProbingCapability(true);
+      void queryConfiguredModelMediaCapabilities({
+        config,
+        studioEngine: engine,
+        studioModel: model,
+        studioEndpointUrl: endpointUrl,
+        studioSecretEnvVar: secretEnvVar,
+        gradioFnName,
+        gradioEndpoints,
+        frameoModel: selectedFrameoModel,
+        frameoModels,
+        signal: controller.signal,
+      })
+        .then((res) => {
+          if (!cancelled) setMediaCapability(res);
+        })
+        .finally(() => {
+          if (!cancelled) setProbingCapability(false);
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    config,
+    engine,
+    model,
+    endpointUrl,
+    secretEnvVar,
+    gradioFnName,
+    gradioEndpoints,
+    selectedFrameoModel,
+    frameoModels,
+  ]);
+
   const filteredFrameoModels = useMemo(() => {
     const q = frameoModelSearch.trim().toLowerCase();
     if (!q) return frameoModels;
@@ -420,6 +495,33 @@ export function MediaStudioView({
     }
   };
 
+  const applyGradioSpacePreset = (preset: GradioSpacePreset) => {
+    setEndpointUrl(preset.spaceUrl);
+    setGradioFnName(preset.fnName);
+    setGradioEndpoints([]);
+    setGradioInspectedUrl('');
+    setGradioRawInputs('');
+    setGenError(null);
+  };
+
+  const handleSelectTargetKind = (nextKind: MediaKind) => {
+    setTargetKind(nextKind);
+    setGenError(null);
+    if (engine === 'gradio') {
+      const normalizedCur = endpointUrl.trim().replace(/\/+$/, '').toLowerCase();
+      const matchedPreset = GRADIO_SPACE_PRESETS.find(
+        (p) => p.spaceUrl.toLowerCase() === normalizedCur,
+      );
+      if (nextKind === 'video' && (!normalizedCur || matchedPreset?.kind === 'image')) {
+        const videoPreset = GRADIO_SPACE_PRESETS.find((p) => p.kind === 'video');
+        if (videoPreset) applyGradioSpacePreset(videoPreset);
+      } else if (nextKind !== 'video' && matchedPreset?.kind === 'video') {
+        const imgPreset = GRADIO_SPACE_PRESETS.find((p) => p.kind === 'image');
+        if (imgPreset) applyGradioSpacePreset(imgPreset);
+      }
+    }
+  };
+
   const handleSelectEnginePreset = (nextEngine: MediaEngineType) => {
     const preset = MEDIA_ENGINE_CATALOG.find((p) => p.engine === nextEngine);
     setEngine(nextEngine);
@@ -443,7 +545,19 @@ export function MediaStudioView({
         setBodyTemplate(preset.defaultBodyTemplate);
       }
       if (nextEngine === 'gradio') {
-        setGradioFnName(preset.defaultModel || '/infer');
+        if (targetKind === 'video') {
+          const videoPreset = GRADIO_SPACE_PRESETS.find((p) => p.kind === 'video');
+          if (videoPreset) {
+            applyGradioSpacePreset(videoPreset);
+          } else {
+            setGradioFnName(preset.defaultModel || '/infer');
+          }
+        } else {
+          setGradioFnName(preset.defaultModel || '/infer');
+          setGradioEndpoints([]);
+          setGradioInspectedUrl('');
+          setGradioRawInputs('');
+        }
       }
     }
   };
@@ -509,6 +623,33 @@ export function MediaStudioView({
     }
   };
 
+  const pickPreferredGradioEndpoint = (
+    list: GradioEndpointInfo[],
+    kind: MediaKind,
+    currentFn?: string,
+  ): GradioEndpointInfo | undefined => {
+    if (list.length === 0) return undefined;
+    if (currentFn && list.some((e) => e.name === currentFn)) {
+      const exact = list.find((e) => e.name === currentFn)!;
+      if (kind !== 'video' || exact.outputKind === 'video' || !list.some((e) => e.outputKind === 'video')) {
+        return exact;
+      }
+    }
+    if (kind === 'video') {
+      return (
+        list.find(
+          (e) =>
+            e.outputKind === 'video' &&
+            /text_to_video|t2v|video|infer|generate|predict/i.test(e.name),
+        ) ||
+        list.find((e) => e.outputKind === 'video') ||
+        list.find((e) => /text_to_video|t2v|video|infer|generate|predict/i.test(e.name)) ||
+        list[0]
+      );
+    }
+    return list.find((e) => /infer|generate|predict|txt2/i.test(e.name)) || list[0];
+  };
+
   const handleInspectGradio = async () => {
     if (!guardAuth('inspeccionar un Space de Gradio')) return;
     if (!endpointUrl.trim()) return;
@@ -520,12 +661,13 @@ export function MediaStudioView({
         throw new Error(res.error || 'No se pudo inspeccionar el Space Gradio.');
       }
       const list = res.endpoints || [];
+      const resolvedUrl = res.spaceUrl || endpointUrl.trim();
       setGradioEndpoints(list);
+      setGradioInspectedUrl(resolvedUrl);
       if (list.length > 0) {
-        const preferred =
-          list.find((e) => /infer|generate|predict|txt2/i.test(e.name)) || list[0];
-        setGradioFnName(preferred.name);
-        setEndpointUrl(res.spaceUrl || endpointUrl);
+        const preferred = pickPreferredGradioEndpoint(list, targetKind, gradioFnName);
+        if (preferred) setGradioFnName(preferred.name);
+        setEndpointUrl(resolvedUrl);
       }
     } catch (err) {
       setGenError(err instanceof Error ? err.message : 'Error al inspeccionar Space Gradio.');
@@ -605,7 +747,9 @@ export function MediaStudioView({
       ? 'video'
       : raw.mimeType === 'image/gif'
         ? 'gif'
-        : targetKind;
+        : targetKind === 'sticker'
+          ? 'sticker'
+          : 'image';
 
     // Auto post-processing when user chose Sticker or GIF on an image/video engine
     if (targetKind === 'sticker' && finalMime.startsWith('image/') && autoStickerCutout) {
@@ -665,6 +809,13 @@ export function MediaStudioView({
     if (!guardAuth('generar contenido multimedia en Estudio')) return;
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt || isGenerating) return;
+    if (targetKind === 'video' && !mediaCapability.supportsVideo) {
+      setGenError(
+        mediaCapability.videoReason ||
+          'El modelo o motor seleccionado no soporta generación de video.',
+      );
+      return;
+    }
 
     pollAbortRef.current = false;
     setIsGenerating(true);
@@ -673,35 +824,105 @@ export function MediaStudioView({
 
     try {
       if (engine === 'gradio') {
+        const trimmedSpaceUrl = endpointUrl.trim();
+        let activeEndpoints = gradioEndpoints;
+        let chosenFn = gradioFnName.trim();
+
+        if (!gradioRawInputs.trim() && (activeEndpoints.length === 0 || gradioInspectedUrl !== trimmedSpaceUrl)) {
+          setGenStatusText('Detectando parámetros del Space Gradio...');
+          const insp = await inspectGradioSpace(trimmedSpaceUrl, secretEnvVar);
+          if (insp.ok && insp.endpoints && insp.endpoints.length > 0) {
+            activeEndpoints = insp.endpoints;
+            setGradioEndpoints(insp.endpoints);
+            setGradioInspectedUrl(insp.spaceUrl || trimmedSpaceUrl);
+            const preferred = pickPreferredGradioEndpoint(insp.endpoints, targetKind, chosenFn);
+            if (preferred) {
+              chosenFn = preferred.name;
+              setGradioFnName(preferred.name);
+            }
+          }
+        }
+
+        const activeEp =
+          activeEndpoints.find((ep) => ep.name === chosenFn) ||
+          pickPreferredGradioEndpoint(activeEndpoints, targetKind);
+        if (activeEp && activeEp.name !== chosenFn) {
+          chosenFn = activeEp.name;
+          setGradioFnName(activeEp.name);
+        }
+
+        if (targetKind === 'video' && activeEp?.outputKind === 'image') {
+          throw new Error(
+            `El Space conectado (${trimmedSpaceUrl} → ${activeEp.name}) solo genera imágenes, no videos. Pulsa "LTX-Video Distilled (Video)" o "Wan 2.1 (Video)" arriba para generar video.`,
+          );
+        }
+
         let parsedInputs: unknown[] = [cleanPrompt];
         if (gradioRawInputs.trim()) {
           const parsed = JSON.parse(gradioRawInputs.trim());
           parsedInputs = Array.isArray(parsed) ? parsed : [parsed];
-        } else {
-          const activeEp = gradioEndpoints.find((ep) => ep.name === gradioFnName);
-          if (activeEp && activeEp.parameters.length > 0) {
-            parsedInputs = activeEp.parameters.map((p, idx) => {
-              if (idx === 0 || /prompt/i.test(p.name)) return cleanPrompt;
-              if (/negative/i.test(p.name)) return negativePrompt.trim() || '';
-              if (p.hasDefault && p.defaultValue !== undefined && p.defaultValue !== null) {
-                return p.defaultValue;
-              }
-              if (p.type === 'number' || p.type === 'integer') return 0;
-              if (p.type === 'boolean') return true;
-              return '';
-            });
-          }
+        } else if (activeEp && activeEp.parameters.length > 0) {
+          const refImg = referenceImageUrl.trim();
+          const videoDims =
+            aspectRatio === '16:9'
+              ? { w: 704, h: 448 }
+              : aspectRatio === '9:16'
+                ? { w: 448, h: 704 }
+                : targetKind === 'video'
+                  ? { w: 512, h: 512 }
+                  : { w: 1024, h: 1024 };
+
+          parsedInputs = activeEp.parameters.map((p, idx) => {
+            const key = `${p.name} ${p.label || ''}`.toLowerCase();
+            if (/negative/.test(key)) {
+              return negativePrompt.trim() || (typeof p.defaultValue === 'string' ? p.defaultValue : '');
+            }
+            if (idx === 0 || /prompt/.test(key)) return cleanPrompt;
+            if (Array.isArray(p.enumValues) && p.enumValues.length > 0) {
+              if (refImg && p.enumValues.includes('image-to-video')) return 'image-to-video';
+              if (p.enumValues.includes('text-to-video')) return 'text-to-video';
+            }
+            if (/mode|task/.test(key) && typeof p.defaultValue === 'string') {
+              if (refImg && /video/.test(p.defaultValue)) return 'image-to-video';
+              if (/image-to-video/i.test(p.defaultValue) && !refImg) return 'text-to-video';
+            }
+            if (/input_image|image_n|init_image|start_image/.test(key)) {
+              return refImg || null;
+            }
+            if (/duration/.test(key)) {
+              return Math.max(0.5, Math.min(8.5, durationSec || 3));
+            }
+            if (/\bwidth\b|width_ui/.test(key)) return videoDims.w;
+            if (/\bheight\b|height_ui/.test(key)) return videoDims.h;
+            if (p.hasDefault && p.defaultValue !== undefined) {
+              return p.defaultValue;
+            }
+            if (p.type === 'number' || p.type === 'integer') return 0;
+            if (p.type === 'boolean') return true;
+            return '';
+          });
         }
 
+        setGenStatusText(
+          targetKind === 'video'
+            ? `Generando video en Space Gradio (${chosenFn || '/text_to_video'})...`
+            : `Generando en Space Gradio (${chosenFn || '/infer'})...`,
+        );
+
         const gRes = await runGradioSpace({
-          spaceUrl: endpointUrl.trim(),
-          fnName: gradioFnName.trim(),
+          spaceUrl: trimmedSpaceUrl,
+          fnName: chosenFn,
           inputs: parsedInputs,
           secretEnvVar,
           kind: targetKind,
         });
         if (!gRes.ok || !gRes.dataUrl) {
           throw new Error(gRes.error || 'El Space de Gradio no devolvió resultado.');
+        }
+        if (targetKind === 'video' && !String(gRes.mimeType || '').startsWith('video/')) {
+          throw new Error(
+            `El Space de Gradio devolvió ${gRes.mimeType || 'una imagen'} en lugar de un video. Cambia a "LTX-Video Distilled (Video)" o "Wan 2.1 (Video)".`,
+          );
         }
         await finalizeGeneratedAsset({
           dataUrl: gRes.dataUrl,
@@ -1486,15 +1707,19 @@ export function MediaStudioView({
                   ).map((fmt) => {
                     const Icon = fmt.icon;
                     const active = targetKind === fmt.id;
+                    const videoBlocked = fmt.id === 'video' && !mediaCapability.supportsVideo;
                     return (
                       <button
                         key={fmt.id}
                         type="button"
-                        onClick={() => setTargetKind(fmt.id)}
+                        onClick={() => handleSelectTargetKind(fmt.id)}
+                        title={videoBlocked ? mediaCapability.videoReason : fmt.label}
                         className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                           active
                             ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-200'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                            : videoBlocked
+                              ? 'border-amber-300/80 bg-amber-50/60 text-amber-800 hover:bg-amber-50 dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-amber-200'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                         }`}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -1502,6 +1727,40 @@ export function MediaStudioView({
                       </button>
                     );
                   })}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/75 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {probingCapability ? (
+                      <Loader2 className="h-3 w-3 animate-spin text-blue-500 shrink-0" />
+                    ) : (
+                      <Sparkles className="h-3 w-3 text-blue-500 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {probingCapability
+                        ? 'Consultando capacidades del modelo...'
+                        : mediaCapability.reason}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 font-mono text-[10px] shrink-0">
+                    <span
+                      className={
+                        mediaCapability.supportsImage
+                          ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                          : 'text-slate-400'
+                      }
+                    >
+                      IMG {mediaCapability.supportsImage ? '✓' : '✗'}
+                    </span>
+                    <span
+                      className={
+                        mediaCapability.supportsVideo
+                          ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                          : 'text-amber-600 dark:text-amber-400 font-semibold'
+                      }
+                    >
+                      VIDEO {mediaCapability.supportsVideo ? '✓' : '✗'}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -1581,7 +1840,13 @@ export function MediaStudioView({
                       <input
                         type="url"
                         value={endpointUrl}
-                        onChange={(e) => setEndpointUrl(e.target.value)}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setEndpointUrl(nextVal);
+                          if (engine === 'gradio' && nextVal.trim() !== gradioInspectedUrl) {
+                            setGradioEndpoints([]);
+                          }
+                        }}
                         placeholder={selectedPreset.defaultUrl || 'https://...'}
                         className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                       />
@@ -1720,9 +1985,67 @@ export function MediaStudioView({
 
                 {engine === 'gradio' ? (
                   <>
+                    <div className="sm:col-span-2 space-y-1.5 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                          Spaces Gradio rápidos ({targetKind === 'video' ? 'elige un Space de Video' : 'Imagen o Video'})
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {GRADIO_SPACE_PRESETS.map((gp) => {
+                          const isCurrent =
+                            endpointUrl.trim().replace(/\/+$/, '').toLowerCase() ===
+                            gp.spaceUrl.toLowerCase();
+                          const recommendedForKind =
+                            (targetKind === 'video' && gp.kind === 'video') ||
+                            (targetKind !== 'video' && gp.kind === 'image');
+                          return (
+                            <button
+                              key={gp.id}
+                              type="button"
+                              title={gp.note}
+                              onClick={() => applyGradioSpacePreset(gp)}
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                isCurrent
+                                  ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-200'
+                                  : recommendedForKind
+                                    ? 'border-emerald-300 bg-emerald-50/60 text-emerald-900 hover:bg-emerald-50 dark:border-emerald-800/70 dark:bg-emerald-950/25 dark:text-emerald-200'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300'
+                              }`}
+                            >
+                              {gp.kind === 'video' ? (
+                                <Video className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <ImageIcon className="h-3 w-3 shrink-0" />
+                              )}
+                              <span>{gp.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {targetKind === 'video' &&
+                        (/flux-1-schnell/i.test(endpointUrl) ||
+                          gradioEndpoints.find((ep) => ep.name === gradioFnName)?.outputKind === 'image') && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+                            <span>
+                              Este Space solo genera imágenes, no videos. Cambia a un Space de Video para obtener MP4 real.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const videoPreset = GRADIO_SPACE_PRESETS.find((p) => p.kind === 'video');
+                                if (videoPreset) applyGradioSpacePreset(videoPreset);
+                              }}
+                              className="rounded bg-amber-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-amber-700 whitespace-nowrap"
+                            >
+                              Cambiar a LTX-Video Distilled
+                            </button>
+                          </div>
+                        )}
+                    </div>
                     <div className="space-y-1">
                       <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                        Función Gradio (ej. /infer o /predict)
+                        Función Gradio (ej. /text_to_video, /infer)
                       </label>
                       {gradioEndpoints.length > 0 ? (
                         <select
@@ -1732,7 +2055,13 @@ export function MediaStudioView({
                         >
                           {gradioEndpoints.map((ep) => (
                             <option key={ep.name} value={ep.name}>
-                              {ep.name} ({ep.parameters.length} params)
+                              {ep.name} ({ep.parameters.length} params
+                              {ep.outputKind === 'video'
+                                ? ' · Video'
+                                : ep.outputKind === 'image'
+                                  ? ' · Imagen'
+                                  : ''}
+                              )
                             </option>
                           ))}
                         </select>
@@ -1741,7 +2070,7 @@ export function MediaStudioView({
                           type="text"
                           value={gradioFnName}
                           onChange={(e) => setGradioFnName(e.target.value)}
-                          placeholder="/infer"
+                          placeholder={targetKind === 'video' ? '/text_to_video' : '/infer'}
                           className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                         />
                       )}
@@ -2229,6 +2558,40 @@ export function MediaStudioView({
                   </div>
                 )}
 
+                {targetKind === 'video' && !mediaCapability.supportsVideo && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50/90 px-3 py-2.5 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-100 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">
+                          Botón de video deshabilitado para este modelo
+                        </p>
+                        <p className="mt-0.5 opacity-90">{mediaCapability.videoReason}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pl-6">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const videoPreset = GRADIO_SPACE_PRESETS.find((p) => p.kind === 'video');
+                          handleSelectEnginePreset('gradio');
+                          if (videoPreset) applyGradioSpacePreset(videoPreset);
+                        }}
+                        className="rounded-md border border-amber-400/70 bg-white/80 px-2.5 py-1 text-[11px] font-medium text-amber-900 hover:bg-white dark:border-amber-600/60 dark:bg-slate-900/80 dark:text-amber-200"
+                      >
+                        Cambiar a LTX-Video (Gradio gratis)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectEnginePreset('frameo')}
+                        className="rounded-md border border-amber-400/70 bg-white/80 px-2.5 py-1 text-[11px] font-medium text-amber-900 hover:bg-white dark:border-amber-600/60 dark:bg-slate-900/80 dark:text-amber-200"
+                      >
+                        Cambiar a Frameo AI (Video)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {genError && (
                   <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
                     {genError}
@@ -2256,8 +2619,17 @@ export function MediaStudioView({
 
                   <button
                     type="submit"
-                    disabled={isGenerating || !prompt.trim()}
-                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+                    disabled={
+                      isGenerating ||
+                      !prompt.trim() ||
+                      (targetKind === 'video' && !mediaCapability.supportsVideo)
+                    }
+                    title={
+                      targetKind === 'video' && !mediaCapability.supportsVideo
+                        ? mediaCapability.videoReason
+                        : undefined
+                    }
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
                   >
                     {isGenerating ? (
                       <>
@@ -3138,7 +3510,9 @@ export function MediaStudioView({
                         void inspectGradioSpace(webStatus.finalUrl || webUrl).then((r) => {
                           if (r.ok && r.endpoints?.length) {
                             setGradioEndpoints(r.endpoints);
-                            setGradioFnName(r.endpoints[0].name);
+                            setGradioInspectedUrl(r.spaceUrl || webStatus.finalUrl || webUrl);
+                            const preferred = pickPreferredGradioEndpoint(r.endpoints, targetKind);
+                            if (preferred) setGradioFnName(preferred.name);
                           }
                         });
                       }}

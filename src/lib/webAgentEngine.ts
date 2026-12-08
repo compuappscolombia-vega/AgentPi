@@ -9,9 +9,17 @@ import {
   streamOllamaChat,
   streamWebserviceChat,
 } from './ollamaClient';
+import {
+  fetchFrameoModelsViaBackend,
+  inspectGradioSpace,
+  MEDIA_ENGINE_CATALOG,
+  type FrameoModelInfo,
+  type GradioEndpointInfo,
+} from './mediaStudioEngine';
 import type {
   AgentRole,
   ChatAttachment,
+  MediaEngineType,
   MemoryCategory,
   PiControlConfig,
   WebBrowseResult,
@@ -456,3 +464,453 @@ export async function runSingleModelCompletion(params: {
   if (buffer.trim()) processBlock(buffer);
   return out;
 }
+
+// ============================================================================
+// Model Media Capability Inspection (Image vs Video Generation)
+// ============================================================================
+
+export interface ModelMediaCapabilityResult {
+  supportsImage: boolean;
+  supportsVideo: boolean;
+  supportsGif: boolean;
+  supportsSticker: boolean;
+  supportsText: boolean;
+  modelName: string;
+  engineLabel: string;
+  detectedFrom: 'live-probe' | 'catalog-metadata' | 'model-heuristic';
+  reason: string;
+  videoReason: string;
+}
+
+export interface QueryModelMediaCapabilitiesParams {
+  config: PiControlConfig;
+  studioEngine?: MediaEngineType;
+  studioModel?: string;
+  studioEndpointUrl?: string;
+  studioSecretEnvVar?: string;
+  gradioFnName?: string;
+  gradioEndpoints?: GradioEndpointInfo[];
+  frameoModel?: FrameoModelInfo | null;
+  frameoModels?: FrameoModelInfo[];
+  signal?: AbortSignal;
+}
+
+const VIDEO_MODEL_TOKEN_REGEX =
+  /\b(video|t2v|i2v|v2v|text[-_ ]to[-_ ]video|image[-_ ]to[-_ ]video|sora|veo|wan[-_.]?\d*|ltx[-_ ]?video|ltx|cogvideo|hunyuan[-_ ]?video|mochi|allegro|svd|stable[-_ ]video|kling|luma|ray[-_ ]?\d|runway|gen[-_ ]?[34]|pika|hailuo|minimax[-_ ]?video|seedance|animatediff)\b/i;
+
+const IMAGE_ONLY_MODEL_TOKEN_REGEX =
+  /\b(gpt[-_ ]?image|dall[-_ ]?e|flux|schnell|sdxl|sd[-_ ]?3|stable[-_ ]?diffusion|imagen|midjourney|ideogram|recraft|kolors|aura[-_ ]?flow|z[-_ ]?image|qwen[-_ ]?image|playground|kandinsky|pixart|photoreal|turbo[-_ ]?image)\b/i;
+
+const IMAGE_OR_TEXT_LLM_TOKEN_REGEX =
+  /\b(llama|qwen|deepseek|mistral|mixtral|gemma|phi[-_ ]?\d|claude|gpt[-_ ]?[345o]|gemini[-_ ]?\d|command[-_ ]?r|yi[-_ ]|solar|vicuna|codellama)\b/i;
+
+export function assessModelMediaCapabilitiesSync(
+  params: QueryModelMediaCapabilitiesParams,
+): ModelMediaCapabilityResult {
+  const { config, studioEngine, studioModel, studioEndpointUrl, gradioFnName, gradioEndpoints, frameoModel } =
+    params;
+
+  if (studioEngine) {
+    const preset = MEDIA_ENGINE_CATALOG.find((p) => p.engine === studioEngine);
+    const engineLabel = preset?.label || studioEngine;
+    const rawModel = (studioModel || preset?.defaultModel || '').trim();
+    const rawUrl = (studioEndpointUrl || preset?.defaultUrl || '').trim();
+    const combinedTokens = `${rawModel} ${rawUrl} ${gradioFnName || ''}`.trim();
+
+    if (studioEngine === 'pollinations' || studioEngine === 'perchance-bridge' || studioEngine === 'a1111') {
+      return {
+        supportsImage: true,
+        supportsVideo: false,
+        supportsGif: studioEngine === 'perchance-bridge',
+        supportsSticker: true,
+        supportsText: false,
+        modelName: rawModel || engineLabel,
+        engineLabel,
+        detectedFrom: 'catalog-metadata',
+        reason: `${engineLabel} genera imágenes y stickers de alta calidad.`,
+        videoReason: `${engineLabel} únicamente genera imágenes estáticas/frames, no genera video MP4 nativo.`,
+      };
+    }
+
+    if (studioEngine === 'gradio') {
+      const endpoints = gradioEndpoints || [];
+      const activeEp =
+        endpoints.find((ep) => ep.name === gradioFnName) ||
+        endpoints.find((ep) => ep.outputKind === 'video') ||
+        endpoints[0];
+
+      if (activeEp) {
+        if (activeEp.outputKind === 'video') {
+          return {
+            supportsImage: false,
+            supportsVideo: true,
+            supportsGif: true,
+            supportsSticker: false,
+            supportsText: false,
+            modelName: `${rawUrl} (${activeEp.name})`,
+            engineLabel,
+            detectedFrom: 'live-probe',
+            reason: `La función ${activeEp.name} del Space Gradio devuelve salida de video.`,
+            videoReason: `Función Gradio ${activeEp.name} verificada para generación de video.`,
+          };
+        }
+        if (activeEp.outputKind === 'image') {
+          return {
+            supportsImage: true,
+            supportsVideo: false,
+            supportsGif: true,
+            supportsSticker: true,
+            supportsText: false,
+            modelName: `${rawUrl} (${activeEp.name})`,
+            engineLabel,
+            detectedFrom: 'live-probe',
+            reason: `La función ${activeEp.name} del Space Gradio genera imágenes, no videos.`,
+            videoReason: `El Space Gradio conectado (${activeEp.name}) solo genera imágenes, no videos. Usa LTX-Video Distilled o Wan 2.1.`,
+          };
+        }
+      }
+
+      const looksVideo = VIDEO_MODEL_TOKEN_REGEX.test(combinedTokens);
+      const looksImage = IMAGE_ONLY_MODEL_TOKEN_REGEX.test(combinedTokens);
+      if (looksImage && !looksVideo) {
+        return {
+          supportsImage: true,
+          supportsVideo: false,
+          supportsGif: true,
+          supportsSticker: true,
+          supportsText: false,
+          modelName: rawUrl || rawModel || 'Gradio Image Space',
+          engineLabel,
+          detectedFrom: 'model-heuristic',
+          reason: 'Este Space Gradio está orientado a generación de imágenes.',
+          videoReason: 'Este Space Gradio solo genera imágenes. Selecciona un Space de video (LTX-Video o Wan 2.1).',
+        };
+      }
+      return {
+        supportsImage: !looksVideo,
+        supportsVideo: looksVideo,
+        supportsGif: true,
+        supportsSticker: !looksVideo,
+        supportsText: false,
+        modelName: rawUrl || rawModel || 'Gradio Space',
+        engineLabel,
+        detectedFrom: 'model-heuristic',
+        reason: looksVideo
+          ? 'Space Gradio detectado para generación de video.'
+          : 'Pulsa «Detectar funciones» si quieres confirmar si este Space Gradio devuelve video.',
+        videoReason: looksVideo
+          ? 'Space Gradio compatible con generación de video.'
+          : 'No se detectó capacidad de video en este Space Gradio; pulsa «Detectar funciones» o elige LTX-Video / Wan 2.1.',
+      };
+    }
+
+    if (studioEngine === 'frameo') {
+      if (frameoModel) {
+        const typeStr = (frameoModel.type || '').toLowerCase();
+        const combinedFrameo = `${frameoModel.id} ${frameoModel.name || ''} ${typeStr} ${(frameoModel.description || '')}`;
+        const hasVideo =
+          /video|t2v|i2v|v2v/i.test(typeStr) ||
+          (Array.isArray(frameoModel.durations) && frameoModel.durations.length > 0) ||
+          VIDEO_MODEL_TOKEN_REGEX.test(combinedFrameo);
+        const hasImage =
+          /image|img|edit/i.test(typeStr) ||
+          (!hasVideo && !/audio/i.test(typeStr)) ||
+          IMAGE_ONLY_MODEL_TOKEN_REGEX.test(combinedFrameo);
+        return {
+          supportsImage: hasImage,
+          supportsVideo: hasVideo,
+          supportsGif: true,
+          supportsSticker: hasImage,
+          supportsText: false,
+          modelName: frameoModel.name || frameoModel.id,
+          engineLabel,
+          detectedFrom: 'live-probe',
+          reason: hasVideo
+            ? `Modelo Frameo ${frameoModel.id} soporta generación de video.`
+            : `Modelo Frameo ${frameoModel.id} es de generación de imagen.`,
+          videoReason: hasVideo
+            ? `Modelo Frameo ${frameoModel.id} habilitado para video.`
+            : `El modelo seleccionado en Frameo (${frameoModel.id}) solo genera imágenes, no videos.`,
+        };
+      }
+      const looksVideo = rawModel ? VIDEO_MODEL_TOKEN_REGEX.test(rawModel) : true;
+      const looksImageOnly = rawModel ? IMAGE_ONLY_MODEL_TOKEN_REGEX.test(rawModel) && !looksVideo : false;
+      return {
+        supportsImage: !looksVideo || looksImageOnly,
+        supportsVideo: looksVideo && !looksImageOnly,
+        supportsGif: true,
+        supportsSticker: !looksVideo || looksImageOnly,
+        supportsText: false,
+        modelName: rawModel || 'Frameo AI',
+        engineLabel,
+        detectedFrom: 'catalog-metadata',
+        reason: rawModel
+          ? looksImageOnly
+            ? `Modelo ${rawModel} orientado a imagen.`
+            : `Modelo ${rawModel} con soporte multimedia.`
+          : 'Carga los modelos en vivo de Frameo para ver capacidades exactas.',
+        videoReason:
+          looksImageOnly
+            ? `El modelo ${rawModel} en Frameo está clasificado solo para imagen.`
+            : 'Selecciona un modelo de video de Frameo para generar video.',
+      };
+    }
+
+    if (studioEngine === 'openai-media') {
+      const looksVideo = VIDEO_MODEL_TOKEN_REGEX.test(rawModel);
+      return {
+        supportsImage: !looksVideo,
+        supportsVideo: looksVideo,
+        supportsGif: true,
+        supportsSticker: !looksVideo,
+        supportsText: false,
+        modelName: rawModel || 'gpt-image-1',
+        engineLabel,
+        detectedFrom: 'model-heuristic',
+        reason: looksVideo
+          ? `Modelo ${rawModel} compatible con generación de video.`
+          : `Modelo ${rawModel || 'gpt-image-1'} es exclusivo de generación de imágenes.`,
+        videoReason: looksVideo
+          ? `Modelo ${rawModel} compatible con generación de video.`
+          : `El modelo configurado (${rawModel || 'gpt-image-1'}) solo genera imágenes. Cambia a un modelo de video (ej. sora / veo) o usa otro motor.`,
+      };
+    }
+
+    if (studioEngine === 'oneai' || studioEngine === 'huggingface' || studioEngine === 'fal' || studioEngine === 'replicate') {
+      const looksVideo = VIDEO_MODEL_TOKEN_REGEX.test(combinedTokens);
+      const looksImage = IMAGE_ONLY_MODEL_TOKEN_REGEX.test(combinedTokens);
+      const isTextOnly = !looksVideo && !looksImage && IMAGE_OR_TEXT_LLM_TOKEN_REGEX.test(combinedTokens);
+      return {
+        supportsImage: !looksVideo && !isTextOnly,
+        supportsVideo: looksVideo,
+        supportsGif: !isTextOnly,
+        supportsSticker: !looksVideo && !isTextOnly,
+        supportsText: isTextOnly,
+        modelName: rawModel || engineLabel,
+        engineLabel,
+        detectedFrom: 'model-heuristic',
+        reason: looksVideo
+          ? `Modelo ${rawModel} compatible con generación de video.`
+          : isTextOnly
+            ? `El modelo ${rawModel} es un LLM de texto/chat y no genera multimedia.`
+            : `El modelo ${rawModel || engineLabel} genera imágenes.`,
+        videoReason: looksVideo
+          ? `Modelo ${rawModel} habilitado para video.`
+          : `El modelo configurado (${rawModel || engineLabel}) solo genera ${isTextOnly ? 'texto' : 'imágenes'}, no videos. Indica un modelo de video (ej. wan-t2v, ltx-video, veo, kling).`,
+      };
+    }
+
+    if (studioEngine === 'comfyui' || studioEngine === 'custom-rest') {
+      const explicitlyImageOnly = IMAGE_ONLY_MODEL_TOKEN_REGEX.test(combinedTokens) && !VIDEO_MODEL_TOKEN_REGEX.test(combinedTokens);
+      return {
+        supportsImage: true,
+        supportsVideo: !explicitlyImageOnly,
+        supportsGif: true,
+        supportsSticker: true,
+        supportsText: false,
+        modelName: rawModel || engineLabel,
+        engineLabel,
+        detectedFrom: 'catalog-metadata',
+        reason: `${engineLabel} configurado para flujo personalizado.`,
+        videoReason: explicitlyImageOnly
+          ? `El modelo ${rawModel} configurado apunta a generación de imagen.`
+          : `${engineLabel} admite workflows/endpoints de video.`,
+      };
+    }
+  }
+
+  // Fallback: Inspect global configured AI provider (ollama, webservice, oneai, gemini)
+  const provider = config.aiProvider || 'gemini';
+  if (provider === 'ollama') {
+    const ollamaCfg = getEffectiveOllamaConfig(config);
+    const modelName = (ollamaCfg.model || 'llama3').trim();
+    const supportsVideo = VIDEO_MODEL_TOKEN_REGEX.test(modelName);
+    const supportsImage = !supportsVideo && IMAGE_ONLY_MODEL_TOKEN_REGEX.test(modelName);
+    return {
+      supportsImage,
+      supportsVideo,
+      supportsGif: false,
+      supportsSticker: supportsImage,
+      supportsText: !supportsImage && !supportsVideo,
+      modelName,
+      engineLabel: 'Ollama',
+      detectedFrom: 'model-heuristic',
+      reason: supportsVideo
+        ? `Modelo Ollama ${modelName} compatible con video.`
+        : supportsImage
+          ? `Modelo Ollama ${modelName} orientado a generación de imagen.`
+          : `El modelo Ollama activo (${modelName}) es de texto/conversación y no genera video ni imagen directamente.`,
+      videoReason: supportsVideo
+        ? `Modelo Ollama ${modelName} soporta video.`
+        : `El modelo configurado en Ollama (${modelName}) no soporta generación de video.`,
+    };
+  }
+
+  if (provider === 'webservice' || provider === 'oneai') {
+    const conn = getEffectiveChatConnector(config);
+    const modelName = (conn.profile.model || '').trim();
+    const supportsVideo = VIDEO_MODEL_TOKEN_REGEX.test(modelName);
+    const supportsImage = !supportsVideo && IMAGE_ONLY_MODEL_TOKEN_REGEX.test(modelName);
+    return {
+      supportsImage,
+      supportsVideo,
+      supportsGif: false,
+      supportsSticker: supportsImage,
+      supportsText: !supportsImage && !supportsVideo,
+      modelName: modelName || conn.profile.platform,
+      engineLabel: conn.savedConnector?.name || conn.profile.platform,
+      detectedFrom: 'model-heuristic',
+      reason: supportsVideo
+        ? `Modelo WebService ${modelName} compatible con video.`
+        : supportsImage
+          ? `Modelo WebService ${modelName} orientado a imagen.`
+          : `El modelo WebService (${modelName || 'chat'}) es conversacional y no genera video.`,
+      videoReason: supportsVideo
+        ? `Modelo WebService ${modelName} habilitado para video.`
+        : `El modelo configurado (${modelName || conn.profile.platform}) no soporta generación de video.`,
+    };
+  }
+
+  return {
+    supportsImage: false,
+    supportsVideo: false,
+    supportsGif: false,
+    supportsSticker: false,
+    supportsText: true,
+    modelName: 'gemini-4-hydrogen',
+    engineLabel: 'Gemini Chat',
+    detectedFrom: 'catalog-metadata',
+    reason: 'Motor conversacional Gemini (selecciona un motor multimedia en Estudio).',
+    videoReason: 'El modelo de chat activo no genera video directamente; usa un motor multimedia compatible.',
+  };
+}
+
+export async function queryConfiguredModelMediaCapabilities(
+  params: QueryModelMediaCapabilitiesParams,
+): Promise<ModelMediaCapabilityResult> {
+  const syncBaseline = assessModelMediaCapabilitiesSync(params);
+  const { config, studioEngine, studioModel, studioEndpointUrl, studioSecretEnvVar, gradioEndpoints, frameoModels, signal } =
+    params;
+
+  try {
+    // Live Gradio inspection if endpoints were not inspected yet for this Space URL
+    if (studioEngine === 'gradio' && studioEndpointUrl?.trim()) {
+      if (!gradioEndpoints || gradioEndpoints.length === 0) {
+        const insp = await inspectGradioSpace(
+          studioEndpointUrl.trim(),
+          studioSecretEnvVar || 'NONE',
+        );
+        if (insp.ok && insp.endpoints && insp.endpoints.length > 0) {
+          return assessModelMediaCapabilitiesSync({
+            ...params,
+            gradioEndpoints: insp.endpoints,
+          });
+        }
+      }
+      return syncBaseline;
+    }
+
+    // Live Frameo catalog lookup if selected model isn't resolved yet
+    if (studioEngine === 'frameo' && (!frameoModels || frameoModels.length === 0)) {
+      const fRes = await fetchFrameoModelsViaBackend({
+        baseUrl: studioEndpointUrl?.trim() || undefined,
+        secretEnvVar: studioSecretEnvVar || 'FRAMEO_API_KEY',
+        proxyEnabled: Boolean(config.proxyEnabled),
+        proxyUrl: config.proxyEnabled ? config.corporateProxyUrl : undefined,
+        customHeaderName: config.webserviceHeaderName,
+        customHeaderValue: config.webserviceHeaderValue,
+        customHeaders: config.proxyAuthHeaders,
+      });
+      if (fRes.ok && Array.isArray(fRes.models) && fRes.models.length > 0) {
+        const found = fRes.models.find((m) => m.id === (studioModel || '').trim()) || null;
+        if (found) {
+          return assessModelMediaCapabilitiesSync({
+            ...params,
+            frameoModel: found,
+            frameoModels: fRes.models,
+          });
+        }
+      }
+      return syncBaseline;
+    }
+
+    // Live Ollama / WebService endpoint probing when querying global chat model capabilities
+    if (!studioEngine) {
+      const provider = config.aiProvider || 'gemini';
+      if (provider === 'ollama') {
+        const ollamaCfg = getEffectiveOllamaConfig(config);
+        const network = resolveConnectorNetworkConfig(config, ollamaCfg);
+        const res = await apiFetch('/api/ollama/probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            baseUrl: normalizeOllamaUrl(ollamaCfg.baseUrl),
+            secretEnvVar: ollamaCfg.secretEnvVar,
+            proxyEnabled: network.proxyEnabled,
+            proxyUrl: network.proxyUrl,
+            customHeaderName: network.customHeaderName,
+            customHeaderValue: network.customHeaderValue,
+            customHeaders: network.customHeaders,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { ok?: boolean; models?: string[] };
+          if (data.ok && Array.isArray(data.models)) {
+            const hasVideoModel = data.models.some((m) => VIDEO_MODEL_TOKEN_REGEX.test(m));
+            const currentSupportsVideo = VIDEO_MODEL_TOKEN_REGEX.test(ollamaCfg.model || '');
+            return {
+              ...syncBaseline,
+              supportsVideo: currentSupportsVideo,
+              detectedFrom: 'live-probe',
+              videoReason: currentSupportsVideo
+                ? `Modelo Ollama ${ollamaCfg.model} verificado con soporte de video.`
+                : hasVideoModel
+                  ? `Tu modelo activo (${ollamaCfg.model}) no genera video, aunque hay modelos de video disponibles en Ollama.`
+                  : `El servidor Ollama activo (${ollamaCfg.model}) solo dispone de modelos de texto/imagen, sin soporte de video.`,
+            };
+          }
+        }
+      } else if (provider === 'webservice' || provider === 'oneai') {
+        const conn = getEffectiveChatConnector(config);
+        const network = resolveConnectorNetworkConfig(config, conn.profile);
+        const res = await apiFetch('/api/webservice/probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            baseUrl: conn.profile.baseUrl,
+            platform: conn.profile.platform,
+            model: conn.profile.model,
+            secretEnvVar: conn.profile.secretEnvVar,
+            customPath: conn.profile.customPath,
+            proxyEnabled: network.proxyEnabled,
+            proxyUrl: network.proxyUrl,
+            customHeaderName: network.customHeaderName,
+            customHeaderValue: network.customHeaderValue,
+            customHeaders: network.customHeaders,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { ok?: boolean; models?: string[] };
+          if (data.ok && Array.isArray(data.models)) {
+            const activeSupportsVideo = VIDEO_MODEL_TOKEN_REGEX.test(conn.profile.model || '');
+            return {
+              ...syncBaseline,
+              supportsVideo: activeSupportsVideo,
+              detectedFrom: 'live-probe',
+              videoReason: activeSupportsVideo
+                ? `Modelo ${conn.profile.model} verificado con soporte de video.`
+                : `El endpoint WebService consultado (${conn.profile.model || conn.profile.platform}) no soporta generación de video.`,
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback to synchronous classification
+  }
+
+  return syncBaseline;
+}
+
