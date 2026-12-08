@@ -621,7 +621,7 @@ export function ChatWorkspace({
                     value={t.id}
                     className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
                   >
-                    Tema: {t.name}
+                    Tema: {t.name} ({t.buttonStyleLabel})
                   </option>
                 ))}
               </select>

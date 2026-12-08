@@ -130,9 +130,38 @@ function getKeyFilePath(): string {
   return path.join(resolvePiAgentDataDir(), 'vault.key');
 }
 
+function createRollingBackup(targetPath: string): void {
+  try {
+    if (!fs.existsSync(targetPath)) return;
+    const stat = fs.statSync(targetPath);
+    if (!stat.isFile() || stat.size === 0) return;
+    const bakPath = `${targetPath}.bak`;
+    const bakTmp = `${bakPath}.${process.pid}.${Date.now()}.tmp`;
+    fs.copyFileSync(targetPath, bakTmp);
+    try {
+      fs.chmodSync(bakTmp, 0o600);
+    } catch {
+      // ignore chmod on Windows NTFS
+    }
+    try {
+      fs.renameSync(bakTmp, bakPath);
+    } catch {
+      fs.copyFileSync(bakTmp, bakPath);
+      try {
+        fs.unlinkSync(bakTmp);
+      } catch {
+        // ignore cleanup
+      }
+    }
+  } catch {
+    // non-fatal rolling backup failure
+  }
+}
+
 function atomicWritePrivateFile(targetPath: string, data: string | Buffer): void {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  createRollingBackup(targetPath);
   const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, data, { mode: 0o600 });
   try {
@@ -140,7 +169,16 @@ function atomicWritePrivateFile(targetPath: string, data: string | Buffer): void
   } catch {
     // chmod may be a no-op on Windows NTFS; userData folder inherits user ACL
   }
-  fs.renameSync(tmpPath, targetPath);
+  try {
+    fs.renameSync(tmpPath, targetPath);
+  } catch {
+    fs.copyFileSync(tmpPath, targetPath);
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore temp cleanup failure
+    }
+  }
 }
 
 function resolveCandidateMasterKeys(): Buffer[] {
@@ -167,9 +205,10 @@ function resolveCandidateMasterKeys(): Buffer[] {
   }
 
   const keyFile = getKeyFilePath();
-  if (fs.existsSync(keyFile)) {
+  for (const candidateKeyPath of [keyFile, `${keyFile}.bak`]) {
+    if (!fs.existsSync(candidateKeyPath)) continue;
     try {
-      const raw = fs.readFileSync(keyFile, 'utf8').trim();
+      const raw = fs.readFileSync(candidateKeyPath, 'utf8').trim();
       const decoded = Buffer.from(raw, 'base64');
       if (decoded.length === 32) {
         pushUnique(decoded);
@@ -411,33 +450,45 @@ export function initPcVault(): PcVaultSummary {
   resolveMasterKey();
 
   const secretsFile = getSecretsFilePath();
-  if (fs.existsSync(secretsFile)) {
+  const secretBakFile = `${secretsFile}.bak`;
+  let loadedVault = false;
+
+  for (const candidatePath of [secretsFile, secretBakFile]) {
+    if (!fs.existsSync(candidatePath)) continue;
     try {
-      const raw = fs.readFileSync(secretsFile, 'utf8');
+      const raw = fs.readFileSync(candidatePath, 'utf8');
       const { payload, updatedAt, matchedKey } = decryptEnvelope(raw);
       cachedVaultPayload = payload;
       cachedVaultUpdatedAt = updatedAt;
       cachedMasterKey = matchedKey;
+      loadedVault = true;
+      if (candidatePath === secretBakFile) {
+        try {
+          atomicWritePrivateFile(secretsFile, raw);
+        } catch {
+          // non-fatal self-heal
+        }
+      }
+      break;
     } catch (err) {
       console.error(
-        '[pcVault] No se pudo descifrar secrets.vault.enc:',
+        `[pcVault] No se pudo descifrar ${path.basename(candidatePath)}:`,
         err instanceof Error ? err.message : String(err),
       );
-      try {
-        const bakPath = `${secretsFile}.bak.${Date.now()}`;
-        if (!fs.existsSync(bakPath)) {
-          fs.copyFileSync(secretsFile, bakPath);
+      if (candidatePath === secretsFile) {
+        try {
+          const corruptBakPath = `${secretsFile}.corrupt.${Date.now()}`;
+          if (!fs.existsSync(corruptBakPath)) {
+            fs.copyFileSync(secretsFile, corruptBakPath);
+          }
+        } catch {
+          // ignore backup error
         }
-      } catch {
-        // ignore backup error
       }
-      cachedVaultPayload = {
-        version: 2,
-        scopedSecrets: Object.create(null),
-        legacyUnscoped: Object.create(null),
-      };
     }
-  } else {
+  }
+
+  if (!loadedVault) {
     cachedVaultPayload = {
       version: 2,
       scopedSecrets: Object.create(null),
@@ -789,13 +840,11 @@ function sanitizeLocalAccountsList(raw: unknown): StoredLocalAccountSummary[] {
   return out;
 }
 
-function readWorkspaceStore(): WorkspaceDiskStore {
-  const filePath = getWorkspaceFilePath();
-  if (!fs.existsSync(filePath)) {
-    return { version: 1, updatedAt: 0, scopes: Object.create(null) };
-  }
+function parseWorkspaceStoreFile(candidatePath: string): WorkspaceDiskStore | null {
+  if (!fs.existsSync(candidatePath)) return null;
   try {
-    const raw = fs.readFileSync(filePath, 'utf8');
+    const raw = fs.readFileSync(candidatePath, 'utf8');
+    if (!raw.trim()) return null;
     const parsed = JSON.parse(raw) as Partial<WorkspaceDiskStore>;
     const safeScopes = Object.create(null) as Record<string, unknown>;
     if (parsed && parsed.scopes && typeof parsed.scopes === 'object') {
@@ -818,8 +867,34 @@ function readWorkspaceStore(): WorkspaceDiskStore {
       ...(activeProfileId ? { activeProfileId } : {}),
     };
   } catch {
-    return { version: 1, updatedAt: 0, scopes: Object.create(null) };
+    return null;
   }
+}
+
+function readWorkspaceStore(): WorkspaceDiskStore {
+  const filePath = getWorkspaceFilePath();
+  const bakPath = `${filePath}.bak`;
+  const primary = parseWorkspaceStoreFile(filePath);
+  const backup = parseWorkspaceStoreFile(bakPath);
+
+  if (primary) {
+    const primaryHasData =
+      Object.keys(primary.scopes).length > 0 ||
+      (primary.localAccounts?.length || 0) > 0;
+    if (!primaryHasData && backup) {
+      const backupHasData =
+        Object.keys(backup.scopes).length > 0 ||
+        (backup.localAccounts?.length || 0) > 0;
+      if (backupHasData) {
+        return backup;
+      }
+    }
+    return primary;
+  }
+  if (backup) {
+    return backup;
+  }
+  return { version: 1, updatedAt: 0, scopes: Object.create(null) };
 }
 
 export function readLocalAccountsState(): {

@@ -48,6 +48,18 @@ export const MEDIA_ENGINE_CATALOG: MediaEnginePreset[] = [
       'Generación abierta y gratuita sin clave obligatoria. Soporta flux, turbo, flux-realism, flux-anime o cualquier modelo compatible.',
   },
   {
+    engine: 'perchance-bridge',
+    label: 'Estudio Bridge · Perchance Gratis (Playwright)',
+    badge: 'Local · Gratis',
+    supportsKinds: ['image', 'sticker', 'gif'],
+    defaultUrl: 'http://127.0.0.1:8787',
+    defaultModel: 'perchance-playwright',
+    defaultSecretEnvVar: 'NONE',
+    defaultAuthMode: 'none',
+    description:
+      'Conecta con src/tools/estudio-bridge.mjs (Playwright + Chromium local) para generar imágenes, stickers y GIFs gratis desde tu generador Perchance sin API key.',
+  },
+  {
     engine: 'gradio',
     label: 'Puente Gradio / HF Space (Sin API · Ligero)',
     badge: 'Sin API',
@@ -262,6 +274,27 @@ export const WEB_PLATFORM_CATALOG: WebPlatformCatalogItem[] = [
   },
 ];
 
+export async function checkEstudioBridgeHealth(endpointUrl?: string): Promise<{
+  ok: boolean;
+  mode?: string;
+  generator?: string;
+  endpoint?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/media/estudio-bridge/health', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpointUrl: endpointUrl?.trim() || undefined }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    mode?: string;
+    generator?: string;
+    endpoint?: string;
+    error?: string;
+  };
+}
+
 export async function generateMediaViaBackend(params: {
   engine: MediaEngineType;
   kind: MediaKind;
@@ -271,6 +304,7 @@ export async function generateMediaViaBackend(params: {
   model?: string;
   aspectRatio?: string;
   durationSec?: number;
+  frames?: number;
   resolution?: string;
   generateAudio?: boolean;
   seed?: number;

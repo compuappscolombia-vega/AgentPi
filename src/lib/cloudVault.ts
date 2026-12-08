@@ -85,6 +85,25 @@ function timestampToMs(ts: unknown, fallback: number): number {
   return fallback;
 }
 
+const CLOUD_ALLOWED_THEMES = new Set<AppThemeId>([
+  'light',
+  'dark',
+  'silver',
+  'paper',
+  'sage',
+  'nord',
+  'mint',
+  'aurora',
+  'sakura',
+]);
+
+function toCloudSafeTheme(rawTheme: unknown): AppThemeId {
+  const norm = normalizeAppTheme(rawTheme);
+  if (CLOUD_ALLOWED_THEMES.has(norm)) return norm;
+  if (norm === 'titanium' || norm === 'emerald-glass') return 'silver';
+  return 'dark';
+}
+
 export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unknown> {
   const aiProvider =
     cfg.aiProvider === 'ollama'
@@ -114,7 +133,7 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
     cfg.responseStyle === 'concise' || cfg.responseStyle === 'detailed'
       ? cfg.responseStyle
       : 'balanced';
-  const theme = normalizeAppTheme(cfg.theme);
+  const theme = toCloudSafeTheme(cfg.theme);
 
   const widgetOrder = Array.isArray(cfg.widgetOrder)
     ? cfg.widgetOrder.filter((w) => typeof w === 'string').slice(0, 10)
@@ -195,8 +214,6 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
           .slice(0, 60)
           .map((m) => clampString(m, 160))
       : [],
-    localModelScanDirs: [],
-    discoveredLocalModels: [],
     proxyEnabled: Boolean(cfg.proxyEnabled),
     corporateProxyUrl: clampString(cfg.corporateProxyUrl || '', 300),
     webservicePlatform,
@@ -479,6 +496,7 @@ export async function loadOrCreateCloudWorkspace(
     const sessionsToSeed: ConversationSession[] = [cleanSession];
     const activeSessionId = sanitizeFirestoreId(cleanSession.id, 'sess');
     const preferredTheme = normalizeAppTheme(seedSnapshot.config?.theme);
+    const cloudSafeTheme = toCloudSafeTheme(preferredTheme);
     const cleanConfig: PiControlConfig = {
       ...DEFAULT_CONFIG,
       aiProvider: 'gemini',
@@ -512,7 +530,7 @@ export async function loadOrCreateCloudWorkspace(
         uid,
         displayName,
         bio: '',
-        preferredTheme,
+        preferredTheme: cloudSafeTheme,
         activeRoleId,
         activeSessionId,
         config: sanitizeConfigForCloud(cleanConfig),
@@ -815,7 +833,7 @@ export async function updateCloudUserHeader(
     updateBody.bio = clampString(patch.bio.trim(), 500);
   }
   if (patch.preferredTheme !== undefined) {
-    updateBody.preferredTheme = normalizeAppTheme(patch.preferredTheme);
+    updateBody.preferredTheme = toCloudSafeTheme(patch.preferredTheme);
   }
   if (patch.activeRoleId !== undefined) {
     updateBody.activeRoleId = sanitizeFirestoreId(patch.activeRoleId, 'role');

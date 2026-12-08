@@ -14,6 +14,9 @@ try {
 }
 
 app.setName('PiAgent');
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId('com.piagent.desktop');
+}
 
 let mainWindow = null;
 let serverProcess = null;
@@ -654,7 +657,10 @@ app.whenReady().then(async () => {
 
   createMainWindow(port);
 
-  if (app.isPackaged && updaterState.feedUrl) {
+  const hasAppUpdateYml =
+    app.isPackaged &&
+    fs.existsSync(path.join(process.resourcesPath || '', 'app-update.yml'));
+  if (app.isPackaged && (updaterState.feedUrl || hasAppUpdateYml)) {
     setTimeout(() => {
       void runUpdateCheck();
     }, 3500);

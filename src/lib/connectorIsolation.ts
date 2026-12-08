@@ -402,3 +402,190 @@ export function resolveConnectorNetworkConfig(
         : undefined,
   };
 }
+
+function isProfileDifferentFromDefault(
+  key: ConnectorKey,
+  prof?: IsolatedConnectorConfig,
+): boolean {
+  if (!prof) return false;
+  const def = DEFAULT_CONNECTOR_PROFILES[key] || DEFAULT_CONNECTOR_PROFILES['openai-compat'];
+  return (
+    (prof.baseUrl || '').trim() !== def.baseUrl ||
+    (prof.model || '').trim() !== def.model ||
+    (prof.secretEnvVar || '').trim() !== def.secretEnvVar ||
+    (prof.customPath || '').trim() !== def.customPath ||
+    (prof.discoveredModels?.length || 0) > 0 ||
+    (prof.headers?.length || 0) > 0 ||
+    (prof.proxyUrl || '').trim() !== '' ||
+    (prof.proxyMode || def.proxyMode) !== def.proxyMode
+  );
+}
+
+export function mergeConnectorProfilesByKey(
+  primary?: Record<string, IsolatedConnectorConfig>,
+  secondary?: Record<string, IsolatedConnectorConfig>,
+): Record<string, IsolatedConnectorConfig> {
+  const result = createAllDefaultConnectorProfiles();
+  const keys = Array.from(
+    new Set([
+      ...Object.keys(DEFAULT_CONNECTOR_PROFILES),
+      ...Object.keys(secondary || {}),
+      ...Object.keys(primary || {}),
+    ]),
+  ) as ConnectorKey[];
+
+  for (const key of keys) {
+    const baseDefault =
+      DEFAULT_CONNECTOR_PROFILES[key] || DEFAULT_CONNECTOR_PROFILES['openai-compat'];
+    const secProf = secondary?.[key];
+    const priProf = primary?.[key];
+    const secEdited = isProfileDifferentFromDefault(key, secProf);
+    const priEdited = isProfileDifferentFromDefault(key, priProf);
+
+    const chosen = priEdited
+      ? { ...baseDefault, ...secProf, ...priProf, platform: key }
+      : secEdited
+        ? { ...baseDefault, ...priProf, ...secProf, platform: key }
+        : { ...baseDefault, ...secProf, ...priProf, platform: key };
+
+    const mergedModels = Array.from(
+      new Set([
+        ...(priProf?.discoveredModels || []),
+        ...(secProf?.discoveredModels || []),
+      ].filter((m) => typeof m === 'string' && m.trim().length > 0)),
+    );
+
+    result[key] = {
+      ...chosen,
+      discoveredModels: mergedModels,
+      headers:
+        priProf?.headers && priProf.headers.length > 0
+          ? priProf.headers
+          : secProf?.headers || [],
+    };
+  }
+  return result;
+}
+
+export function mergeSavedConnectorsList(
+  primary?: ApiConnectorProfile[],
+  secondary?: ApiConnectorProfile[],
+): ApiConnectorProfile[] {
+  const byId = new Map<string, ApiConnectorProfile>();
+  for (const item of [...(secondary || []), ...(primary || [])]) {
+    if (!item || !item.id) continue;
+    const prev = byId.get(item.id);
+    if (!prev || (item.createdAt || 0) >= (prev.createdAt || 0)) {
+      byId.set(item.id, {
+        ...prev,
+        ...item,
+        discoveredModels: Array.from(
+          new Set([
+            ...(item.discoveredModels || []),
+            ...(prev?.discoveredModels || []),
+          ]),
+        ),
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function mergeSavedMediaConnectorsList(
+  primary?: PiControlConfig['savedMediaConnectors'],
+  secondary?: PiControlConfig['savedMediaConnectors'],
+): NonNullable<PiControlConfig['savedMediaConnectors']> {
+  const byId = new Map<string, NonNullable<PiControlConfig['savedMediaConnectors']>[number]>();
+  for (const item of [...(secondary || []), ...(primary || [])]) {
+    if (!item || !item.id) continue;
+    const prev = byId.get(item.id);
+    if (!prev || (item.createdAt || 0) >= (prev.createdAt || 0)) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function mergeSavedMcpServersList(
+  primary?: PiControlConfig['savedMcpServers'],
+  secondary?: PiControlConfig['savedMcpServers'],
+): NonNullable<PiControlConfig['savedMcpServers']> {
+  const byId = new Map<string, NonNullable<PiControlConfig['savedMcpServers']>[number]>();
+  for (const item of [...(secondary || []), ...(primary || [])]) {
+    if (!item || !item.id) continue;
+    const prev = byId.get(item.id);
+    if (!prev || (item.createdAt || 0) >= (prev.createdAt || 0)) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function mergeConfigPreservingApis(
+  baseConfig: PiControlConfig,
+  incomingConfig?: Partial<PiControlConfig>,
+  secondaryConfig?: Partial<PiControlConfig>,
+): PiControlConfig {
+  const mergedSaved = mergeSavedConnectorsList(
+    incomingConfig?.savedConnectors,
+    secondaryConfig?.savedConnectors,
+  );
+  const mergedMedia = mergeSavedMediaConnectorsList(
+    incomingConfig?.savedMediaConnectors,
+    secondaryConfig?.savedMediaConnectors,
+  );
+  const mergedMcp = mergeSavedMcpServersList(
+    incomingConfig?.savedMcpServers,
+    secondaryConfig?.savedMcpServers,
+  );
+  const mergedProfiles = mergeConnectorProfilesByKey(
+    incomingConfig?.connectorProfilesByKey,
+    secondaryConfig?.connectorProfilesByKey,
+  );
+  const mergedOllamaModels = Array.from(
+    new Set([
+      ...(incomingConfig?.ollamaDiscoveredModels || []),
+      ...(secondaryConfig?.ollamaDiscoveredModels || []),
+    ]),
+  );
+  const mergedWsModels = Array.from(
+    new Set([
+      ...(incomingConfig?.discoveredWebserviceModels || []),
+      ...(secondaryConfig?.discoveredWebserviceModels || []),
+    ]),
+  );
+  const mergedScanDirs = Array.from(
+    new Set([
+      ...(incomingConfig?.localModelScanDirs || []),
+      ...(secondaryConfig?.localModelScanDirs || []),
+    ]),
+  );
+  const mergedLocalModels =
+    incomingConfig?.discoveredLocalModels && incomingConfig.discoveredLocalModels.length > 0
+      ? incomingConfig.discoveredLocalModels
+      : secondaryConfig?.discoveredLocalModels || [];
+
+  const candidateActiveConnId =
+    incomingConfig?.activeSavedConnectorId ||
+    secondaryConfig?.activeSavedConnectorId ||
+    '';
+  const validActiveConnId =
+    candidateActiveConnId && mergedSaved.some((c) => c.id === candidateActiveConnId)
+      ? candidateActiveConnId
+      : '';
+
+  return {
+    ...baseConfig,
+    ...(secondaryConfig || {}),
+    ...(incomingConfig || {}),
+    savedConnectors: mergedSaved,
+    activeSavedConnectorId: validActiveConnId,
+    savedMediaConnectors: mergedMedia,
+    savedMcpServers: mergedMcp,
+    connectorProfilesByKey: mergedProfiles,
+    ollamaDiscoveredModels: mergedOllamaModels,
+    discoveredWebserviceModels: mergedWsModels,
+    localModelScanDirs: mergedScanDirs,
+    discoveredLocalModels: mergedLocalModels,
+  };
+}

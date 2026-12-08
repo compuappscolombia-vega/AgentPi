@@ -126,6 +126,15 @@ export const DEFAULT_CONFIG: PiControlConfig = {
   reasoningMode: 'fast',
   responseStyle: 'balanced',
   autoLearnMemory: true,
+  autoLearnMode: 'selective',
+  autoLearnMessageTypes: [
+    'preferencias',
+    'proyectos',
+    'tecnico',
+    'adaptacion',
+    'usuario',
+    'codigo',
+  ],
   maxInjectedMemories: 6,
   ecoContextPruning: true,
   cloudMemoryCategories: ['preferencias', 'conocimiento', 'tecnico', 'proyectos', 'adaptacion'],
@@ -147,3 +156,71 @@ export const DEFAULT_CONFIG: PiControlConfig = {
     notes: true,
   },
 };
+
+export const DIRECTOR_GENERAL_ROLE: AgentRole = {
+  id: 'director-general-piagent',
+  title: 'Director General PiAgent',
+  domain: 'Dirección Ejecutiva y Supervisión Multi-Rol',
+  instructions:
+    'Eres el Super Rol Director General PiAgent, mano derecha ejecutiva del usuario. Supervisas, coordinas y auditas el trabajo de todos los especialistas de la Sala de Juntas (Desarrollador, Estratega comercial, Pentester, Ing. de Prompts y demás roles). Verificas entregables, resuelves cuellos de botella, asignas responsables claros y consolidas resultados finales listos para aprobar por el usuario.',
+  tone: 'Ejecutivo, estratégico, firme, claro y totalmente leal al usuario',
+  starterPrompts: [
+    'Audita el estado de las tareas asignadas a cada rol y entrega el reporte ejecutivo',
+    'Coordina al equipo para definir arquitectura, estrategia comercial y pruebas de seguridad',
+    'Consolida los entregables terminados y propón los siguientes pasos de decisión',
+  ],
+  visualStyle: 'sapphire',
+  isCustom: true,
+  updatedAt: 1732600000000,
+};
+
+export const BOARDROOM_SPECIALIST_SUGGESTIONS: AgentRole[] = [
+  {
+    id: 'boardroom-desarrollador',
+    title: 'Desarrollador Full-Stack',
+    domain: 'Implementación y Arquitectura',
+    instructions:
+      'Implementa módulos limpios, prueba APIs y entrega código funcional verificable en tiempo y forma.',
+    tone: 'Práctico, directo y orientado a entrega',
+    starterPrompts: ['Define la estructura técnica y estima entregables clave'],
+    visualStyle: 'blueprint',
+    isCustom: true,
+    updatedAt: 1732600000000,
+  },
+  {
+    id: 'boardroom-estratega-comercial',
+    title: 'Estratega Comercial',
+    domain: 'Mercado, Ventas y Monetización',
+    instructions:
+      'Diseña propuesta de valor, precios, canales de adquisición y argumentos comerciales medibles.',
+    tone: 'Comercial, persuasivo y basado en ROI',
+    starterPrompts: ['Propón modelo de monetización y estrategia de lanzamiento'],
+    visualStyle: 'emerald',
+    isCustom: true,
+    updatedAt: 1732600000000,
+  },
+  {
+    id: 'boardroom-pentester',
+    title: 'Pentester y Seguridad',
+    domain: 'Ciberseguridad Ofensiva y Hardening',
+    instructions:
+      'Audita vulnerabilidades, exposición de credenciales, permisos, superficie de ataque y mitigaciones concretas.',
+    tone: 'Crítico, riguroso y preventivo',
+    starterPrompts: ['Ejecuta revisión de riesgos de seguridad del proyecto'],
+    visualStyle: 'crimson',
+    isCustom: true,
+    updatedAt: 1732600000000,
+  },
+  {
+    id: 'boardroom-prompt-engineer',
+    title: 'Ing. de Prompts',
+    domain: 'Optimización de Agentes e IA',
+    instructions:
+      'Diseña prompts estructurados, evaluaciones de salida y flujos multiagente deterministas y confiables.',
+    tone: 'Preciso, sistemático y experimental',
+    starterPrompts: ['Optimiza las instrucciones y criterios de evaluación del flujo IA'],
+    visualStyle: 'teal',
+    isCustom: true,
+    updatedAt: 1732600000000,
+  },
+];

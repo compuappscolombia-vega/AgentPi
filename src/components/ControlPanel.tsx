@@ -1108,33 +1108,135 @@ export function ControlPanel({
     }
 
     if (id === 'memory') {
+      const currentMode =
+        config.autoLearnMode ||
+        (config.autoLearnMemory ? 'selective' : 'disabled');
+      const selectedTypes = config.autoLearnMessageTypes || [
+        'preferencias',
+        'conocimiento',
+        'proyectos',
+        'tecnico',
+        'adaptacion',
+        'usuario',
+      ];
+      const toggleAutoLearnType = (
+        key: NonNullable<typeof config.autoLearnMessageTypes>[number],
+      ) => {
+        const exists = selectedTypes.includes(key);
+        const next = exists
+          ? selectedTypes.filter((item) => item !== key)
+          : [...selectedTypes, key];
+        onUpdateConfig({ autoLearnMessageTypes: next });
+      };
+
       return (
         <section key={id} className="p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              Memoria a largo plazo
+              Memoria y auto-aprendizaje
             </h3>
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
               Máx {config.maxInjectedMemories}
             </span>
           </div>
 
-          <label className="flex items-center justify-between gap-2 cursor-pointer">
-            <div>
-              <span className="block text-xs font-medium text-slate-700 dark:text-slate-200">
-                Aprendizaje automático
-              </span>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                Extrae preferencias y contexto localmente
-              </span>
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-200">
+              Modo de extracción automática
+            </span>
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950/70">
+              {(
+                [
+                  {
+                    id: 'aggressive',
+                    label: 'Agresivo',
+                    hint: 'Extrae cada detalle técnico, proyecto y estilo',
+                  },
+                  {
+                    id: 'selective',
+                    label: 'Selectivo',
+                    hint: 'Solo preferencias y datos clave duraderos',
+                  },
+                  {
+                    id: 'disabled',
+                    label: 'Desactivado',
+                    hint: 'Solo guardado manual de recuerdos',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = currentMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.hint}
+                    onClick={() =>
+                      onUpdateConfig({
+                        autoLearnMode: opt.id,
+                        autoLearnMemory: opt.id !== 'disabled',
+                      })
+                    }
+                    className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors text-center ${
+                      active
+                        ? 'bg-slate-900 text-white shadow-xs dark:bg-blue-600'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
-            <input
-              type="checkbox"
-              checked={config.autoLearnMemory}
-              onChange={(e) => onUpdateConfig({ autoLearnMemory: e.target.checked })}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-            />
-          </label>
+            <p className="text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+              {currentMode === 'aggressive'
+                ? 'Aprendizaje agresivo: analiza a fondo cada turno para capturar hasta 5 recuerdos nuevos.'
+                : currentMode === 'selective'
+                  ? 'Aprendizaje selectivo: guarda solo datos reutilizables evitando saludos o ruido.'
+                  : 'Desactivado: Pi no extraerá recuerdos automáticamente hasta que lo reactives.'}
+            </p>
+          </div>
+
+          {currentMode !== 'disabled' && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                Tipos de mensajes y temas a analizar
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'preferencias', label: 'Preferencias' },
+                    { id: 'proyectos', label: 'Proyectos' },
+                    { id: 'tecnico', label: 'Técnico' },
+                    { id: 'conocimiento', label: 'Conocimiento' },
+                    { id: 'adaptacion', label: 'Adaptación' },
+                    { id: 'usuario', label: 'Del usuario' },
+                    { id: 'asistente', label: 'Respuestas Pi' },
+                    { id: 'codigo', label: 'Código / CLI' },
+                  ] as const
+                ).map((item) => {
+                  const checked = selectedTypes.includes(item.id);
+                  return (
+                    <label
+                      key={item.id}
+                      className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-blue-500/40 bg-blue-50/70 text-slate-900 dark:border-cyan-400/40 dark:bg-cyan-950/30 dark:text-slate-100'
+                          : 'border-slate-200/80 bg-white/70 text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleAutoLearnType(item.id)}
+                        className="h-3 w-3 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <label className="block">
             <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">

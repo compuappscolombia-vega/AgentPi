@@ -51,6 +51,16 @@
     var(--pi-neon-3),
     var(--pi-neon-1)
   );
+  --pi-btn-bg: #0f172a;
+  --pi-btn-hover: #1e293b;
+  --pi-btn-text: #ffffff;
+  --pi-btn-border: transparent;
+  --pi-btn-radius: 0.5rem;
+  --pi-btn-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+  --pi-btn-sec-bg: #ffffff;
+  --pi-btn-sec-hover: #f1f5f9;
+  --pi-btn-sec-text: #334155;
+  --pi-btn-sec-border: #cbd5e1;
   color-scheme: light;
 }
 
@@ -67,6 +77,16 @@ html[data-theme="dark"].dark {
   --pi-neon-3: #34d399;
   --pi-neon-glow-1: rgba(34, 211, 238, 0.38);
   --pi-neon-glow-2: rgba(59, 130, 246, 0.28);
+  --pi-btn-bg: linear-gradient(135deg, #2563eb, #0284c7);
+  --pi-btn-hover: linear-gradient(135deg, #3b82f6, #06b6d4);
+  --pi-btn-text: #ffffff;
+  --pi-btn-border: rgba(34, 211, 238, 0.45);
+  --pi-btn-radius: 0.5rem;
+  --pi-btn-shadow: 0 4px 14px -4px rgba(34, 211, 238, 0.35);
+  --pi-btn-sec-bg: #0f172a;
+  --pi-btn-sec-hover: #1e293b;
+  --pi-btn-sec-text: #e2e8f0;
+  --pi-btn-sec-border: #1e293b;
   color-scheme: dark;
 }
 
@@ -338,7 +358,234 @@ html[data-theme="sakura"].dark {
   --pi-neon-3: #fbbf24;
   --pi-neon-glow-1: rgba(232, 121, 249, 0.40);
   --pi-neon-glow-2: rgba(251, 113, 133, 0.30);
+  --pi-btn-bg: linear-gradient(135deg, #db2777, #9333ea);
+  --pi-btn-hover: linear-gradient(135deg, #ec4899, #a855f7);
+  --pi-btn-text: #ffffff;
+  --pi-btn-border: rgba(244, 114, 182, 0.5);
+  --pi-btn-radius: 0.75rem;
+  --pi-btn-shadow: 0 6px 18px -5px rgba(232, 121, 249, 0.42);
   color-scheme: dark;
+}
+
+/* Theme 9: Titanio Ejecutivo (3D beveled metallic buttons + cool matte titanium surfaces) */
+html[data-theme="titanium"] {
+  --color-slate-50: #d9dfe8;
+  --color-slate-100: #cbd2de;
+  --color-slate-200: #b2bccb;
+  --color-slate-300: #95a2b4;
+  --color-slate-400: #5c6778;
+  --color-slate-500: #465161;
+  --color-slate-600: #333c4a;
+  --color-slate-700: #232a35;
+  --color-slate-800: #171d26;
+  --color-slate-900: #0f141c;
+  --color-slate-950: #090c12;
+  --color-blue-600: #0369a1;
+  --color-blue-700: #075985;
+  --color-blue-50: #d1e3f2;
+
+  --pi-surface-bg: #ced5df;
+  --pi-card-bg: #dce1e9;
+  --pi-subtle-bg: #d3d9e3;
+  --pi-field-bg: #e4e8ef;
+  --pi-active-tint: #c3d3e4;
+  --pi-neon-1: #475569;
+  --pi-neon-2: #0369a1;
+  --pi-neon-3: #94a3b8;
+  --pi-neon-glow-1: rgba(3, 105, 161, 0.34);
+  --pi-neon-glow-2: rgba(71, 85, 105, 0.30);
+  --pi-btn-bg: linear-gradient(180deg, #1e3a5f 0%, #0f172a 100%);
+  --pi-btn-hover: linear-gradient(180deg, #0369a1 0%, #1e293b 100%);
+  --pi-btn-text: #f8fafc;
+  --pi-btn-border: #64748b;
+  --pi-btn-radius: 0.375rem;
+  --pi-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 3px 6px rgba(15, 23, 42, 0.25);
+  --pi-btn-sec-bg: linear-gradient(180deg, #edf1f6 0%, #d3dae5 100%);
+  --pi-btn-sec-hover: linear-gradient(180deg, #ffffff 0%, #dce2ec 100%);
+  --pi-btn-sec-text: #171d26;
+  --pi-btn-sec-border: #94a3b8;
+  color-scheme: light;
+}
+
+html[data-theme="titanium"] body,
+html[data-theme="titanium"] .bg-slate-50,
+html[data-theme="titanium"] .bg-slate-100 {
+  background-color: #ced5df;
+  background-image: linear-gradient(145deg, #e0e5ec 0%, #cbd2dc 55%, #b9c2cf 100%);
+}
+
+html[data-theme="titanium"] .bg-white,
+html[data-theme="titanium"] .bg-white\/95,
+html[data-theme="titanium"] .bg-white\/90 {
+  background-color: #dce1e9;
+  background-image: linear-gradient(160deg, #e7ebf1 0%, #d7dde7 100%);
+}
+
+/* Theme 10: Obsidiana Filo (Sharp geometric carbon & glowing edge-cut buttons) */
+html[data-theme="obsidian"].dark {
+  --color-slate-950: #07080b;
+  --color-slate-900: #111319;
+  --color-slate-800: #222633;
+  --color-slate-700: #343b4e;
+  --color-slate-600: #525d78;
+  --color-slate-500: #7f8ca8;
+  --color-slate-400: #a6b2cc;
+  --color-slate-300: #ced7ea;
+  --color-slate-200: #e2e8f5;
+  --color-slate-100: #f1f5fc;
+  --color-slate-50: #f8fafc;
+  --color-blue-600: #0891b2;
+  --color-blue-500: #06b6d4;
+  --color-cyan-400: #22d3ee;
+
+  --pi-surface-bg: #07080b;
+  --pi-card-bg: #111319;
+  --pi-subtle-bg: #141720;
+  --pi-field-bg: #0a0c10;
+  --pi-active-tint: #102a36;
+  --pi-neon-1: #06b6d4;
+  --pi-neon-2: #22d3ee;
+  --pi-neon-3: #e2e8f0;
+  --pi-neon-glow-1: rgba(6, 182, 212, 0.42);
+  --pi-neon-glow-2: rgba(34, 211, 238, 0.25);
+  --pi-btn-bg: linear-gradient(135deg, #0e7490 0%, #155e75 100%);
+  --pi-btn-hover: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%);
+  --pi-btn-text: #ffffff;
+  --pi-btn-border: #22d3ee;
+  --pi-btn-radius: 0.25rem;
+  --pi-btn-shadow: 0 0 0 1px rgba(34, 211, 238, 0.35), 0 4px 12px rgba(6, 182, 212, 0.24);
+  --pi-btn-sec-bg: #111319;
+  --pi-btn-sec-hover: #1b202b;
+  --pi-btn-sec-text: #e2e8f5;
+  --pi-btn-sec-border: #334155;
+  color-scheme: dark;
+}
+
+/* Theme 11: Cobalto Técnico (Deep engineering navy + tactile cobalt elevated buttons) */
+html[data-theme="cobalt"].dark {
+  --color-slate-950: #091326;
+  --color-slate-900: #11203d;
+  --color-slate-800: #1f345e;
+  --color-slate-700: #2e487d;
+  --color-slate-600: #4c6ba8;
+  --color-slate-500: #7c97cc;
+  --color-slate-400: #a4b9e3;
+  --color-slate-300: #cddaf5;
+  --color-slate-200: #e2ebfc;
+  --color-slate-100: #f0f5fe;
+  --color-slate-50: #f8faff;
+  --color-blue-600: #2563eb;
+  --color-blue-500: #3b82f6;
+  --color-cyan-400: #60a5fa;
+
+  --pi-surface-bg: #091326;
+  --pi-card-bg: #11203d;
+  --pi-subtle-bg: #142547;
+  --pi-field-bg: #0c1830;
+  --pi-active-tint: #1b3668;
+  --pi-neon-1: #3b82f6;
+  --pi-neon-2: #60a5fa;
+  --pi-neon-3: #38bdf8;
+  --pi-neon-glow-1: rgba(59, 130, 246, 0.44);
+  --pi-neon-glow-2: rgba(56, 189, 248, 0.30);
+  --pi-btn-bg: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
+  --pi-btn-hover: linear-gradient(180deg, #60a5fa 0%, #2563eb 100%);
+  --pi-btn-text: #ffffff;
+  --pi-btn-border: #60a5fa;
+  --pi-btn-radius: 0.625rem;
+  --pi-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 14px -2px rgba(37, 99, 235, 0.52);
+  --pi-btn-sec-bg: #15284c;
+  --pi-btn-sec-hover: #1e3766;
+  --pi-btn-sec-text: #e2ebfc;
+  --pi-btn-sec-border: #2e487d;
+  color-scheme: dark;
+}
+
+/* Theme 12: Cristal Esmeralda (Soft pearl-jade frosted glass buttons + smooth edges) */
+html[data-theme="emerald-glass"] {
+  --color-slate-50: #e3eee8;
+  --color-slate-100: #d4e5dc;
+  --color-slate-200: #b8d3c5;
+  --color-slate-300: #93bca8;
+  --color-slate-400: #4c7462;
+  --color-slate-500: #375c4b;
+  --color-slate-600: #254638;
+  --color-slate-700: #173428;
+  --color-slate-800: #0d251b;
+  --color-slate-900: #071c14;
+  --color-slate-950: #04120c;
+  --color-blue-600: #047857;
+  --color-blue-700: #065f46;
+  --color-blue-50: #cceee0;
+
+  --pi-surface-bg: #e3eee8;
+  --pi-card-bg: #eff7f3;
+  --pi-subtle-bg: #e7f2ec;
+  --pi-field-bg: #f6fbf8;
+  --pi-active-tint: #cbead9;
+  --pi-neon-1: #059669;
+  --pi-neon-2: #0d9488;
+  --pi-neon-3: #34d399;
+  --pi-neon-glow-1: rgba(5, 150, 105, 0.34);
+  --pi-neon-glow-2: rgba(13, 148, 136, 0.26);
+  --pi-btn-bg: linear-gradient(135deg, #059669 0%, #0f766e 100%);
+  --pi-btn-hover: linear-gradient(135deg, #10b981 0%, #0d9488 100%);
+  --pi-btn-text: #ffffff;
+  --pi-btn-border: rgba(16, 185, 129, 0.45);
+  --pi-btn-radius: 0.75rem;
+  --pi-btn-shadow: 0 5px 14px -4px rgba(5, 150, 105, 0.38);
+  --pi-btn-sec-bg: rgba(246, 251, 248, 0.85);
+  --pi-btn-sec-hover: #ffffff;
+  --pi-btn-sec-text: #0d251b;
+  --pi-btn-sec-border: #8ec1ab;
+  color-scheme: light;
+}
+
+html[data-theme="emerald-glass"] .bg-white,
+html[data-theme="emerald-glass"] .bg-white\/95,
+html[data-theme="emerald-glass"] .bg-white\/90 {
+  background-color: #eff7f3;
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.82), rgba(223, 240, 231, 0.88));
+}
+
+/* Global Theme-Reactive Button Chrome (for themes that define custom button styles) */
+html[data-theme="titanium"] button[class*="bg-slate-900"],
+html[data-theme="titanium"] button[class*="bg-blue-600"],
+html[data-theme="obsidian"] button[class*="bg-slate-900"],
+html[data-theme="obsidian"] button[class*="bg-blue-600"],
+html[data-theme="cobalt"] button[class*="bg-slate-900"],
+html[data-theme="cobalt"] button[class*="bg-blue-600"],
+html[data-theme="emerald-glass"] button[class*="bg-slate-900"],
+html[data-theme="emerald-glass"] button[class*="bg-blue-600"],
+html[data-theme="aurora"] button[class*="bg-blue-600"],
+html[data-theme="sakura"] button[class*="bg-blue-600"],
+.pi-theme-btn-primary {
+  background: var(--pi-btn-bg) !important;
+  color: var(--pi-btn-text) !important;
+  border: 1px solid var(--pi-btn-border) !important;
+  border-radius: var(--pi-btn-radius) !important;
+  box-shadow: var(--pi-btn-shadow);
+  transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
+}
+
+html[data-theme="titanium"] button[class*="bg-slate-900"]:hover:not(:disabled),
+html[data-theme="titanium"] button[class*="bg-blue-600"]:hover:not(:disabled),
+html[data-theme="obsidian"] button[class*="bg-slate-900"]:hover:not(:disabled),
+html[data-theme="obsidian"] button[class*="bg-blue-600"]:hover:not(:disabled),
+html[data-theme="cobalt"] button[class*="bg-slate-900"]:hover:not(:disabled),
+html[data-theme="cobalt"] button[class*="bg-blue-600"]:hover:not(:disabled),
+html[data-theme="emerald-glass"] button[class*="bg-slate-900"]:hover:not(:disabled),
+html[data-theme="emerald-glass"] button[class*="bg-blue-600"]:hover:not(:disabled),
+.pi-theme-btn-primary:hover:not(:disabled) {
+  background: var(--pi-btn-hover) !important;
+  transform: translateY(-1px);
+}
+
+html[data-theme="titanium"] button[class*="border-slate-200"][class*="px-"],
+html[data-theme="obsidian"] button[class*="border-slate-200"][class*="px-"],
+html[data-theme="cobalt"] button[class*="border-slate-200"][class*="px-"],
+html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"] {
+  border-radius: var(--pi-btn-radius);
 }
 
 /* ============================================================================

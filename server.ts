@@ -695,28 +695,58 @@ async function startServer() {
 
   app.post('/api/pi/extract-memory', async (req, res) => {
     try {
-      const { userMessage, assistantMessage, roleTitle } = req.body as {
+      const {
+        userMessage,
+        assistantMessage,
+        roleTitle,
+        autoLearnMode,
+        autoLearnMessageTypes,
+      } = req.body as {
         userMessage?: string;
         assistantMessage?: string;
         roleTitle?: string;
+        autoLearnMode?: 'aggressive' | 'selective' | 'disabled';
+        autoLearnMessageTypes?: string[];
       };
+
+      if (autoLearnMode === 'disabled') {
+        res.json({ memories: [] });
+        return;
+      }
 
       if (!userMessage?.trim() || !assistantMessage?.trim()) {
         res.json({ memories: [] });
         return;
       }
 
+      const mode = autoLearnMode || 'selective';
+      const maxItems = mode === 'aggressive' ? 5 : 3;
+      const types =
+        Array.isArray(autoLearnMessageTypes) && autoLearnMessageTypes.length > 0
+          ? autoLearnMessageTypes
+          : ['preferencias', 'conocimiento', 'proyectos', 'tecnico', 'adaptacion', 'usuario'];
+      const allowedCats = ['preferencias', 'conocimiento', 'tecnico', 'proyectos', 'adaptacion'].filter((c) =>
+        types.includes(c),
+      );
+      const effectiveCats =
+        allowedCats.length > 0
+          ? allowedCats
+          : ['preferencias', 'conocimiento', 'tecnico', 'proyectos', 'adaptacion'];
+      const includeUser = types.includes('usuario') || types.includes('codigo');
+      const includeAssistant = types.includes('asistente') || mode === 'aggressive';
+
       const ai = getGeminiClient();
       const promptText = [
         `Analiza esta interacción entre el usuario y el Agente Pi (rol activo: ${roleTitle || 'General'}).`,
-        'Objetivo de auto-aprendizaje: identifica aprendizajes duraderos que ayuden a Pi a adaptarse mejor al usuario en futuras sesiones:',
-        '1) Preferencias de comunicación, idioma, formato o nivel técnico.',
-        '2) Proyectos activos, objetivos, herramientas o contexto profesional/personal.',
-        '3) Correcciones o adaptaciones específicas de comportamiento solicitadas por el usuario.',
-        'Si el turno es un saludo o consulta efímera sin información reutilizable, devuelve [].',
-        `Usuario: ${userMessage}`,
-        `Pi: ${assistantMessage.slice(0, 1200)}`,
-      ].join('\n\n');
+        mode === 'aggressive'
+          ? `Objetivo de auto-aprendizaje AGRESIVO: extrae hasta ${maxItems} aprendizajes útiles (preferencias, arquitectura, código, objetivos o decisiones aunque parezcan detalles menores).`
+          : `Objetivo de auto-aprendizaje SELECTIVO: identifica máximo ${maxItems} aprendizajes duraderos clave. Si el turno es un saludo o consulta efímera, devuelve [].`,
+        `Categorías permitidas exclusivamente: ${effectiveCats.join(', ')}.`,
+        includeUser ? `Usuario: ${userMessage}` : '',
+        includeAssistant ? `Pi: ${assistantMessage.slice(0, 1400)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
       const extractAttempts: ModelAttempt[] = [
         { model: 'gemini-3.1-flash-lite', thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
@@ -746,7 +776,7 @@ async function startServer() {
                     },
                     category: {
                       type: Type.STRING,
-                      description: 'Una de: preferencias, conocimiento, tecnico, proyectos, adaptacion',
+                      description: `Una de: ${effectiveCats.join(', ')}`,
                     },
                     importance: {
                       type: Type.INTEGER,
@@ -778,7 +808,14 @@ async function startServer() {
       try {
         const candidate = JSON.parse(raw);
         if (Array.isArray(candidate)) {
-          parsed = candidate.slice(0, 3);
+          parsed = candidate
+            .filter(
+              (m) =>
+                typeof m?.content === 'string' &&
+                m.content.trim().length > 4 &&
+                effectiveCats.includes(String(m.category || '').toLowerCase()),
+            )
+            .slice(0, maxItems);
         }
       } catch {
         parsed = [];
@@ -1993,6 +2030,8 @@ async function startServer() {
         userMessage,
         assistantMessage,
         roleTitle,
+        autoLearnMode,
+        autoLearnMessageTypes,
       } = req.body as {
         baseUrl?: string;
         model?: string;
@@ -2004,11 +2043,33 @@ async function startServer() {
         userMessage?: string;
         assistantMessage?: string;
         roleTitle?: string;
+        autoLearnMode?: 'aggressive' | 'selective' | 'disabled';
+        autoLearnMessageTypes?: string[];
       };
+      if (autoLearnMode === 'disabled') {
+        res.json({ memories: [] });
+        return;
+      }
       if (!userMessage?.trim() || !assistantMessage?.trim()) {
         res.json({ memories: [] });
         return;
       }
+      const mode = autoLearnMode || 'selective';
+      const maxItems = mode === 'aggressive' ? 5 : 3;
+      const types =
+        Array.isArray(autoLearnMessageTypes) && autoLearnMessageTypes.length > 0
+          ? autoLearnMessageTypes
+          : ['preferencias', 'conocimiento', 'proyectos', 'tecnico', 'adaptacion', 'usuario'];
+      const allowedCats = ['preferencias', 'conocimiento', 'tecnico', 'proyectos', 'adaptacion'].filter((c) =>
+        types.includes(c),
+      );
+      const effectiveCats =
+        allowedCats.length > 0
+          ? allowedCats
+          : ['preferencias', 'conocimiento', 'tecnico', 'proyectos', 'adaptacion'];
+      const includeUser = types.includes('usuario') || types.includes('codigo');
+      const includeAssistant = types.includes('asistente') || mode === 'aggressive';
+
       const allowLocal = isRequestLocal(req);
       const normalizedBase = normalizeOllamaTargetBase(
         baseUrl,
@@ -2027,11 +2088,15 @@ async function startServer() {
       const safeModel = (model || 'llama3.2').trim() || 'llama3.2';
       const promptText = [
         `Analiza esta interacción entre el usuario y el Agente Pi (rol activo: ${roleTitle || 'General'}).`,
-        'Devuelve exclusivamente un JSON con formato {"memories": [{"content": "...", "category": "preferencias|conocimiento|tecnico|proyectos|adaptacion", "importance": 1..5}]}.',
-        'Si no hay aprendizajes duraderos o preferencias útiles, devuelve {"memories": []}.',
-        `Usuario: ${userMessage}`,
-        `Pi: ${assistantMessage.slice(0, 1200)}`,
-      ].join('\n\n');
+        mode === 'aggressive'
+          ? `Modo agresivo: extrae hasta ${maxItems} hechos, preferencias, código o contexto útil.`
+          : `Modo selectivo: extrae máximo ${maxItems} aprendizajes duraderos. Si no hay, devuelve {"memories": []}.`,
+        `Devuelve exclusivamente un JSON con formato {"memories": [{"content": "...", "category": "${effectiveCats.join('|')}", "importance": 1..5}]}.`,
+        includeUser ? `Usuario: ${userMessage}` : '',
+        includeAssistant ? `Pi: ${assistantMessage.slice(0, 1400)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
       const endpoint = target.isV1
         ? `${target.url}/chat/completions`
@@ -2079,8 +2144,13 @@ async function startServer() {
           : [];
       res.json({
         memories: list
-          .filter((m) => typeof m?.content === 'string' && m.content.trim().length > 5)
-          .slice(0, 3),
+          .filter(
+            (m) =>
+              typeof m?.content === 'string' &&
+              m.content.trim().length > 5 &&
+              effectiveCats.includes(String(m.category || '').toLowerCase()),
+          )
+          .slice(0, maxItems),
       });
     } catch {
       res.json({ memories: [] });
@@ -3660,6 +3730,67 @@ async function startServer() {
     }
   });
 
+  app.post('/api/media/estudio-bridge/health', async (req, res) => {
+    if (!requireAuthScope(req, res)) return;
+    if (!isRequestLocal(req)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Estudio Bridge solo se puede consultar desde localhost en este equipo.',
+      });
+      return;
+    }
+    const body = (req.body || {}) as { endpointUrl?: string };
+    const rawUrl = (body.endpointUrl || 'http://127.0.0.1:8787').trim().replace(/\/+$/, '');
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ ok: false, error: 'URL de Estudio Bridge inválida.' });
+      return;
+    }
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      !['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname.toLowerCase())
+    ) {
+      res.status(403).json({
+        ok: false,
+        error: 'Por seguridad, Estudio Bridge solo permite direcciones locales (127.0.0.1 / localhost).',
+      });
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const targetHealth = `${parsed.origin}/health`;
+      const upstreamRes = await fetch(targetHealth, { signal: controller.signal });
+      if (!upstreamRes.ok) {
+        throw new Error(`El bridge respondió HTTP ${upstreamRes.status}`);
+      }
+      const data = (await upstreamRes.json()) as {
+        ok?: boolean;
+        mode?: string;
+        generator?: string;
+      };
+      res.json({
+        ok: Boolean(data.ok),
+        mode: data.mode || 'estudio-bridge',
+        generator: data.generator || '',
+        endpoint: parsed.origin,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        endpoint: parsed.origin,
+        error:
+          err instanceof Error
+            ? `No responde Estudio Bridge en ${parsed.origin}: ${err.message}. Ejecuta "node estudio-bridge.mjs --rest --headed" dentro de src/tools.`
+            : 'No se pudo conectar con Estudio Bridge.',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   app.post('/api/media/generate', async (req, res) => {
     const body = (req.body || {}) as {
       engine?: string;
@@ -3670,6 +3801,7 @@ async function startServer() {
       model?: string;
       aspectRatio?: string;
       durationSec?: number;
+      frames?: number;
       resolution?: string;
       generateAudio?: boolean;
       idempotencyKey?: string;
@@ -3705,9 +3837,100 @@ async function startServer() {
     const customHdr = resolvedHdrs.requestHeaders;
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 90000);
+    const timer = setTimeout(
+      () => controller.abort(),
+      engine === 'perchance-bridge' ? 185000 : 90000,
+    );
 
     try {
+      if (engine === 'perchance-bridge') {
+        if (!requireAuthScope(req, res)) return;
+        if (!allowLocal) {
+          throw new Error(
+            'Estudio Bridge (Playwright local) solo está disponible cuando ejecutas PiAgent localmente en este PC.',
+          );
+        }
+        const rawBridgeUrl = (body.endpointUrl || 'http://127.0.0.1:8787')
+          .trim()
+          .replace(/\/+$/, '');
+        let parsedBridge: URL;
+        try {
+          parsedBridge = new URL(rawBridgeUrl);
+        } catch {
+          throw new Error('URL de Estudio Bridge inválida.');
+        }
+        if (
+          !['http:', 'https:'].includes(parsedBridge.protocol) ||
+          !['127.0.0.1', 'localhost', '::1'].includes(parsedBridge.hostname.toLowerCase())
+        ) {
+          throw new Error(
+            'Por seguridad, Estudio Bridge solo permite conexiones locales (127.0.0.1 / localhost).',
+          );
+        }
+        const bridgeTipo =
+          kind === 'gif' ? 'gif' : kind === 'sticker' ? 'sticker' : kind === 'image' ? 'imagen' : '';
+        if (!bridgeTipo) {
+          throw new Error(
+            'Estudio Bridge soporta Imagen, Sticker y GIF (para Video usa Frameo o un motor externo).',
+          );
+        }
+        const allowedResolutions = ['512x512', '512x768', '768x512', '768x768'];
+        const safeResolution = allowedResolutions.includes(body.resolution || '')
+          ? body.resolution!
+          : '512x512';
+        const safeFrames = Number.isFinite(body.frames)
+          ? Math.min(12, Math.max(2, Math.round(Number(body.frames))))
+          : 4;
+
+        const bridgeRes = await fetch(`${parsedBridge.origin}/estudio`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            tipo: bridgeTipo,
+            prompt,
+            resolution: safeResolution,
+            frames: safeFrames,
+            seed,
+          }),
+        });
+        const bridgeJson = (await bridgeRes.json()) as {
+          ok?: boolean;
+          tipo?: string;
+          dataUrl?: string;
+          error?: string;
+        };
+        if (!bridgeRes.ok || !bridgeJson.ok || !bridgeJson.dataUrl) {
+          throw new Error(
+            bridgeJson.error ||
+              `Estudio Bridge respondió con error HTTP ${bridgeRes.status}.`,
+          );
+        }
+        if (!bridgeJson.dataUrl.startsWith('data:image/')) {
+          throw new Error('Estudio Bridge no devolvió una imagen válida (data:image/).');
+        }
+        const mimeMatch = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(bridgeJson.dataUrl);
+        const mimeType =
+          mimeMatch?.[1]?.toLowerCase() ||
+          (bridgeTipo === 'gif'
+            ? 'image/gif'
+            : bridgeTipo === 'sticker'
+              ? 'image/png'
+              : 'image/jpeg');
+        const [rw, rh] = safeResolution.split('x').map((n) => Number(n) || 512);
+        res.json({
+          ok: true,
+          status: 'completed',
+          kind,
+          mimeType,
+          dataUrl: bridgeJson.dataUrl,
+          width: rw,
+          height: rh,
+          engineLabel: 'Estudio Bridge (Perchance Playwright)',
+        });
+        return;
+      }
+
       if (engine === 'pollinations') {
         const model = (body.model || 'flux').trim() || 'flux';
         const effectivePrompt =

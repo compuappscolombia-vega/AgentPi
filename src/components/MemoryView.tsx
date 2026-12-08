@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import { Columns2, List, Network, Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import { MemoryNetworkGraph } from './MemoryNetworkGraph';
 import type { MemoryCategory, MemoryItem } from '../types/pi';
 
 interface MemoryViewProps {
@@ -33,6 +34,7 @@ export function MemoryView({
   const [content, setContent] = useState('');
   const [category, setCategory] = useState<MemoryCategory>('preferencias');
   const [importance, setImportance] = useState(4);
+  const [viewMode, setViewMode] = useState<'split' | 'graph' | 'list'>('split');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -155,8 +157,40 @@ export function MemoryView({
             ))}
           </div>
 
-          <div className="flex w-full sm:w-auto items-center gap-3">
-            <label className="relative flex-1 sm:w-72">
+          <div className="flex w-full sm:w-auto items-center gap-2.5 flex-wrap">
+            <div
+              role="group"
+              aria-label="Modo de visualización de memoria"
+              className="flex items-center gap-0.5 rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-900"
+            >
+              {(
+                [
+                  { id: 'split', label: 'Mixto', icon: Columns2 },
+                  { id: 'graph', label: 'Mapa D3', icon: Network },
+                  { id: 'list', label: 'Lista', icon: List },
+                ] as const
+              ).map((m) => {
+                const Icon = m.icon;
+                const active = viewMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setViewMode(m.id)}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="relative flex-1 sm:w-64">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
                 aria-hidden="true"
@@ -188,20 +222,30 @@ export function MemoryView({
           </div>
         </div>
 
+        {/* D3 Mind-Map / Network Graph */}
+        {(viewMode === 'graph' || viewMode === 'split') && (
+          <MemoryNetworkGraph
+            memories={filtered}
+            onTogglePin={onTogglePin}
+            onDeleteMemory={onDeleteMemory}
+          />
+        )}
+
         {/* Memory Table / List */}
-        {filtered.length === 0 ? (
-          <div className="pi-neon-surface rounded-xl p-10 text-center">
-            <p className="text-sm font-medium text-slate-900 dark:text-white">
-              No hay recuerdos guardados en esta vista
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {search.trim()
-                ? 'Prueba con otro término de contenido, categoría o rol.'
-                : 'Conversa con Pi para que aprenda automáticamente tus preferencias o guarda un recuerdo manualmente arriba.'}
-            </p>
-          </div>
-        ) : (
-          <div className="pi-neon-surface overflow-hidden rounded-xl divide-y divide-slate-200 dark:divide-slate-800">
+        {(viewMode === 'list' || viewMode === 'split') &&
+          (filtered.length === 0 ? (
+            <div className="pi-neon-surface rounded-xl p-10 text-center">
+              <p className="text-sm font-medium text-slate-900 dark:text-white">
+                No hay recuerdos guardados en esta vista
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {search.trim()
+                  ? 'Prueba con otro término de contenido, categoría o rol.'
+                  : 'Conversa con Pi para que aprenda automáticamente tus preferencias o guarda un recuerdo manualmente arriba.'}
+              </p>
+            </div>
+          ) : (
+            <div className="pi-neon-surface overflow-hidden rounded-xl divide-y divide-slate-200 dark:divide-slate-800">
             {filtered.map((mem) => (
               <div
                 key={mem.id}
@@ -257,7 +301,7 @@ export function MemoryView({
               </div>
             ))}
           </div>
-        )}
+        ))}
       </div>
     </div>
   );

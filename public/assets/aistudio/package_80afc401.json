@@ -1,0 +1,14 @@
+{
+  "name": "estudio-bridge",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Puente local MCP+REST: expone el generador gratuito Perchance (Estudio) a un agente externo vía Chromium.",
+  "scripts": {
+    "rest": "node estudio-bridge.mjs --rest",
+    "rest-headed": "node estudio-bridge.mjs --rest --headed",
+    "mcp": "node estudio-bridge.mjs --mcp"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}

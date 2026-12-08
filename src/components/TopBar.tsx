@@ -10,8 +10,9 @@ interface TopBarProps {
   onNewSession: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
+const NAV_ITEMS: Array<{ id: WorkspaceView; label: string; shortLabel?: string }> = [
   { id: 'chat', label: 'Conversación' },
+  { id: 'boardroom', label: 'Mesa Redonda - Sala de Juntas', shortLabel: 'Mesa Redonda' },
   { id: 'media', label: 'Estudio' },
   { id: 'roles', label: 'Roles' },
   { id: 'memory', label: 'Memoria' },
@@ -61,22 +62,30 @@ export function TopBar({
           )}
         </button>
 
-        {/* Zone 2: 5 concise single-line text navigation links */}
-        <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-6">
+        {/* Zone 2: Concise single-line text navigation links */}
+        <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-3.5 lg:gap-5 xl:gap-6 min-w-0">
           {NAV_ITEMS.map((item) => {
             const active = activeView === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
+                title={item.label}
                 onClick={() => onSelectView(item.id)}
-                className={`relative py-4 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                className={`relative py-4 text-xs lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                   active
                     ? 'text-slate-900 dark:text-white'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                 }`}
               >
-                {item.label}
+                {item.shortLabel ? (
+                  <>
+                    <span className="xl:hidden">{item.shortLabel}</span>
+                    <span className="hidden xl:inline">{item.label}</span>
+                  </>
+                ) : (
+                  item.label
+                )}
                 {active && (
                   <span
                     aria-hidden="true"

@@ -9,6 +9,7 @@ import {
 import { BookOpen, KeyRound, Plug, Server, ShieldCheck, X } from 'lucide-react';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
+import { BoardroomView } from './components/BoardroomView';
 import { ManualView } from './components/ManualView';
 import { MediaStudioView } from './components/MediaStudioView';
 import { MemoryView } from './components/MemoryView';
@@ -70,6 +71,7 @@ import {
   createAllDefaultConnectorProfiles,
   getEffectiveChatConnector,
   getEffectiveOllamaConfig,
+  mergeConfigPreservingApis,
   resolveConnectorNetworkConfig,
 } from './lib/connectorIsolation';
 import {
@@ -91,7 +93,7 @@ import {
 import { PI_ASSETS } from './lib/pdfManualGenerator';
 import { getRoleVisualTheme } from './lib/roleTheme';
 import { detectMessageSentiment } from './lib/sentimentEngine';
-import { applyThemeToDocument } from './lib/themes';
+import { applyThemeToDocument, isValidAppTheme } from './lib/themes';
 import {
   analyzeWebIntentAndDocs,
   browseWebUrl,
@@ -105,6 +107,9 @@ import type {
   AgentRole,
   ApiConnectorProfile,
   AppThemeId,
+  AutoLearnMessageType,
+  AutoLearnMode,
+  BoardroomProject,
   ChatAttachment,
   ChatMessage,
   ConversationSession,
@@ -226,6 +231,79 @@ function mergeSavedConnectors(
   return Array.from(byId.values());
 }
 
+interface LocalOnlyPrefsRecord {
+  theme?: AppThemeId;
+  autoLearnMode?: AutoLearnMode;
+  autoLearnMessageTypes?: AutoLearnMessageType[];
+}
+
+function getLocalPrefsStorageKey(scopeId: string | null): string {
+  return `pi_local_prefs_v1_${scopeId || 'guest'}`;
+}
+
+function loadLocalConfigPrefs(scopeId: string | null): LocalOnlyPrefsRecord {
+  try {
+    const raw = localStorage.getItem(getLocalPrefsStorageKey(scopeId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as LocalOnlyPrefsRecord;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalConfigPrefs(
+  scopeId: string | null,
+  cfg: PiControlConfig,
+): void {
+  try {
+    const payload: LocalOnlyPrefsRecord = {
+      theme: cfg.theme,
+      ...(cfg.autoLearnMode ? { autoLearnMode: cfg.autoLearnMode } : {}),
+      ...(cfg.autoLearnMessageTypes
+        ? { autoLearnMessageTypes: cfg.autoLearnMessageTypes }
+        : {}),
+    };
+    localStorage.setItem(
+      getLocalPrefsStorageKey(scopeId),
+      JSON.stringify(payload),
+    );
+  } catch {
+    // ignore storage limits
+  }
+}
+
+function getBoardroomStorageKey(scopeId: string | null): string {
+  return `pi_boardroom_v1_${scopeId || 'guest'}`;
+}
+
+function loadLocalBoardroomProjects(
+  scopeId: string | null,
+): BoardroomProject[] {
+  try {
+    const raw = localStorage.getItem(getBoardroomStorageKey(scopeId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as BoardroomProject[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalBoardroomProjects(
+  scopeId: string | null,
+  projects: BoardroomProject[],
+): void {
+  try {
+    localStorage.setItem(
+      getBoardroomStorageKey(scopeId),
+      JSON.stringify(projects),
+    );
+  } catch {
+    // ignore storage limits
+  }
+}
+
 function buildGroupMessagesForRole(
   allMsgs: ChatMessage[],
   targetRole: AgentRole,
@@ -345,6 +423,7 @@ export default function App() {
   const [roleLimitNotice, setRoleLimitNotice] = useState<string | null>(null);
   const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
   const [mediaGallery, setMediaGallery] = useState<GeneratedMediaItem[]>([]);
+  const [boardroomProjects, setBoardroomProjects] = useState<BoardroomProject[]>([]);
   const [webAgentModalOpen, setWebAgentModalOpen] = useState(false);
   const [webSteps, setWebSteps] = useState<WebAgentLogStep[]>([]);
   const [studioChatAttachment, setStudioChatAttachment] = useState<{
@@ -460,9 +539,27 @@ export default function App() {
         await savePlainSnapshot(saved, targetScopeId);
       }
 
+      const localPrefs = loadLocalConfigPrefs(targetScopeId);
+      const localBoardroom = loadLocalBoardroomProjects(targetScopeId);
+
       if (saved) {
         const loadedRoles = saved.roles?.length ? saved.roles : DEFAULT_ROLES;
-        const loadedConfig = { ...DEFAULT_CONFIG, ...saved.config };
+        const baseConfig = mergeConfigPreservingApis(DEFAULT_CONFIG, saved.config);
+        const loadedConfig: PiControlConfig = {
+          ...baseConfig,
+          ...(localPrefs.theme && isValidAppTheme(localPrefs.theme)
+            ? { theme: saved.config?.theme || localPrefs.theme }
+            : {}),
+          ...(localPrefs.autoLearnMode && !saved.config?.autoLearnMode
+            ? {
+                autoLearnMode: localPrefs.autoLearnMode,
+                autoLearnMemory: localPrefs.autoLearnMode !== 'disabled',
+              }
+            : {}),
+          ...(localPrefs.autoLearnMessageTypes && !saved.config?.autoLearnMessageTypes
+            ? { autoLearnMessageTypes: localPrefs.autoLearnMessageTypes }
+            : {}),
+        };
         const groupMap = loadGroupSessionMap(targetScopeId);
         const loadedSessions = saved.sessions?.length
           ? normalizeSessions(saved.sessions, loadedRoles[0]).map((s) =>
@@ -477,6 +574,9 @@ export default function App() {
         setSessions(loadedSessions);
         setActiveSessionId(saved.activeSessionId || loadedSessions[0].id);
         setConfig(loadedConfig);
+        setBoardroomProjects(
+          saved.boardroomProjects?.length ? saved.boardroomProjects : localBoardroom,
+        );
       } else {
         const initialSession = createEmptySession(DEFAULT_ROLES[0]);
         setRoles(DEFAULT_ROLES);
@@ -487,7 +587,20 @@ export default function App() {
         setConfig({
           ...DEFAULT_CONFIG,
           ...(fallbackTheme ? { theme: fallbackTheme } : {}),
+          ...(localPrefs.theme && isValidAppTheme(localPrefs.theme)
+            ? { theme: localPrefs.theme }
+            : {}),
+          ...(localPrefs.autoLearnMode
+            ? {
+                autoLearnMode: localPrefs.autoLearnMode,
+                autoLearnMemory: localPrefs.autoLearnMode !== 'disabled',
+              }
+            : {}),
+          ...(localPrefs.autoLearnMessageTypes
+            ? { autoLearnMessageTypes: localPrefs.autoLearnMessageTypes }
+            : {}),
         });
+        setBoardroomProjects(localBoardroom);
       }
       setLastUsedMemories([]);
       setRoleLimitNotice(null);
@@ -527,8 +640,9 @@ export default function App() {
       memories,
       sessions,
       config,
+      boardroomProjects,
     };
-  }, [activeRoleId, activeSessionId, activeUser, config, memories, roles, sessions]);
+  }, [activeRoleId, activeSessionId, activeUser, boardroomProjects, config, memories, roles, sessions]);
 
   const buildSnapshotRef = useRef(buildSnapshot);
   buildSnapshotRef.current = buildSnapshot;
@@ -646,10 +760,16 @@ export default function App() {
             mergedSavedConnectors.some((c) => c.id === candidateSavedConnId)
               ? candidateSavedConnId
               : '';
+          const cloudLocalPrefs = loadLocalConfigPrefs(profile.id);
+          const mergedCloudBase = mergeConfigPreservingApis(
+            DEFAULT_CONFIG,
+            mergeConfigPreservingApis(
+              preferredLocalSnap?.config || DEFAULT_CONFIG,
+              snapshot.config,
+            ),
+          );
           const loadedConfig: PiControlConfig = {
-            ...DEFAULT_CONFIG,
-            ...(preferredLocalSnap?.config || {}),
-            ...snapshot.config,
+            ...mergedCloudBase,
             savedConnectors: mergedSavedConnectors,
             ...(resolvedSavedConnId ? { activeSavedConnectorId: resolvedSavedConnId } : {}),
             ...(mergedScanDirs ? { localModelScanDirs: mergedScanDirs } : {}),
@@ -657,7 +777,24 @@ export default function App() {
               ? { discoveredLocalModels: mergedDiscoveredLocal }
               : {}),
             ...(preservedLocalLogo ? { customLogoDataUrl: preservedLocalLogo } : {}),
+            ...(cloudLocalPrefs.theme && isValidAppTheme(cloudLocalPrefs.theme)
+              ? { theme: cloudLocalPrefs.theme }
+              : {}),
+            ...(cloudLocalPrefs.autoLearnMode
+              ? {
+                  autoLearnMode: cloudLocalPrefs.autoLearnMode,
+                  autoLearnMemory: cloudLocalPrefs.autoLearnMode !== 'disabled',
+                }
+              : {}),
+            ...(cloudLocalPrefs.autoLearnMessageTypes
+              ? { autoLearnMessageTypes: cloudLocalPrefs.autoLearnMessageTypes }
+              : {}),
           };
+          const localBoardroomList = loadLocalBoardroomProjects(profile.id);
+          const resolvedBoardroom =
+            preferredLocalSnap?.boardroomProjects?.length
+              ? preferredLocalSnap.boardroomProjects
+              : localBoardroomList;
 
           const groupMap = loadGroupSessionMap(profile.id);
           const localGroupLookup = new Map<string, boolean>();
@@ -682,6 +819,7 @@ export default function App() {
             roles: loadedRoles,
             sessions: loadedSessions,
             config: loadedConfig,
+            boardroomProjects: resolvedBoardroom,
             activeRoleId: snapshot.activeRoleId || loadedRoles[0].id,
             activeSessionId: snapshot.activeSessionId || loadedSessions[0].id,
           };
@@ -697,6 +835,7 @@ export default function App() {
           setSessions(loadedSessions);
           setActiveSessionId(finalSnap.activeSessionId);
           setConfig(loadedConfig);
+          setBoardroomProjects(resolvedBoardroom);
           setLastUsedMemories([]);
           setRoleLimitNotice(null);
           setStreamError(null);
@@ -1002,7 +1141,11 @@ export default function App() {
 
   const updateConfig = useCallback(
     (patch: Partial<PiControlConfig>) => {
-      setConfig((prev) => ({ ...prev, ...patch }));
+      setConfig((prev) => {
+        const next = { ...prev, ...patch };
+        saveLocalConfigPrefs(scopeId, next);
+        return next;
+      });
       if (patch.theme && activeUser) {
         if (activeUser.authSource === 'cloud') {
           setActiveUser((prev) =>
@@ -1016,8 +1159,13 @@ export default function App() {
         }
       }
     },
-    [activeUser],
+    [activeUser, scopeId],
   );
+
+  useEffect(() => {
+    if (booting || isSwitchingScope || isSwitchingScopeRef.current) return;
+    saveLocalBoardroomProjects(scopeId, boardroomProjects);
+  }, [boardroomProjects, booting, isSwitchingScope, scopeId]);
 
   const handleCloudGoogleLogin = useCallback(
     async (mode: 'popup' | 'redirect' = 'popup') => {
@@ -1521,6 +1669,7 @@ export default function App() {
       groupParticipants,
       signal,
       onDeltaText,
+      skipSessionStateUpdate,
     }: {
       sessionId: string;
       assistantMsgId: string;
@@ -1534,6 +1683,7 @@ export default function App() {
       groupParticipants?: string[];
       signal: AbortSignal;
       onDeltaText?: (accumulated: string) => void;
+      skipSessionStateUpdate?: boolean;
     }): Promise<{ accumulated: string; modelUsed: string }> => {
       let accumulated = '';
       let modelUsed = '';
@@ -1558,6 +1708,7 @@ export default function App() {
       const pushAccumulated = (delta: string) => {
         accumulated += delta;
         onDeltaText?.(accumulated);
+        if (skipSessionStateUpdate) return;
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
@@ -2347,7 +2498,9 @@ export default function App() {
           }
 
           // Background self-learning memory extraction & reinforcement
-          if (config.autoLearnMemory && accumulated.length > 15) {
+          const activeAutoLearnMode =
+            config.autoLearnMode || (config.autoLearnMemory ? 'selective' : 'disabled');
+          if (activeAutoLearnMode !== 'disabled' && accumulated.length > 15) {
             const applyLearnedMemories = (
               learnedList: Array<{ content: string; category: string; importance: number }>,
             ) => {
@@ -2388,6 +2541,8 @@ export default function App() {
                 userMessage: text,
                 assistantMessage: accumulated,
                 roleTitle: activeRole.title,
+                autoLearnMode: activeAutoLearnMode,
+                autoLearnMessageTypes: config.autoLearnMessageTypes,
               }).then(applyLearnedMemories);
             } else if (!useWebservice) {
               void apiFetch('/api/pi/extract-memory', {
@@ -2397,6 +2552,8 @@ export default function App() {
                   userMessage: text,
                   assistantMessage: accumulated,
                   roleTitle: activeRole.title,
+                  autoLearnMode: activeAutoLearnMode,
+                  autoLearnMessageTypes: config.autoLearnMessageTypes,
                 }),
               })
                 .then((r) => r.json())
@@ -2763,7 +2920,10 @@ export default function App() {
           setMemories(restored.memories || []);
           setSessions(loadedSessions);
           setActiveSessionId(restored.activeSessionId || loadedSessions[0].id);
-          setConfig({ ...DEFAULT_CONFIG, ...restored.config });
+          setConfig(mergeConfigPreservingApis(DEFAULT_CONFIG, restored.config));
+          if (restored.boardroomProjects) {
+            setBoardroomProjects(restored.boardroomProjects);
+          }
           setIsLocked(false);
         }}
         onResetVault={async () => {
@@ -3134,6 +3294,41 @@ export default function App() {
             />
           )}
 
+          {activeView === 'boardroom' && (
+            <BoardroomView
+              roles={roles}
+              projects={boardroomProjects}
+              memories={memories}
+              activeModelLabel={
+                config.aiProvider === 'ollama'
+                  ? `Ollama · ${config.ollamaModel}`
+                  : config.aiProvider === 'webservice' || config.aiProvider === 'oneai'
+                    ? `${getEffectiveChatConnector(config).savedConnector?.name || getEffectiveChatConnector(config).profile.platform} · ${getEffectiveChatConnector(config).profile.model}`
+                    : 'Pi Nativo (Gemini)'
+              }
+              onUpdateProjects={setBoardroomProjects}
+              onAddRole={(newRole) =>
+                setRoles((prev) =>
+                  prev.some((r) => r.id === newRole.id) ? prev : [newRole, ...prev],
+                )
+              }
+              onRequireAuth={requireAuthForAction}
+              onRunRoleTurn={(params) =>
+                runModelTurnStream({
+                  sessionId: 'boardroom_virtual',
+                  assistantMsgId: 'boardroom_turn',
+                  role: params.role,
+                  messagesPayload: params.messagesPayload,
+                  memoriesPayload: params.memoriesPayload,
+                  groupParticipants: params.groupParticipants,
+                  signal: params.signal,
+                  onDeltaText: params.onDeltaText,
+                  skipSessionStateUpdate: true,
+                })
+              }
+            />
+          )}
+
           {activeView === 'memory' && (
             <MemoryView
               memories={memories}
@@ -3222,10 +3417,16 @@ export default function App() {
                   const loadedRoles = snapshot.roles?.length
                     ? snapshot.roles
                     : DEFAULT_ROLES;
-                  const loadedConfig = { ...DEFAULT_CONFIG, ...snapshot.config };
+                  const loadedConfig = mergeConfigPreservingApis(
+                    config,
+                    mergeConfigPreservingApis(DEFAULT_CONFIG, snapshot.config),
+                  );
                   const loadedSessions = snapshot.sessions?.length
                     ? normalizeSessions(snapshot.sessions, loadedRoles[0])
                     : [createEmptySession(loadedRoles[0])];
+                  const loadedBoardroom = snapshot.boardroomProjects?.length
+                    ? snapshot.boardroomProjects
+                    : loadLocalBoardroomProjects(targetScopeId);
                   const normalizedSnap: PiLocalSnapshot = {
                     ...snapshot,
                     activeRoleId: snapshot.activeRoleId || loadedRoles[0].id,
@@ -3234,6 +3435,7 @@ export default function App() {
                     memories: snapshot.memories || [],
                     sessions: loadedSessions,
                     config: loadedConfig,
+                    boardroomProjects: loadedBoardroom,
                   };
 
                   await savePlainSnapshot(normalizedSnap, targetScopeId);
@@ -3246,6 +3448,9 @@ export default function App() {
                   setSessions(loadedSessions);
                   setActiveSessionId(normalizedSnap.activeSessionId);
                   setConfig(loadedConfig);
+                  setBoardroomProjects(loadedBoardroom);
+                  saveLocalConfigPrefs(targetScopeId, loadedConfig);
+                  saveLocalBoardroomProjects(targetScopeId, loadedBoardroom);
 
                   if (snapshot.exportedProfile && restoredUser) {
                     setActiveUser(restoredUser);
@@ -3274,11 +3479,22 @@ export default function App() {
                 setSessions([fresh]);
                 setActiveSessionId(fresh.id);
                 setConfig(DEFAULT_CONFIG);
+                setBoardroomProjects([]);
               }}
             />
           )}
         </main>
       </div>
+
+      <footer className="shrink-0 border-t border-slate-200/80 bg-white/80 px-4 py-1.5 text-center text-[10px] text-slate-500 dark:border-slate-800/80 dark:bg-slate-950/80 dark:text-slate-400">
+        <span>
+          PiAgent es creado y propiedad de{' '}
+          <strong className="font-semibold text-slate-700 dark:text-slate-200">
+            CompuApps SecureDev - CEO Diego Monroy
+          </strong>{' '}
+          · Todos los derechos de propiedad intelectual y distribución reservados.
+        </span>
+      </footer>
 
       <WebAgentModal
         open={webAgentModalOpen}

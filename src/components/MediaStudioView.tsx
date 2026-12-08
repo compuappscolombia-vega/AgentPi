@@ -48,6 +48,7 @@ import {
   MEDIA_ENGINE_CATALOG,
   MEDIA_SECRET_SUGGESTIONS,
   WEB_PLATFORM_CATALOG,
+  checkEstudioBridgeHealth,
   createMediaConnectorProfile,
   createMediaGalleryItem,
   encodeImagesToGif,
@@ -169,6 +170,17 @@ export function MediaStudioView({
   const [gradioFnName, setGradioFnName] = useState('/infer');
   const [gradioRawInputs, setGradioRawInputs] = useState('');
   const [isInspectingGradio, setIsInspectingGradio] = useState(false);
+
+  // Estudio Bridge (Playwright Perchance) state
+  const [bridgeResolution, setBridgeResolution] = useState<'512x512' | '512x768' | '768x512' | '768x768'>('512x512');
+  const [bridgeFrames, setBridgeFrames] = useState(4);
+  const [bridgeChecking, setBridgeChecking] = useState(false);
+  const [bridgeStatus, setBridgeStatus] = useState<{
+    ok: boolean;
+    generator?: string;
+    error?: string;
+  } | null>(null);
+  const [copiedBridgeCmd, setCopiedBridgeCmd] = useState(false);
 
   // Generation / polling status
   const [isGenerating, setIsGenerating] = useState(false);
@@ -476,6 +488,27 @@ export function MediaStudioView({
     });
   };
 
+  const handleCheckEstudioBridge = async () => {
+    if (!guardAuth('comprobar el puente local Estudio Bridge')) return;
+    setBridgeChecking(true);
+    setGenError(null);
+    try {
+      const res = await checkEstudioBridgeHealth(endpointUrl.trim() || 'http://127.0.0.1:8787');
+      setBridgeStatus({
+        ok: Boolean(res.ok),
+        generator: res.generator,
+        error: res.error,
+      });
+    } catch (err) {
+      setBridgeStatus({
+        ok: false,
+        error: err instanceof Error ? err.message : 'No se pudo conectar con http://127.0.0.1:8787',
+      });
+    } finally {
+      setBridgeChecking(false);
+    }
+  };
+
   const handleInspectGradio = async () => {
     if (!guardAuth('inspeccionar un Space de Gradio')) return;
     if (!endpointUrl.trim()) return;
@@ -707,10 +740,15 @@ export function MediaStudioView({
                     ? frameoGenerateAudio
                     : undefined,
             }
-          : {
-              aspectRatio,
-              durationSec,
-            };
+          : engine === 'perchance-bridge'
+            ? {
+                resolution: bridgeResolution,
+                frames: targetKind === 'gif' ? bridgeFrames : undefined,
+              }
+            : {
+                aspectRatio,
+                durationSec,
+              };
 
       const genRes = await generateMediaViaBackend({
         engine,
@@ -1577,6 +1615,105 @@ export function MediaStudioView({
                           <span>Cargar modelos en vivo</span>
                         </button>
                       )}
+                      {engine === 'perchance-bridge' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCheckEstudioBridge()}
+                          disabled={bridgeChecking}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0"
+                        >
+                          {bridgeChecking ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                          <span>Comprobar Bridge</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {engine === 'perchance-bridge' && (
+                  <div className="sm:col-span-2 rounded-lg border border-slate-200/90 bg-slate-50/75 p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                        Puente Local Perchance / Playwright (src/tools/estudio-bridge.mjs)
+                      </span>
+                      {bridgeStatus && (
+                        <span
+                          className={`text-[11px] font-medium ${
+                            bridgeStatus.ok
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {bridgeStatus.ok
+                            ? `Activo · ${bridgeStatus.generator || 'Chromium listo'}`
+                            : bridgeStatus.error}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                          Resolución Perchance
+                        </span>
+                        <select
+                          value={bridgeResolution}
+                          onChange={(e) =>
+                            setBridgeResolution(
+                              e.target.value as '512x512' | '512x768' | '768x512' | '768x768',
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                        >
+                          <option value="512x512">512x512 (Cuadrada)</option>
+                          <option value="512x768">512x768 (Vertical)</option>
+                          <option value="768x512">768x512 (Horizontal)</option>
+                          <option value="768x768">768x768 (Alta)</option>
+                        </select>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                          Frames GIF (para modo GIF)
+                        </span>
+                        <input
+                          type="number"
+                          min={2}
+                          max={12}
+                          value={bridgeFrames}
+                          onChange={(e) =>
+                            setBridgeFrames(Math.min(12, Math.max(2, Number(e.target.value) || 4)))
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 tabular-nums dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="rounded-md border border-slate-200/80 bg-white/80 p-2 text-[10px] text-slate-600 space-y-1 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-300">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">Cómo iniciar el generador local (una sola vez):</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(
+                              'cd src/tools && npm install && npx playwright install chromium && node estudio-bridge.mjs --rest --headed',
+                            );
+                            setCopiedBridgeCmd(true);
+                            window.setTimeout(() => setCopiedBridgeCmd(false), 2000);
+                          }}
+                          className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-700 hover:underline dark:text-cyan-400"
+                        >
+                          {copiedBridgeCmd ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          <span>{copiedBridgeCmd ? 'Copiado' : 'Copiar comando'}</span>
+                        </button>
+                      </div>
+                      <code className="block font-mono break-all text-slate-800 dark:text-cyan-300">
+                        cd src/tools &amp;&amp; npm install &amp;&amp; npx playwright install chromium &amp;&amp; node estudio-bridge.mjs --rest --headed
+                      </code>
                     </div>
                   </div>
                 )}

@@ -714,7 +714,21 @@ export async function extractOllamaMemories(params: {
   userMessage: string;
   assistantMessage: string;
   roleTitle: string;
+  autoLearnMode?: 'aggressive' | 'selective' | 'disabled';
+  autoLearnMessageTypes?: string[];
 }): Promise<Array<{ content: string; category: string; importance: number }>> {
+  if (params.autoLearnMode === 'disabled') return [];
+  const mode = params.autoLearnMode || 'selective';
+  const maxItems = mode === 'aggressive' ? 5 : 3;
+  const types = Array.isArray(params.autoLearnMessageTypes) && params.autoLearnMessageTypes.length > 0
+    ? params.autoLearnMessageTypes
+    : ['preferencias', 'conocimiento', 'proyectos', 'tecnico', 'adaptacion', 'usuario'];
+  const allowedCats = ['preferencias', 'conocimiento', 'tecnico', 'proyectos', 'adaptacion'].filter((c) =>
+    types.includes(c),
+  );
+  const effectiveCats = allowedCats.length > 0 ? allowedCats : ['preferencias', 'conocimiento', 'tecnico', 'proyectos', 'adaptacion'];
+  const includeUser = types.includes('usuario') || types.includes('codigo');
+  const includeAssistant = types.includes('asistente') || mode === 'aggressive';
   const cleanUrl = normalizeOllamaUrl(params.baseUrl);
   const model = params.model.trim() || 'llama3.2';
   const proxyUrl = params.proxyUrl?.trim() || '';
@@ -742,6 +756,8 @@ export async function extractOllamaMemories(params: {
           userMessage: params.userMessage,
           assistantMessage: params.assistantMessage,
           roleTitle: params.roleTitle,
+          autoLearnMode: mode,
+          autoLearnMessageTypes: types,
         }),
       });
       if (!res.ok) return [];
@@ -756,11 +772,16 @@ export async function extractOllamaMemories(params: {
 
   const promptText = [
     `Analiza esta interacción entre el usuario y el Agente Pi (rol activo: ${params.roleTitle || 'General'}).`,
-    'Devuelve exclusivamente un JSON con formato {"memories": [{"content": "...", "category": "preferencias|conocimiento|tecnico|proyectos|adaptacion", "importance": 1..5}]}.',
-    'Si no hay aprendizajes duraderos o preferencias útiles, devuelve {"memories": []}.',
-    `Usuario: ${params.userMessage}`,
-    `Pi: ${params.assistantMessage.slice(0, 1200)}`,
-  ].join('\n\n');
+    mode === 'aggressive'
+      ? `Modo agresivo: extrae hasta ${maxItems} hechos, preferencias, decisiones técnicas, código o contexto útil aunque sean sutiles.`
+      : `Modo selectivo: extrae máximo ${maxItems} aprendizajes duraderos y útiles. Si es efímero, devuelve {"memories": []}.`,
+    `Categorías permitidas: ${effectiveCats.join('|')}.`,
+    `Devuelve exclusivamente un JSON con formato {"memories": [{"content": "...", "category": "${effectiveCats[0]}", "importance": 1..5}]}.`,
+    includeUser ? `Usuario: ${params.userMessage}` : '',
+    includeAssistant ? `Pi: ${params.assistantMessage.slice(0, 1400)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   try {
     const isV1 = cleanUrl.endsWith('/v1');
@@ -797,9 +818,10 @@ export async function extractOllamaMemories(params: {
       .filter(
         (m) =>
           typeof m?.content === 'string' &&
-          m.content.trim().length > 5,
+          m.content.trim().length > 5 &&
+          effectiveCats.includes(String(m.category || '').toLowerCase()),
       )
-      .slice(0, 3);
+      .slice(0, maxItems);
   } catch {
     return [];
   }

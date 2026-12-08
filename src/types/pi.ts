@@ -1,6 +1,13 @@
 import type { MessageSentiment } from '../lib/sentimentEngine';
 
-export type WorkspaceView = 'chat' | 'media' | 'roles' | 'memory' | 'manual' | 'profile';
+export type WorkspaceView =
+  | 'chat'
+  | 'boardroom'
+  | 'media'
+  | 'roles'
+  | 'memory'
+  | 'manual'
+  | 'profile';
 
 export type AiProvider = 'gemini' | 'ollama' | 'oneai' | 'webservice';
 
@@ -47,6 +54,7 @@ export type MediaKind = 'image' | 'sticker' | 'gif' | 'video';
 
 export type MediaEngineType =
   | 'frameo'
+  | 'perchance-bridge'
   | 'pollinations'
   | 'gradio'
   | 'oneai'
@@ -161,7 +169,23 @@ export type AppThemeId =
   | 'nord'
   | 'mint'
   | 'aurora'
-  | 'sakura';
+  | 'sakura'
+  | 'titanium'
+  | 'obsidian'
+  | 'cobalt'
+  | 'emerald-glass';
+
+export type AutoLearnMode = 'aggressive' | 'selective' | 'disabled';
+
+export type AutoLearnMessageType =
+  | 'preferencias'
+  | 'conocimiento'
+  | 'proyectos'
+  | 'tecnico'
+  | 'adaptacion'
+  | 'usuario'
+  | 'asistente'
+  | 'codigo';
 
 export interface UserProfile {
   id: string;
@@ -277,6 +301,8 @@ export interface PiControlConfig {
   reasoningMode: ReasoningMode;
   responseStyle: ResponseStyle;
   autoLearnMemory: boolean;
+  autoLearnMode?: AutoLearnMode;
+  autoLearnMessageTypes?: AutoLearnMessageType[];
   maxInjectedMemories: number;
   ecoContextPruning: boolean;
   cloudMemoryCategories?: MemoryCategory[];
@@ -427,4 +453,44 @@ export interface PiLocalSnapshot {
   memories: MemoryItem[];
   sessions: ConversationSession[];
   config: PiControlConfig;
+  boardroomProjects?: BoardroomProject[];
+}
+
+export type BoardroomTaskStatus = 'pending' | 'in_progress' | 'review' | 'delivered';
+
+export type BoardroomProjectStatus = 'planned' | 'active' | 'executed';
+
+export interface BoardroomTask {
+  id: string;
+  title: string;
+  description?: string;
+  assignedRoleId: string;
+  status: BoardroomTaskStatus;
+  deliverable?: string;
+  reviewedByDirector?: boolean;
+  updatedAt: number;
+}
+
+export interface BoardroomMessage {
+  id: string;
+  senderType: 'user' | 'role' | 'director';
+  senderId: string;
+  senderName: string;
+  content: string;
+  modelUsed?: string;
+  timestamp: number;
+  replyToName?: string;
+}
+
+export interface BoardroomProject {
+  id: string;
+  name: string;
+  objective: string;
+  status: BoardroomProjectStatus;
+  participantRoleIds: string[];
+  directorEnabled: boolean;
+  tasks: BoardroomTask[];
+  messages: BoardroomMessage[];
+  createdAt: number;
+  updatedAt: number;
 }
