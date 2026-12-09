@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
+import { ControlPanelLogo3D } from './ControlPanelLogo3D';
 import type { WorkspaceView } from '../types/pi';
 
 interface TopBarProps {
   activeView: WorkspaceView;
   accentBarClass: string;
   logoSrc?: string;
+  controlPanelOpen: boolean;
   onSelectView: (view: WorkspaceView) => void;
-  onNewSession: () => void;
+  onToggleControlPanel: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: WorkspaceView; label: string; shortLabel?: string }> = [
@@ -24,8 +26,9 @@ export function TopBar({
   activeView,
   accentBarClass,
   logoSrc,
+  controlPanelOpen,
   onSelectView,
-  onNewSession,
+  onToggleControlPanel,
 }: TopBarProps) {
   const [logoError, setLogoError] = useState(false);
   const resolvedLogo = logoSrc?.trim() || PI_ASSETS.logo;
@@ -41,6 +44,7 @@ export function TopBar({
         <button
           type="button"
           aria-label="Inicio"
+          data-no-neon-hover="true"
           onClick={() => onSelectView('chat')}
           className="flex items-center text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
         >
@@ -72,7 +76,7 @@ export function TopBar({
                 type="button"
                 title={item.label}
                 onClick={() => onSelectView(item.id)}
-                className={`relative py-4 text-xs lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                className={`relative rounded-lg px-2.5 py-2 text-xs lg:text-sm font-medium transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                   active
                     ? 'text-slate-900 dark:text-white'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -89,7 +93,7 @@ export function TopBar({
                 {active && (
                   <span
                     aria-hidden="true"
-                    className={`absolute inset-x-0 bottom-0 h-0.5 ${accentBarClass}`}
+                    className={`absolute inset-x-1.5 bottom-0.5 h-0.5 rounded-full ${accentBarClass}`}
                   />
                 )}
               </button>
@@ -97,14 +101,33 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: 1 primary CTA action */}
+        {/* Zone 3: Hyper-Realistic 3D Platinum Gear Control Panel button */}
         <div className="flex items-center shrink-0">
           <button
             type="button"
-            onClick={onNewSession}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            onClick={onToggleControlPanel}
+            aria-pressed={controlPanelOpen}
+            aria-label={
+              controlPanelOpen
+                ? 'Cerrar Panel de Control'
+                : 'Abrir Panel de Control'
+            }
+            title={
+              controlPanelOpen
+                ? 'Cerrar Panel de Control'
+                : 'Abrir Panel de Control'
+            }
+            className={`group pi-neon-subtle inline-flex items-center gap-2 rounded-xl px-2 py-1 transition-all duration-150 hover:scale-[1.03] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+              controlPanelOpen ? 'pi-gear-btn-active' : ''
+            }`}
           >
-            Nueva sesión
+            <ControlPanelLogo3D
+              active={controlPanelOpen}
+              className="h-9 w-9 sm:h-10 sm:w-10 shrink-0"
+            />
+            <span className="hidden xl:inline pr-1 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+              Panel
+            </span>
           </button>
         </div>
       </div>

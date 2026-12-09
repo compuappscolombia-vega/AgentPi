@@ -318,6 +318,7 @@ export interface PiControlConfig {
   customLogoDataUrl?: string;
   webAgentEnabled?: boolean;
   controlPanelOpen: boolean;
+  sessionsSidebarOpen?: boolean;
   widgetOrder: PanelWidgetId[];
   visibleWidgets: Record<PanelWidgetId, boolean>;
 }

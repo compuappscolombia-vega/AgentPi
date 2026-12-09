@@ -26,6 +26,21 @@
   font-variant-numeric: tabular-nums;
 }
 
+@property --pi-neon-angle {
+  syntax: '<angle>';
+  inherits: true;
+  initial-value: 125deg;
+}
+
+@keyframes pi-neon-angle-flow {
+  0%, 100% {
+    --pi-neon-angle: 110deg;
+  }
+  50% {
+    --pi-neon-angle: 290deg;
+  }
+}
+
 /* ============================================================================
    13 Distinctive Gradient Themes + Living Pulsing Neon System (Zero Blinding White)
    ============================================================================ */
@@ -46,15 +61,18 @@
   --pi-neon-1: #0284c7;
   --pi-neon-2: #6366f1;
   --pi-neon-3: #06b6d4;
-  --pi-neon-glow-1: rgba(2, 132, 199, 0.42);
-  --pi-neon-glow-2: rgba(99, 102, 241, 0.30);
+  --pi-neon-glow-1: rgba(2, 132, 199, 0.48);
+  --pi-neon-glow-2: rgba(99, 102, 241, 0.36);
   --pi-neon-grad: linear-gradient(
-    125deg,
+    var(--pi-neon-angle, 125deg),
     var(--pi-neon-1),
     var(--pi-neon-2),
     var(--pi-neon-3),
     var(--pi-neon-1)
   );
+  --pi-hover-neon-grad: linear-gradient(125deg, #00d4ff 0%, #2563eb 50%, #6366f1 100%);
+  --pi-hover-neon-text: #ffffff;
+  --pi-hover-neon-glow: 0 0 18px 0 rgba(0, 212, 255, 0.58), 0 0 32px -4px rgba(99, 102, 241, 0.45);
   --pi-btn-bg: linear-gradient(135deg, #0284c7 0%, #4338ca 100%);
   --pi-btn-hover: linear-gradient(135deg, #0ea5e9 0%, #4f46e5 100%);
   --pi-btn-text: #f8fafc;
@@ -65,6 +83,7 @@
   --pi-btn-sec-hover: #dde5f0;
   --pi-btn-sec-text: #1e293b;
   --pi-btn-sec-border: #b8c4d6;
+  animation: pi-neon-angle-flow 5.6s ease-in-out infinite;
   color-scheme: light;
 }
 
@@ -102,8 +121,11 @@ html[data-theme="dark"].dark {
   --pi-neon-1: #22d3ee;
   --pi-neon-2: #3b82f6;
   --pi-neon-3: #34d399;
-  --pi-neon-glow-1: rgba(34, 211, 238, 0.46);
-  --pi-neon-glow-2: rgba(52, 211, 153, 0.34);
+  --pi-neon-glow-1: rgba(34, 211, 238, 0.54);
+  --pi-neon-glow-2: rgba(52, 211, 153, 0.40);
+  --pi-hover-neon-grad: linear-gradient(125deg, #00f5ff 0%, #00ff9d 52%, #38bdf8 100%);
+  --pi-hover-neon-text: #03151d;
+  --pi-hover-neon-glow: 0 0 20px 1px rgba(0, 245, 255, 0.62), 0 0 36px -3px rgba(0, 255, 157, 0.45);
   --pi-btn-bg: linear-gradient(135deg, #0284c7, #0d9488);
   --pi-btn-hover: linear-gradient(135deg, #06b6d4, #10b981);
   --pi-btn-text: #f8fafc;
@@ -144,8 +166,11 @@ html[data-theme="silver"] {
   --pi-neon-1: #0ea5e9;
   --pi-neon-2: #8b5cf6;
   --pi-neon-3: #64748b;
-  --pi-neon-glow-1: rgba(139, 92, 246, 0.36);
-  --pi-neon-glow-2: rgba(14, 165, 233, 0.34);
+  --pi-neon-glow-1: rgba(139, 92, 246, 0.46);
+  --pi-neon-glow-2: rgba(14, 165, 233, 0.42);
+  --pi-hover-neon-grad: linear-gradient(125deg, #00d2ff 0%, #8b5cf6 52%, #00e5ff 100%);
+  --pi-hover-neon-text: #ffffff;
+  --pi-hover-neon-glow: 0 0 18px 0 rgba(139, 92, 246, 0.56), 0 0 32px -4px rgba(0, 210, 255, 0.45);
   color-scheme: light;
 }
 
@@ -196,8 +221,11 @@ html[data-theme="paper"] {
   --pi-neon-1: #d97706;
   --pi-neon-2: #0d9488;
   --pi-neon-3: #ea580c;
-  --pi-neon-glow-1: rgba(217, 119, 6, 0.38);
-  --pi-neon-glow-2: rgba(13, 148, 136, 0.28);
+  --pi-neon-glow-1: rgba(217, 119, 6, 0.46);
+  --pi-neon-glow-2: rgba(13, 148, 136, 0.36);
+  --pi-hover-neon-grad: linear-gradient(125deg, #ff9e00 0%, #ff5500 50%, #00d9b8 100%);
+  --pi-hover-neon-text: #1c0f02;
+  --pi-hover-neon-glow: 0 0 18px 0 rgba(255, 158, 0, 0.54), 0 0 30px -4px rgba(0, 217, 184, 0.42);
   color-scheme: light;
 }
 
@@ -249,8 +277,11 @@ html[data-theme="sage"].dark {
   --pi-neon-1: #10b981;
   --pi-neon-2: #a3e635;
   --pi-neon-3: #14b8a6;
-  --pi-neon-glow-1: rgba(16, 185, 129, 0.45);
-  --pi-neon-glow-2: rgba(163, 230, 53, 0.34);
+  --pi-neon-glow-1: rgba(16, 185, 129, 0.52);
+  --pi-neon-glow-2: rgba(163, 230, 53, 0.42);
+  --pi-hover-neon-grad: linear-gradient(125deg, #00ff88 0%, #b4ff00 50%, #00e5b0 100%);
+  --pi-hover-neon-text: #041a0e;
+  --pi-hover-neon-glow: 0 0 20px 1px rgba(0, 255, 136, 0.60), 0 0 34px -3px rgba(180, 255, 0, 0.46);
   color-scheme: dark;
 }
 
@@ -283,8 +314,11 @@ html[data-theme="nord"].dark {
   --pi-neon-1: #7dd3fc;
   --pi-neon-2: #818cf8;
   --pi-neon-3: #5eead4;
-  --pi-neon-glow-1: rgba(125, 211, 252, 0.42);
-  --pi-neon-glow-2: rgba(129, 140, 248, 0.34);
+  --pi-neon-glow-1: rgba(125, 211, 252, 0.50);
+  --pi-neon-glow-2: rgba(129, 140, 248, 0.42);
+  --pi-hover-neon-grad: linear-gradient(125deg, #38f6ff 0%, #818cf8 52%, #5effd8 100%);
+  --pi-hover-neon-text: #071324;
+  --pi-hover-neon-glow: 0 0 20px 1px rgba(56, 246, 255, 0.58), 0 0 34px -3px rgba(129, 140, 248, 0.48);
   color-scheme: dark;
 }
 
@@ -315,8 +349,11 @@ html[data-theme="mint"] {
   --pi-neon-1: #059669;
   --pi-neon-2: #0284c7;
   --pi-neon-3: #10b981;
-  --pi-neon-glow-1: rgba(5, 150, 105, 0.42);
-  --pi-neon-glow-2: rgba(2, 132, 199, 0.30);
+  --pi-neon-glow-1: rgba(5, 150, 105, 0.48);
+  --pi-neon-glow-2: rgba(2, 132, 199, 0.38);
+  --pi-hover-neon-grad: linear-gradient(125deg, #00ffaa 0%, #00d4ff 52%, #10b981 100%);
+  --pi-hover-neon-text: #031d14;
+  --pi-hover-neon-glow: 0 0 18px 0 rgba(0, 255, 170, 0.56), 0 0 32px -4px rgba(0, 212, 255, 0.44);
   color-scheme: light;
 }
 
@@ -369,8 +406,11 @@ html[data-theme="aurora"].dark {
   --pi-neon-1: #c084fc;
   --pi-neon-2: #22d3ee;
   --pi-neon-3: #f472b6;
-  --pi-neon-glow-1: rgba(192, 132, 252, 0.50);
-  --pi-neon-glow-2: rgba(34, 211, 238, 0.36);
+  --pi-neon-glow-1: rgba(192, 132, 252, 0.58);
+  --pi-neon-glow-2: rgba(34, 211, 238, 0.44);
+  --pi-hover-neon-grad: linear-gradient(125deg, #e040fb 0%, #00f0ff 50%, #ff40a8 100%);
+  --pi-hover-neon-text: #ffffff;
+  --pi-hover-neon-glow: 0 0 20px 1px rgba(224, 64, 251, 0.62), 0 0 36px -3px rgba(0, 240, 255, 0.50);
   --pi-btn-bg: linear-gradient(135deg, #9333ea, #06b6d4);
   --pi-btn-hover: linear-gradient(135deg, #a855f7, #22d3ee);
   --pi-btn-text: #f8fafc;
@@ -409,8 +449,11 @@ html[data-theme="sakura"].dark {
   --pi-neon-1: #fb7185;
   --pi-neon-2: #fb923c;
   --pi-neon-3: #fbbf24;
-  --pi-neon-glow-1: rgba(251, 113, 133, 0.48);
-  --pi-neon-glow-2: rgba(251, 191, 36, 0.34);
+  --pi-neon-glow-1: rgba(251, 113, 133, 0.56);
+  --pi-neon-glow-2: rgba(251, 191, 36, 0.42);
+  --pi-hover-neon-grad: linear-gradient(125deg, #ff2a85 0%, #ff9100 50%, #ffea00 100%);
+  --pi-hover-neon-text: #1c0510;
+  --pi-hover-neon-glow: 0 0 20px 1px rgba(255, 42, 133, 0.58), 0 0 36px -3px rgba(255, 145, 0, 0.48);
   --pi-btn-bg: linear-gradient(135deg, #e11d48, #ea580c);
   --pi-btn-hover: linear-gradient(135deg, #f43f5e, #f97316);
   --pi-btn-text: #fff7ed;
@@ -447,8 +490,11 @@ html[data-theme="titanium"] {
   --pi-neon-1: #0369a1;
   --pi-neon-2: #4f46e5;
   --pi-neon-3: #06b6d4;
-  --pi-neon-glow-1: rgba(79, 70, 229, 0.36);
-  --pi-neon-glow-2: rgba(3, 105, 161, 0.34);
+  --pi-neon-glow-1: rgba(79, 70, 229, 0.46);
+  --pi-neon-glow-2: rgba(3, 105, 161, 0.42);
+  --pi-hover-neon-grad: linear-gradient(125deg, #00c6ff 0%, #4f46e5 52%, #00f0ff 100%);
+  --pi-hover-neon-text: #ffffff;
+  --pi-hover-neon-glow: 0 0 18px 0 rgba(0, 198, 255, 0.56), 0 0 32px -4px rgba(79, 70, 229, 0.48);
   --pi-btn-bg: linear-gradient(180deg, #1d4ed8 0%, #0f172a 100%);
   --pi-btn-hover: linear-gradient(180deg, #2563eb 0%, #1e293b 100%);
   --pi-btn-text: #f1f5f9;
@@ -508,8 +554,11 @@ html[data-theme="obsidian"].dark {
   --pi-neon-1: #facc15;
   --pi-neon-2: #84cc16;
   --pi-neon-3: #f59e0b;
-  --pi-neon-glow-1: rgba(250, 204, 21, 0.44);
-  --pi-neon-glow-2: rgba(132, 204, 22, 0.30);
+  --pi-neon-glow-1: rgba(250, 204, 21, 0.54);
+  --pi-neon-glow-2: rgba(132, 204, 22, 0.42);
+  --pi-hover-neon-grad: linear-gradient(125deg, #ffe600 0%, #aaff00 50%, #ffb700 100%);
+  --pi-hover-neon-text: #09090b;
+  --pi-hover-neon-glow: 0 0 20px 1px rgba(255, 230, 0, 0.62), 0 0 36px -3px rgba(170, 255, 0, 0.48);
   --pi-btn-bg: linear-gradient(135deg, #ca8a04 0%, #a16207 100%);
   --pi-btn-hover: linear-gradient(135deg, #eab308 0%, #ca8a04 100%);
   --pi-btn-text: #09090b;
@@ -551,8 +600,11 @@ html[data-theme="cobalt"].dark {
   --pi-neon-1: #38bdf8;
   --pi-neon-2: #6366f1;
   --pi-neon-3: #60a5fa;
-  --pi-neon-glow-1: rgba(56, 189, 248, 0.48);
-  --pi-neon-glow-2: rgba(99, 102, 241, 0.36);
+  --pi-neon-glow-1: rgba(56, 189, 248, 0.56);
+  --pi-neon-glow-2: rgba(99, 102, 241, 0.46);
+  --pi-hover-neon-grad: linear-gradient(125deg, #00d4ff 0%, #4f46e5 52%, #38f6ff 100%);
+  --pi-hover-neon-text: #ffffff;
+  --pi-hover-neon-glow: 0 0 20px 1px rgba(0, 212, 255, 0.62), 0 0 36px -3px rgba(79, 70, 229, 0.50);
   --pi-btn-bg: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
   --pi-btn-hover: linear-gradient(180deg, #60a5fa 0%, #2563eb 100%);
   --pi-btn-text: #f8fafc;
@@ -593,8 +645,11 @@ html[data-theme="emerald-glass"] {
   --pi-neon-1: #047857;
   --pi-neon-2: #0891b2;
   --pi-neon-3: #10b981;
-  --pi-neon-glow-1: rgba(4, 120, 87, 0.38);
-  --pi-neon-glow-2: rgba(8, 145, 178, 0.30);
+  --pi-neon-glow-1: rgba(4, 120, 87, 0.48);
+  --pi-neon-glow-2: rgba(8, 145, 178, 0.40);
+  --pi-hover-neon-grad: linear-gradient(125deg, #00e676 0%, #00e5ff 52%, #14f195 100%);
+  --pi-hover-neon-text: #021f14;
+  --pi-hover-neon-glow: 0 0 18px 0 rgba(0, 230, 118, 0.56), 0 0 32px -4px rgba(0, 229, 255, 0.44);
   --pi-btn-bg: linear-gradient(135deg, #059669 0%, #0e7490 100%);
   --pi-btn-hover: linear-gradient(135deg, #10b981 0%, #0891b2 100%);
   --pi-btn-text: #ecfdf5;
@@ -662,7 +717,12 @@ html[data-theme="emerald-glass"] button[class*="bg-blue-600"]:hover:not(:disable
 html[data-theme="aurora"] button[class*="bg-blue-600"]:hover:not(:disabled),
 html[data-theme="sakura"] button[class*="bg-blue-600"]:hover:not(:disabled),
 .pi-theme-btn-primary:hover:not(:disabled) {
-  background: var(--pi-btn-hover) !important;
+  background-image: var(--pi-hover-neon-grad) !important;
+  background-size: 220% 220% !important;
+  color: var(--pi-hover-neon-text) !important;
+  border-color: var(--pi-neon-1) !important;
+  box-shadow: var(--pi-hover-neon-glow) !important;
+  animation: pi-neon-flow 1.8s ease infinite !important;
   transform: translateY(-1px);
 }
 
@@ -674,43 +734,175 @@ html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"]
 }
 
 /* ============================================================================
+   Hyper-Realistic 3D Platinum Gear Micro-Motion + Theme Neon Button/Selector Hover
+   ============================================================================ */
+.pi-gear-3d-wrap {
+  perspective: 220px;
+  transform-style: preserve-3d;
+}
+
+.pi-gear-3d-svg {
+  transform: rotateX(12deg) rotateY(-10deg) rotateZ(0deg);
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1), filter 220ms ease;
+  will-change: transform;
+}
+
+.group:hover .pi-gear-3d-svg {
+  transform: rotateX(4deg) rotateY(4deg) rotateZ(45deg) scale(1.06);
+  filter: drop-shadow(0 0 8px var(--pi-neon-glow-1));
+}
+
+.pi-gear-3d-active .pi-gear-3d-svg {
+  animation: pi-gear-spin-slow 14s linear infinite;
+  filter: drop-shadow(0 0 10px var(--pi-neon-glow-1));
+}
+
+@keyframes pi-gear-spin-slow {
+  from {
+    transform: rotateX(10deg) rotateY(-8deg) rotateZ(0deg);
+  }
+  to {
+    transform: rotateX(10deg) rotateY(-8deg) rotateZ(360deg);
+  }
+}
+
+.pi-gear-btn-active {
+  box-shadow:
+    0 0 16px -1px var(--pi-neon-glow-1),
+    0 0 8px 0 var(--pi-neon-glow-2);
+}
+
+@keyframes pi-neon-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+/* All interactive buttons & selectors glow with theme-matched fluorescent neon gradients on hover */
+:is(
+  button:not(:disabled):not([data-no-neon-hover="true"]):not(.pi-no-neon-hover):not([aria-label="Cerrar menú"]),
+  select:not(:disabled),
+  [role="combobox"]:not([aria-disabled="true"]),
+  [aria-haspopup="listbox"]:not(:disabled),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"])
+) {
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms ease,
+    border-color 180ms ease,
+    color 140ms ease,
+    filter 180ms ease;
+}
+
+:is(
+  button:not(:disabled):not([data-no-neon-hover="true"]):not(.pi-no-neon-hover):not([aria-label="Cerrar menú"]),
+  select:not(:disabled),
+  [role="combobox"]:not([aria-disabled="true"]),
+  [aria-haspopup="listbox"]:not(:disabled),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"])
+):hover {
+  background-image: var(--pi-hover-neon-grad) !important;
+  background-origin: border-box !important;
+  background-clip: border-box !important;
+  background-size: 220% 220% !important;
+  color: var(--pi-hover-neon-text) !important;
+  border-color: var(--pi-neon-1) !important;
+  box-shadow: var(--pi-hover-neon-glow) !important;
+  animation: pi-neon-flow 1.8s ease infinite !important;
+  transform: translateY(-1px);
+}
+
+:is(
+  button:not(:disabled):not([data-no-neon-hover="true"]):not(.pi-no-neon-hover):not([aria-label="Cerrar menú"]),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"])
+):hover :where(span, p, strong, small, svg):not([aria-hidden="true"][style*="background"]) {
+  color: var(--pi-hover-neon-text) !important;
+}
+
+select option {
+  background-color: var(--pi-card-bg);
+  color: var(--color-slate-900, #0f172a);
+}
+
+.dark select option {
+  background-color: var(--pi-card-bg);
+  color: #f1f5f9;
+}
+
+select option:checked,
+select option:hover {
+  background-color: var(--pi-neon-1);
+  color: var(--pi-hover-neon-text);
+}
+
+/* ============================================================================
    Living Pulsing ("Palpitación") Neon Gradient Border System — All Borders & Themes
    ============================================================================ */
 @keyframes pi-neon-palpitate {
   0%, 100% {
     background-position: 0% 50%;
     box-shadow:
-      0 0 12px -4px var(--pi-neon-glow-1),
-      0 0 5px -2px var(--pi-neon-glow-2);
+      0 0 10px -4px var(--pi-neon-glow-1),
+      0 0 4px -2px var(--pi-neon-glow-2);
   }
   50% {
     background-position: 100% 50%;
     box-shadow:
-      0 0 28px -1px var(--pi-neon-glow-1),
-      0 0 14px 0px var(--pi-neon-glow-2);
+      0 0 28px 0px var(--pi-neon-glow-1),
+      0 0 16px -1px var(--pi-neon-glow-2);
   }
 }
 
 @keyframes pi-neon-palpitate-soft {
   0%, 100% {
     background-position: 0% 50%;
-    box-shadow: 0 0 8px -4px var(--pi-neon-glow-1);
+    box-shadow:
+      0 0 7px -4px var(--pi-neon-glow-1),
+      inset 0 0 0 0 transparent;
   }
   50% {
     background-position: 100% 50%;
     box-shadow:
-      0 0 18px -2px var(--pi-neon-glow-1),
-      0 0 8px -1px var(--pi-neon-glow-2);
+      0 0 20px -1px var(--pi-neon-glow-1),
+      0 0 10px -2px var(--pi-neon-glow-2);
   }
 }
 
-@keyframes pi-neon-line-palpitate {
+@keyframes pi-neon-seam-palpitate {
   0%, 100% {
-    filter: drop-shadow(0 0 2px var(--pi-neon-glow-2));
+    box-shadow: 0 0 6px -3px var(--pi-neon-glow-2);
   }
   50% {
-    filter: drop-shadow(0 0 8px var(--pi-neon-glow-1));
+    box-shadow: 0 0 18px -1px var(--pi-neon-glow-1);
   }
+}
+
+@keyframes pi-shell-breathe {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in srgb, var(--pi-neon-1) 68%, transparent),
+      inset 0 0 16px -6px var(--pi-neon-glow-2);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 2px color-mix(in srgb, var(--pi-neon-2) 92%, transparent),
+      inset 0 0 34px -4px var(--pi-neon-glow-1);
+  }
+}
+
+/* App Shell Breathing Neon Frame */
+.pi-app-shell {
+  position: relative;
+  animation: pi-shell-breathe 3.1s ease-in-out infinite;
 }
 
 .pi-neon-card {
@@ -721,7 +913,7 @@ html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"]
   background-origin: border-box;
   background-clip: padding-box, border-box;
   background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate 3.1s ease-in-out infinite;
+  animation: pi-neon-palpitate 2.9s ease-in-out infinite;
 }
 
 .pi-neon-surface {
@@ -732,7 +924,7 @@ html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"]
   background-origin: border-box;
   background-clip: padding-box, border-box;
   background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate 3.4s ease-in-out infinite;
+  animation: pi-neon-palpitate 3.2s ease-in-out infinite;
 }
 
 .pi-neon-subtle {
@@ -743,29 +935,55 @@ html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"]
   background-origin: border-box;
   background-clip: padding-box, border-box;
   background-size: 100% 100%, 240% 240%;
-  animation: pi-neon-palpitate-soft 3.3s ease-in-out infinite;
+  animation: pi-neon-palpitate-soft 3.1s ease-in-out infinite;
 }
 
-/* Form controls (inputs, selects, textareas) carry theme neon gradient borders */
+/* Emphasized Living Neon Footer */
+.pi-neon-footer {
+  position: relative;
+  border-top: 2px solid transparent;
+  border-image-source: var(--pi-neon-grad);
+  border-image-slice: 1;
+  background-image: var(--pi-card-grad);
+  box-shadow:
+    0 -6px 24px -6px var(--pi-neon-glow-1),
+    inset 0 1px 0 0 color-mix(in srgb, var(--pi-neon-1) 45%, transparent);
+  animation: pi-neon-seam-palpitate 2.8s ease-in-out infinite;
+}
+
+.pi-footer-version {
+  color: var(--pi-neon-1);
+  text-shadow: 0 0 10px var(--pi-neon-glow-1);
+}
+
+.pi-footer-brand {
+  background-image: linear-gradient(120deg, var(--pi-neon-1), var(--pi-neon-2), var(--pi-neon-3));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 8px var(--pi-neon-glow-1));
+}
+
+/* Form controls (inputs, selects, textareas) carry breathing theme neon gradient borders */
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
 select,
 textarea {
-  border: 1.25px solid transparent;
+  border: 1.5px solid transparent;
   background-image:
     linear-gradient(var(--pi-field-bg), var(--pi-field-bg)),
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 240% 240%;
-  animation: pi-neon-palpitate-soft 3.8s ease-in-out infinite;
+  background-size: 100% 100%, 260% 260%;
+  animation: pi-neon-palpitate-soft 3.2s ease-in-out infinite;
 }
 
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
 select:focus,
 textarea:focus {
   box-shadow:
-    0 0 22px -1px var(--pi-neon-glow-1),
-    0 0 10px 0px var(--pi-neon-glow-2);
+    0 0 24px 0px var(--pi-neon-glow-1),
+    0 0 12px 0px var(--pi-neon-glow-2);
 }
 
 /* Straight structural borders & dividers across header, sidebars, panels & sections */
@@ -777,26 +995,29 @@ hr,
 .divide-y > :not(:first-child) {
   border-image-source: var(--pi-neon-grad);
   border-image-slice: 1;
-  animation: pi-neon-line-palpitate 3.2s ease-in-out infinite;
 }
 
-/* Neutral rounded cards, panels, lists & outlined buttons (works in both light and dark modes) */
+:where(header, aside, footer):is([class*="border-b"], [class*="border-t"], [class*="border-l"], [class*="border-r"]),
+div:not([class*="rounded-"]):is([class*="border-l"], [class*="border-r"], [class*="border-t"], [class*="border-b"]) {
+  animation: pi-neon-seam-palpitate 3.0s ease-in-out infinite;
+}
+
+/* Neutral rounded cards, panels, lists, modals & outlined buttons (works across all backgrounds & opacities) */
 :where(div, section, article, ul, button, a, label)[class*="rounded-"]:is(
   [class*="border-slate-"],
   [class*="border-gray-"],
-  [class*="border-zinc-"]
+  [class*="border-zinc-"],
+  [class*="border-neutral-"]
 ):is(
-  [class~="bg-white"],
-  [class~="bg-white/90"],
-  [class~="bg-white/95"],
-  [class~="bg-white/80"],
-  [class~="bg-slate-50"],
-  [class~="bg-slate-50/70"],
-  [class~="bg-slate-50/60"],
-  [class~="bg-slate-50/50"],
-  [class~="dark:bg-slate-900"],
-  [class~="dark:bg-slate-950"]
-):not([class*="border-dashed"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-amber-"]):not([class*="bg-red-"]):not([class*="bg-cyan-"]) {
+  [class*="bg-white"],
+  [class*="bg-slate-50"],
+  [class*="bg-slate-100"],
+  [class*="dark:bg-slate-900"],
+  [class*="dark:bg-slate-950"],
+  [class*="dark:bg-slate-800"],
+  [class*="bg-slate-900"],
+  [class*="bg-slate-950"]
+):not([class*="border-dashed"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-amber-"]):not([class*="bg-red-"]):not([class*="bg-cyan-"]):not(:hover) {
   border-color: transparent;
   background-image:
     var(--pi-card-grad, linear-gradient(var(--pi-card-bg), var(--pi-card-bg))),
@@ -804,26 +1025,27 @@ hr,
   background-origin: border-box;
   background-clip: padding-box, border-box;
   background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate-soft 3.6s ease-in-out infinite;
+  animation: pi-neon-palpitate-soft 3.1s ease-in-out infinite;
 }
 
 /* Dark terminal / JSON pre viewers keep dark inner ground + neon gradient border */
 pre[class*="rounded-"].bg-slate-900,
-pre[class*="rounded-"].bg-slate-950 {
-  border: 1.25px solid transparent;
+pre[class*="rounded-"].bg-slate-950,
+pre[class*="rounded-"].bg-slate-100 {
+  border: 1.5px solid transparent;
   background-image:
-    linear-gradient(#0b1220, #0b1220),
+    linear-gradient(var(--pi-field-bg), var(--pi-field-bg)),
     var(--pi-neon-grad);
   background-origin: border-box;
   background-clip: padding-box, border-box;
   background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate-soft 3.8s ease-in-out infinite;
+  animation: pi-neon-palpitate-soft 3.4s ease-in-out infinite;
 }
 
-/* Dashed dropzones / empty states inherit theme neon color */
+/* Dashed dropzones / empty states inherit living theme neon color */
 [class*="border-dashed"] {
-  border-color: color-mix(in srgb, var(--pi-neon-2) 60%, transparent);
-  animation: pi-neon-line-palpitate 3.6s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--pi-neon-1) 68%, transparent);
+  animation: pi-neon-seam-palpitate 3.2s ease-in-out infinite;
 }
 
 /* Highlighted / active selection cards preserve tinted interior + glowing pulsing neon edge */
@@ -836,7 +1058,7 @@ pre[class*="rounded-"].bg-slate-950 {
   [class*="bg-cyan-950"],
   [class*="bg-emerald-50"],
   [class*="bg-emerald-950"]
-):not([class*="bg-blue-600"]):not([class*="bg-emerald-600"]) {
+):not([class*="bg-blue-600"]):not([class*="bg-emerald-600"]):not(:hover) {
   border-color: transparent;
   background-image:
     linear-gradient(var(--pi-active-tint), var(--pi-active-tint)),
@@ -844,7 +1066,7 @@ pre[class*="rounded-"].bg-slate-950 {
   background-origin: border-box;
   background-clip: padding-box, border-box;
   background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate 2.9s ease-in-out infinite;
+  animation: pi-neon-palpitate 2.8s ease-in-out infinite;
 }
 
 /* Playback waveform fallback cadence */

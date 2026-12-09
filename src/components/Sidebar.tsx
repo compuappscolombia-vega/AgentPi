@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, FileDown, Search, Trash2, UserCircle2 } from 'lucide-react';
+import { Check, FileDown, PanelLeftClose, Search, Trash2, UserCircle2 } from 'lucide-react';
 import { ThemePicker } from './ThemePicker';
 import type {
   AgentRole,
@@ -22,6 +22,7 @@ interface SidebarProps {
   onExportActiveMarkdown: () => void;
   onSelectTheme: (theme: AppThemeId) => void;
   onNavigateView: (view: WorkspaceView) => void;
+  onCloseSidebar?: () => void;
 }
 
 export function Sidebar({
@@ -37,6 +38,7 @@ export function Sidebar({
   onExportActiveMarkdown,
   onSelectTheme,
   onNavigateView,
+  onCloseSidebar,
 }: SidebarProps) {
   const [query, setQuery] = useState('');
   const [exportedMd, setExportedMd] = useState(false);
@@ -60,6 +62,25 @@ export function Sidebar({
 
   return (
     <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950">
+      {/* Collapsible Sidebar Header */}
+      <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2 dark:border-slate-800">
+        <span className="text-[11px] font-semibold tracking-wide text-slate-600 dark:text-slate-300">
+          Chats y sesiones ({sessions.length})
+        </span>
+        {onCloseSidebar && (
+          <button
+            type="button"
+            onClick={onCloseSidebar}
+            title="Cerrar columna de chats y sesiones"
+            aria-label="Cerrar columna de sesiones"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            <PanelLeftClose className="h-3.5 w-3.5" />
+            <span>Cerrar</span>
+          </button>
+        )}
+      </div>
+
       {/* Active Role Summary */}
       <div className="border-b border-slate-200 p-3.5 dark:border-slate-800 space-y-2.5">
         <div className="pi-neon-subtle rounded-lg p-3">

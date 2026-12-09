@@ -13,10 +13,12 @@ import {
   Mic,
   Monitor,
   Plug,
+  RefreshCw,
   Server,
   Shield,
   Sparkles,
 } from 'lucide-react';
+import { PIAGENT_DISPLAY_VERSION } from '../lib/appVersion';
 import { generatePiManualPdf, PI_ASSETS } from '../lib/pdfManualGenerator';
 
 function ResilientPhoto({
@@ -84,13 +86,15 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               <BookOpen className="h-3.5 w-3.5" />
               <span>Documentación oficial ilustrada</span>
               <span aria-hidden="true">·</span>
-              <span>Pi Agent</span>
+              <span className="tabular-nums font-semibold text-slate-700 dark:text-slate-200">
+                {PIAGENT_DISPLAY_VERSION}
+              </span>
             </div>
             <h1 className="mt-2 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white text-balance">
-              Manual completo de configuración, privacidad y uso de Pi Agent
+              Manual completo de configuración, Sala de Juntas, actualización y uso de {PIAGENT_DISPLAY_VERSION}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-              Aprende paso a paso cómo registrarte, parametrizar tu bóveda privada de API keys, conectar N webservices aislados (Groq, Ollama, OpenAI-Compat, Proxy), configurar tus servidores MCP / Frameo / Google Flow (<span className="font-mono">gflow-cli</span>) y aprovechar los 9 temas neón y carriles multi-rol.
+              Aprende paso a paso cómo parametrizar tu bóveda privada, conectar N webservices y modelos locales <span className="font-mono">.gguf</span>, dirigir proyectos en <strong>Mesa Redonda - Sala de Juntas</strong> (con exportación <span className="font-mono">.md/.json</span>), explorar la Red Neuronal 3D, usar el Panel de Control 3D y <strong>actualizar PiAgent correctamente sin perder tus llaves ni datos</strong>.
             </p>
           </div>
 
@@ -106,7 +110,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               <Download className="h-4 w-4" />
             )}
             <span>
-              {downloading ? 'Generando PDF de 9 páginas...' : 'Descargar manual en PDF'}
+              {downloading ? 'Generando PDF de 10 páginas...' : 'Descargar manual en PDF'}
             </span>
           </button>
         </div>
@@ -139,10 +143,10 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
             />
             <div className="mt-4">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Interfaz adaptable por rol y 9 temas con borde gradient neón palpitante
+                Interfaz optimizada, Logo 3D del Panel de Control, columna cerrable y 13 temas
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Alterna entre Claro, Oscuro, <strong>Plata Mate</strong> (claro opaco blanco-gris rata-plateado sin deslumbrar), Papel Cálido, Bosque Sereno, Ártico Nord, Menta Neón, Aurora Violeta y Sakura Neón. Cada panel integra bordes gradient neón animados sin alterar la ergonomía del flujo de trabajo.
+                Abre el <strong>Panel de Control</strong> desde su nuevo botón con <strong>Logo 3D</strong> en la barra superior (en cualquier vista), crea nuevas sesiones directamente en el chat y cierra la columna de chats cuando necesites más espacio. Alterna entre 13 temas visuales (incluidos <em>Titanio Ejecutivo</em>, <em>Obsidiana Filo</em>, <em>Cobalto Técnico</em>, <em>Cristal Esmeralda</em> y <em>Plata Mate</em>) con estilo de botones propio y bordes gradient neón vivos.
               </p>
             </div>
           </div>
@@ -355,7 +359,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
                 04. Instalador Windows (.bat / .exe) y actualización segura
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Genera el ejecutable nativo con el script <span className="font-mono">compilar_piagent_win.bat</span> en Windows, conserva tus sesiones multi-rol aisladas y actualiza Pi Agent desde el repositorio sin perder tu bóveda cifrada.
+                Genera el ejecutable nativo con el script <span className="font-mono">CREAR-INSTALADOR-EXE.bat</span> en Windows (que incrementa automáticamente la versión de PiAgent en cada compilación), conserva tus sesiones multi-rol aisladas y actualiza PiAgent sin perder tu bóveda cifrada.
               </p>
             </div>
           </article>
@@ -474,12 +478,60 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
           </div>
         </section>
 
+        {/* How to Update PiAgent Safely + Auto Versioning */}
+        <section className="pi-neon-card rounded-xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <RefreshCw className="h-4 w-4 text-emerald-500" />
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                Cómo actualizar PiAgent correctamente (sin perder llaves, APIs ni datos)
+              </h2>
+            </div>
+            <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              Versión actual: {PIAGENT_DISPLAY_VERSION}
+            </span>
+          </div>
+
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            Cada compilación o generación de instalador incrementa automáticamente la versión de PiAgent. Tus API keys (<span className="font-mono">vault.master.bin</span> / DPAPI), conectores Webservices, proyectos de Sala de Juntas y memoria se guardan fuera de la carpeta del programa para sobrevivir a cualquier actualización:
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                1. Actualización automática (.exe)
+              </p>
+              <p>
+                En escritorio entra a <strong>Perfil → Actualizaciones</strong>, pulsa <strong>Buscar actualizaciones</strong> y luego <strong>Descargar y reiniciar</strong>. Se actualiza el binario manteniendo intacto <span className="font-mono">%APPDATA%\PiAgent</span>.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                2. Nuevo instalador encima
+              </p>
+              <p>
+                Ejecuta directamente el nuevo <span className="font-mono">PiAgent Setup X.Y.Z.exe</span> sin desinstalar manualmente ni borrar tu carpeta de perfil. Al abrirse, recupera tu sesión y conectores automáticamente.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-4 space-y-1.5">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                3. Desde código + CREAR-INSTALADOR-EXE.bat
+              </p>
+              <p>
+                Opcionalmente exporta tu respaldo en <strong>Perfil</strong>, actualiza el código (<span className="font-mono">git pull</span> conservando <span className="font-mono">.env.local</span>) y ejecuta <span className="font-mono">CREAR-INSTALADOR-EXE.bat</span>: sube la versión automáticamente y compila el nuevo <span className="font-mono">.exe</span> en <span className="font-mono">release\</span>.
+              </p>
+            </div>
+          </div>
+        </section>
+
         {/* Footer PDF CTA */}
         <section className="pi-neon-surface rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Shield className="h-4 w-4 text-emerald-600 shrink-0" />
             <span>
-              El manual PDF de 9 páginas se genera localmente en tu navegador con los 4 diagramas de arquitectura, la guía de Google Flow MCP en PC y la identidad visual incluidos.
+              El manual PDF de 10 páginas se genera localmente en tu navegador con arquitectura actual, Sala de Juntas, Red Neuronal 3D, Google Flow MCP y guía de actualización segura.
             </span>
           </div>
           <button
@@ -488,7 +540,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
             disabled={downloading}
             className="text-xs font-semibold text-blue-700 hover:underline dark:text-blue-400"
           >
-            {downloading ? 'Generando...' : 'Descargar Manual_Agent.pdf'}
+            {downloading ? 'Generando...' : `Descargar Manual_${PIAGENT_DISPLAY_VERSION.replace(/\s+/g, '_')}.pdf`}
           </button>
         </section>
       </div>

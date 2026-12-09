@@ -18,6 +18,7 @@ import {
   Mic,
   MicOff,
   Minus,
+  PanelLeftOpen,
   PanelRight,
   Paperclip,
   Plus,
@@ -108,6 +109,8 @@ interface ChatWorkspaceProps {
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
   onToggleControlPanel: () => void;
   onOpenMobileSessions: () => void;
+  sessionsSidebarOpen?: boolean;
+  onOpenSessionsSidebar?: () => void;
   injectedAttachment?: {
     attachment: ChatAttachment;
     suggestedPrompt?: string;
@@ -229,6 +232,8 @@ export function ChatWorkspace({
   onUpdateConfig,
   onToggleControlPanel,
   onOpenMobileSessions,
+  sessionsSidebarOpen = true,
+  onOpenSessionsSidebar,
   injectedAttachment,
   onOpenMediaStudio,
   logoSrc,
@@ -478,10 +483,21 @@ export function ChatWorkspace({
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={onOpenMobileSessions}
-              className="lg:hidden inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200"
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.innerWidth >= 1024 && onOpenSessionsSidebar) {
+                  onOpenSessionsSidebar();
+                } else {
+                  onOpenMobileSessions();
+                }
+              }}
+              title="Mostrar columna de chats y sesiones"
+              className={`${sessionsSidebarOpen ? 'lg:hidden ' : ''}inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0`}
             >
-              <History className="h-3.5 w-3.5" />
+              {sessionsSidebarOpen ? (
+                <History className="h-3.5 w-3.5" />
+              ) : (
+                <PanelLeftOpen className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+              )}
               <span>Sesiones</span>
             </button>
 
@@ -670,12 +686,21 @@ export function ChatWorkspace({
             )}
           </form>
 
-          <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-2 sm:gap-3 text-[11px] text-slate-500 dark:text-slate-400">
             <span className={`hidden sm:inline font-medium ${roleTheme.accentText}`}>
               Estilo: {roleTheme.label}
             </span>
+            <button
+              type="button"
+              onClick={() => onStartNewSessionWithRole(activeRole.id)}
+              title={`Crear nueva sesión con ${activeRole.title}`}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3 w-3" />
+              <span>Nueva sesión</span>
+            </button>
             <div className="flex items-center gap-1.5">
-              <span>Nueva sesión con:</span>
+              <span>Con rol:</span>
               <select
                 aria-label="Iniciar nueva sesión con otro rol"
                 value=""

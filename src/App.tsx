@@ -6,7 +6,8 @@ import {
   signInWithRedirect,
   signOut,
 } from 'firebase/auth';
-import { BookOpen, KeyRound, Plug, Server, ShieldCheck, X } from 'lucide-react';
+import { BookOpen, KeyRound, PanelLeftOpen, Plug, Server, ShieldCheck, X } from 'lucide-react';
+import { PIAGENT_DISPLAY_VERSION } from './lib/appVersion';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
 import { BoardroomView } from './components/BoardroomView';
@@ -3216,30 +3217,40 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="pi-app-shell flex h-screen flex-col overflow-hidden bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <TopBar
         activeView={activeView}
         accentBarClass={roleTheme.accentBar}
         logoSrc={activeLogoSrc}
+        controlPanelOpen={config.controlPanelOpen}
         onSelectView={setActiveView}
-        onNewSession={() => handleNewSession()}
+        onToggleControlPanel={() => {
+          if (window.innerWidth < 1024) {
+            setMobilePanelOpen((v) => !v);
+          } else {
+            updateConfig({ controlPanelOpen: !config.controlPanelOpen });
+          }
+        }}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar
-          activeUser={activeUser}
-          activeRole={activeRole}
-          sessions={sessions}
-          activeSessionId={activeSession.id}
-          memoryCount={memories.length}
-          storageKB={storageKB}
-          theme={config.theme}
-          onSelectSession={handleSelectSession}
-          onDeleteSession={handleDeleteSession}
-          onExportActiveMarkdown={handleExportActiveMarkdown}
-          onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
-          onNavigateView={setActiveView}
-        />
+        {config.sessionsSidebarOpen !== false && (
+          <Sidebar
+            activeUser={activeUser}
+            activeRole={activeRole}
+            sessions={sessions}
+            activeSessionId={activeSession.id}
+            memoryCount={memories.length}
+            storageKB={storageKB}
+            theme={config.theme}
+            onSelectSession={handleSelectSession}
+            onDeleteSession={handleDeleteSession}
+            onExportActiveMarkdown={handleExportActiveMarkdown}
+            onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
+            onNavigateView={setActiveView}
+            onCloseSidebar={() => updateConfig({ sessionsSidebarOpen: false })}
+          />
+        )}
 
         {mobileSessionsOpen && (
           <div className="fixed inset-0 z-40 flex bg-slate-900/40 lg:hidden">
@@ -3311,13 +3322,27 @@ export default function App() {
             <button
               type="button"
               aria-label="Cerrar menú"
+              data-no-neon-hover="true"
               onClick={() => setMobileSessionsOpen(false)}
               className="flex-1"
             />
           </div>
         )}
 
-        <main className="flex min-w-0 flex-1 overflow-hidden">
+        <main className="relative flex min-w-0 flex-1 overflow-hidden">
+          {config.sessionsSidebarOpen === false && activeView !== 'chat' && (
+            <button
+              type="button"
+              onClick={() => updateConfig({ sessionsSidebarOpen: true })}
+              title="Mostrar columna de chats y sesiones"
+              aria-label="Mostrar columna de sesiones"
+              className="hidden lg:inline-flex items-center gap-1.5 fixed left-3 bottom-9 z-30 rounded-lg border border-slate-300/90 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-md hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <PanelLeftOpen className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+              <span>Sesiones</span>
+            </button>
+          )}
+
           {activeView === 'chat' && (
             <>
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -3453,6 +3478,8 @@ export default function App() {
                       }
                     }}
                     onOpenMobileSessions={() => setMobileSessionsOpen(true)}
+                    sessionsSidebarOpen={config.sessionsSidebarOpen !== false}
+                    onOpenSessionsSidebar={() => updateConfig({ sessionsSidebarOpen: true })}
                     injectedAttachment={studioChatAttachment}
                     onOpenMediaStudio={() => setActiveView('media')}
                     logoSrc={activeLogoSrc}
@@ -3464,43 +3491,6 @@ export default function App() {
                   />
                 </div>
               </div>
-
-              {config.controlPanelOpen && (
-                <div className="hidden lg:block w-80 xl:w-[340px] shrink-0 border-l border-slate-200 dark:border-slate-800">
-                  <ControlPanel
-                    config={config}
-                    activeRole={activeRole}
-                    lastUsedMemories={lastUsedMemories}
-                    sessionMessages={activeSession.messages}
-                    isStreaming={isStreaming}
-                    isAuthenticated={Boolean(activeUser)}
-                    activeUserName={activeUser?.name}
-                    onRequireAuth={requireAuthForAction}
-                    onUpdateConfig={updateConfig}
-                    onUpdateActiveRole={updateActiveRole}
-                  />
-                </div>
-              )}
-
-              {mobilePanelOpen && (
-                <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/40 lg:hidden">
-                  <div className="h-full w-full max-w-sm border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                    <ControlPanel
-                      config={config}
-                      activeRole={activeRole}
-                      lastUsedMemories={lastUsedMemories}
-                      sessionMessages={activeSession.messages}
-                      isStreaming={isStreaming}
-                      isAuthenticated={Boolean(activeUser)}
-                      activeUserName={activeUser?.name}
-                      onRequireAuth={requireAuthForAction}
-                      onUpdateConfig={updateConfig}
-                      onUpdateActiveRole={updateActiveRole}
-                      onCloseMobile={() => setMobilePanelOpen(false)}
-                    />
-                  </div>
-                </div>
-              )}
             </>
           )}
 
@@ -3781,17 +3771,60 @@ export default function App() {
               }}
             />
           )}
+          {config.controlPanelOpen && (
+            <div className="hidden lg:block w-80 xl:w-[340px] shrink-0 border-l border-slate-200 dark:border-slate-800">
+              <ControlPanel
+                config={config}
+                activeRole={activeRole}
+                lastUsedMemories={lastUsedMemories}
+                sessionMessages={activeSession.messages}
+                isStreaming={isStreaming}
+                isAuthenticated={Boolean(activeUser)}
+                activeUserName={activeUser?.name}
+                onRequireAuth={requireAuthForAction}
+                onUpdateConfig={updateConfig}
+                onUpdateActiveRole={updateActiveRole}
+              />
+            </div>
+          )}
+
+          {mobilePanelOpen && (
+            <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/40 lg:hidden">
+              <div className="h-full w-full max-w-sm border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                <ControlPanel
+                  config={config}
+                  activeRole={activeRole}
+                  lastUsedMemories={lastUsedMemories}
+                  sessionMessages={activeSession.messages}
+                  isStreaming={isStreaming}
+                  isAuthenticated={Boolean(activeUser)}
+                  activeUserName={activeUser?.name}
+                  onRequireAuth={requireAuthForAction}
+                  onUpdateConfig={updateConfig}
+                  onUpdateActiveRole={updateActiveRole}
+                  onCloseMobile={() => setMobilePanelOpen(false)}
+                />
+              </div>
+            </div>
+          )}
         </main>
       </div>
 
-      <footer className="shrink-0 border-t border-slate-200/80 bg-white/80 px-4 py-1.5 text-center text-[10px] text-slate-500 dark:border-slate-800/80 dark:bg-slate-950/80 dark:text-slate-400">
-        <span>
-          PiAgent es creado y propiedad de{' '}
-          <strong className="font-semibold text-slate-700 dark:text-slate-200">
+      <footer className="pi-neon-footer shrink-0 px-4 py-2 sm:px-6 text-center text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-200">
+        <div className="mx-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5">
+          <strong className="pi-footer-version font-mono font-bold tracking-tight tabular-nums">
+            {PIAGENT_DISPLAY_VERSION}
+          </strong>
+          <span aria-hidden="true" className="opacity-50">·</span>
+          <span>Creado y propiedad de</span>
+          <strong className="pi-footer-brand font-display font-bold tracking-wide">
             CompuApps SecureDev - CEO Diego Monroy
-          </strong>{' '}
-          · Todos los derechos de propiedad intelectual y distribución reservados.
-        </span>
+          </strong>
+          <span aria-hidden="true" className="opacity-50">·</span>
+          <span className="text-slate-600 dark:text-slate-300">
+            Todos los derechos de propiedad intelectual y distribución reservados.
+          </span>
+        </div>
       </footer>
 
       <WebAgentModal

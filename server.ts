@@ -14,6 +14,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'url';
 import zlib from 'node:zlib';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { PIAGENT_VERSION } from './src/lib/appVersion.ts';
 import {
   deleteVaultSecret,
   getLocalEnvImportCandidates,
@@ -573,6 +574,7 @@ async function startServer() {
     res.json({
       ok: true,
       agent: 'Agent',
+      version: PIAGENT_VERSION,
       storage: 'local-only',
       desktopApp: vaultSummary.isDesktopApp,
       vaultInitialized: vaultSummary.initialized,

@@ -64,6 +64,10 @@ import {
   browseWebUrl,
   searchWeb,
 } from '../lib/webAgentEngine';
+import {
+  downloadBoardroomJson,
+  downloadBoardroomMarkdown,
+} from '../lib/boardroomExport';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
 import { VoiceWaveform } from './VoiceWaveform';
@@ -383,6 +387,8 @@ export function BoardroomView({
   const [webDrawerOpen, setWebDrawerOpen] = useState(false);
   const [webQueryInput, setWebQueryInput] = useState('');
   const [webSearching, setWebSearching] = useState(false);
+  const [exportScope, setExportScope] = useState<'active' | 'all'>('active');
+  const [exportedFormat, setExportedFormat] = useState<'md' | 'json' | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -1268,7 +1274,7 @@ export function BoardroomView({
             <button
               type="button"
               onClick={handleActivateDirectorSuperRole}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 hasDirectorRole && activeProject.directorEnabled
                   ? 'border-blue-600/40 bg-blue-50 text-blue-800 dark:border-cyan-400/50 dark:bg-cyan-950/40 dark:text-cyan-200'
                   : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'
@@ -1282,10 +1288,72 @@ export function BoardroomView({
               </span>
             </button>
 
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900 shrink-0">
+              <select
+                aria-label="Alcance de exportación de Sala de Juntas"
+                value={exportScope}
+                onChange={(e) =>
+                  setExportScope(e.target.value as 'active' | 'all')
+                }
+                className="rounded px-2 py-1 text-[11px] font-medium bg-transparent text-slate-700 focus:outline-none dark:text-slate-200"
+              >
+                <option value="active" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                  Proyecto activo
+                </option>
+                <option value="all" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                  Todos ({effectiveProjects.length})
+                </option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadBoardroomMarkdown({
+                    projects: effectiveProjects,
+                    activeProject,
+                    roles,
+                    scope: exportScope,
+                  });
+                  setExportedFormat('md');
+                  window.setTimeout(() => setExportedFormat(null), 2000);
+                }}
+                title="Exportar proyectos, tareas, resumen ejecutivo y acta completa en Markdown (.md)"
+                className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                {exportedFormat === 'md' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <FileText className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+                )}
+                <span>{exportedFormat === 'md' ? 'MD listo' : 'Exportar .MD'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadBoardroomJson({
+                    projects: effectiveProjects,
+                    activeProject,
+                    roles,
+                    scope: exportScope,
+                  });
+                  setExportedFormat('json');
+                  window.setTimeout(() => setExportedFormat(null), 2000);
+                }}
+                title="Exportar proyectos, resúmenes ejecutivos, tareas y actas en formato JSON (.json)"
+                className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                {exportedFormat === 'json' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <Download className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                )}
+                <span>{exportedFormat === 'json' ? 'JSON listo' : 'Exportar .JSON'}</span>
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setShowNewProject((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Nuevo proyecto</span>

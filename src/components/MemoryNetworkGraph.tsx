@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   Maximize2,
   Minimize2,
@@ -479,11 +478,6 @@ export function MemoryNetworkGraph({
     scene.background = new THREE.Color('#040816');
     scene.fog = new THREE.FogExp2('#040816', 0.0115);
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmrem.dispose();
-
     const camera = new THREE.PerspectiveCamera(46, width / height, 0.25, 220);
     camera.position.set(0, 18, 44);
     cameraRef.current = camera;
@@ -523,7 +517,7 @@ export function MemoryNetworkGraph({
     scene.add(coreLight);
 
     const glowTex = createRadialGlowTexture();
-    const disposables: Array<{ dispose: () => void }> = [envTex, glowTex];
+    const disposables: Array<{ dispose: () => void }> = [glowTex];
 
     // Subtle deep-space star/synapse dust field
     const dustCount = 260;
@@ -763,6 +757,7 @@ export function MemoryNetworkGraph({
 
     let pointerDownPos: { x: number; y: number } | null = null;
     let lastTagUpdate = 0;
+    let lastTagSig = '';
     let disposed = false;
     let rafId = 0;
     let prevTime = performance.now();
@@ -787,8 +782,8 @@ export function MemoryNetworkGraph({
         projVec.project(camera);
 
         const inFront = projVec.z >= -1 && projVec.z <= 1;
-        const sx = (projVec.x * 0.5 + 0.5) * curWidth;
-        const sy = (-projVec.y * 0.5 + 0.5) * curHeight;
+        const sx = Math.round((projVec.x * 0.5 + 0.5) * curWidth);
+        const sy = Math.round((-projVec.y * 0.5 + 0.5) * curHeight);
         const inBounds = sx > 24 && sx < curWidth - 24 && sy > 18 && sy < curHeight - 18;
 
         nextTags.push({
@@ -802,7 +797,13 @@ export function MemoryNetworkGraph({
           pinned: n.pinned,
         });
       }
-      setProjectedTags(nextTags);
+      const sig = `${curSelected || ''}|${nextTags
+        .map((t) => `${t.id}:${t.visible ? 1 : 0}:${t.x},${t.y}`)
+        .join(';')}`;
+      if (sig !== lastTagSig) {
+        lastTagSig = sig;
+        setProjectedTags(nextTags);
+      }
     };
 
     const handlePointerMove = (ev: PointerEvent) => {
@@ -863,6 +864,14 @@ export function MemoryNetworkGraph({
       setSelectedId(null);
     };
 
+    const handleContextLost = (ev: Event) => {
+      ev.preventDefault();
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      setWebglError('Contexto WebGL reiniciado por el navegador.');
+    };
+
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('pointermove', handlePointerMove);
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
@@ -924,7 +933,7 @@ export function MemoryNetworkGraph({
       controls.update();
       renderer.render(scene, camera);
 
-      if (now - lastTagUpdate > 55) {
+      if (now - lastTagUpdate > 110) {
         lastTagUpdate = now;
         updateProjectedTags();
       }
@@ -939,6 +948,7 @@ export function MemoryNetworkGraph({
       disposed = true;
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
@@ -954,7 +964,7 @@ export function MemoryNetworkGraph({
       cameraRef.current = null;
       resetViewRef.current = null;
     };
-  }, [graphData, expandedHeight]);
+  }, [graphData]);
 
   const zoomStep = (factor: number) => {
     const cam = cameraRef.current;

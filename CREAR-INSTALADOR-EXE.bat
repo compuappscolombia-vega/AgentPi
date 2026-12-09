@@ -56,16 +56,17 @@ if errorlevel 1 (
 echo [OK] Dependencias instaladas.
 echo.
 
-echo [3/4] Compilando interfaz web y servidor backend...
+echo [3/4] Compilando interfaz web, actualizando version y compilando servidor...
 call npm run desktop:build
 if errorlevel 1 (
   echo [ERROR] Fallo la compilacion de PiAgent.
   goto :fail
 )
-echo [OK] Compilacion completada.
+for /f "delims=" %%v in ('node -p "require('./package.json').version"') do set "PI_COMPILED_VER=%%v"
+echo [OK] Compilacion completada. Version generada: PiAgent %PI_COMPILED_VER%
 echo.
 
-echo [4/4] Empaquetando instalador .EXE y version portable con icono y logo...
+echo [4/4] Empaquetando instalador .EXE (%PI_COMPILED_VER%) y version portable con icono y logo...
 set "CSC_IDENTITY_AUTO_DISCOVERY=false"
 call npx electron-builder --win
 if errorlevel 1 (
@@ -78,7 +79,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo   LISTO! Instalador .EXE generado en la carpeta: release\
+echo   LISTO! Instalador .EXE PiAgent %PI_COMPILED_VER% en: release\
 echo ============================================================
 dir /b "release\*.exe" 2>nul
 echo.

@@ -1,7 +1,7 @@
 {
   "name": "piagent",
   "private": true,
-  "version": "1.0.0",
+  "version": "3.2.0",
   "description": "PiAgent Desktop AI Workspace with Local Encrypted Vault",
   "author": "PiAgent",
   "type": "module",
@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
+    "build": "node electron/bump-version.mjs && vite build",
     "preview": "vite preview",
     "clean": "node -e \"import('node:fs').then(fs=>{for(const p of ['dist','dist-desktop','release','server.js'])fs.rmSync(p,{recursive:true,force:true})})\"",
     "lint": "tsc --noEmit",

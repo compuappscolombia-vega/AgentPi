@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { PIAGENT_DISPLAY_VERSION } from './appVersion';
 
 export const PI_ASSETS = {
   logo: '/assets/pi-agent-logo-3d.png',
@@ -51,10 +52,26 @@ function addPageHeader(doc: jsPDF, pageTitle: string, pageNumber: number) {
   doc.rect(0, 0, 210, 14, 'F');
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text('PI AGENT  ·  MANUAL OFICIAL DE USO Y ARQUITECTURA', 14, 9);
+  doc.setFontSize(8.5);
+  doc.text(
+    `${PIAGENT_DISPLAY_VERSION.toUpperCase()}  ·  MANUAL OFICIAL DE USO Y ACTUALIZACIÓN`,
+    14,
+    9,
+  );
   doc.setFont('helvetica', 'normal');
   doc.text(`${pageTitle}  |  Pág. ${pageNumber}`, 196, 9, { align: 'right' });
+}
+
+function addPageFooter(doc: jsPDF) {
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `${PIAGENT_DISPLAY_VERSION} · Propiedad de CompuApps SecureDev - CEO Diego Monroy`,
+    105,
+    291,
+    { align: 'center' },
+  );
 }
 
 function writeParagraph(
@@ -63,7 +80,7 @@ function writeParagraph(
   x: number,
   y: number,
   maxWidth: number,
-  lineHeight = 5.1,
+  lineHeight = 5.0,
 ): number {
   const lines = doc.splitTextToSize(text, maxWidth) as string[];
   doc.text(lines, x, y);
@@ -76,11 +93,11 @@ function writeBullet(
   x: number,
   y: number,
   maxWidth: number,
-  lineHeight = 5.0,
+  lineHeight = 4.9,
 ): number {
   const lines = doc.splitTextToSize(`• ${bulletText}`, maxWidth) as string[];
   doc.text(lines, x, y);
-  return y + lines.length * lineHeight + 1.5;
+  return y + lines.length * lineHeight + 1.4;
 }
 
 export async function generatePiManualPdf(customLogoSrc?: string): Promise<void> {
@@ -109,105 +126,109 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
 
   // ==================== PAGE 1: COVER ====================
   doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, 210, 98, 'F');
+  doc.rect(0, 0, 210, 96, 'F');
 
   if (logoData) {
     const logoFormat = logoData.startsWith('data:image/png') ? 'PNG' : 'JPEG';
-    doc.addImage(logoData, logoFormat, 14, 20, 44, 44);
+    doc.addImage(logoData, logoFormat, 14, 18, 44, 44);
   } else {
     doc.setFillColor(37, 99, 235);
-    doc.roundedRect(14, 20, 44, 44, 4, 4, 'F');
+    doc.roundedRect(14, 18, 44, 44, 4, 4, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(28);
-    doc.text('π', 36, 48, { align: 'center' });
+    doc.text('π', 36, 46, { align: 'center' });
   }
 
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(25);
-  doc.text('Pi Agent', 68, 35);
+  doc.setFontSize(24);
+  doc.text(PIAGENT_DISPLAY_VERSION, 68, 34);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(11.5);
+  doc.setFontSize(11);
   doc.setTextColor(148, 163, 184);
-  doc.text('Manual Oficial de Instrucciones, Seguridad y Parametrización', 68, 45);
-  doc.setFontSize(9.2);
+  doc.text('Manual Oficial de Instrucciones, Seguridad, Sala de Juntas y Actualización', 68, 44);
+  doc.setFontSize(9.0);
   doc.text(
-    'Login + Bóvedas Privadas · N-APIs Webservices · Frameo & MCP · Multi-Rol · App Windows (.exe)',
+    'Bóveda Privada · N-APIs · Modelos .GGUF · Sala de Juntas · Estudio Video/Img · Red 3D',
     68,
-    55,
+    53,
   );
+  doc.setFontSize(8.5);
+  doc.setTextColor(125, 211, 252);
+  doc.text('CompuApps SecureDev — CEO Diego Monroy', 68, 62);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('1. Arquitectura Privada por Usuario y Capacidades', 14, 112);
+  doc.text('1. Arquitectura Privada por Usuario y Capacidades Actuales', 14, 110);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
+  doc.setFontSize(9.6);
   let y = writeParagraph(
     doc,
-    'Pi Agent es una plataforma agéntica multi-rol diseñada para operar con privacidad estricta por cuenta. Cualquier visitante puede explorar las vistas, temas y este manual, pero al intentar ejecutar tareas, probar conectores o guardar llaves el sistema redirige automáticamente al inicio de sesión. Cada cuenta nueva inicia limpia y parametriza sus propias API keys, N conectores Webservice, Ollama y servidores MCP (como Frameo o gflow-cli) sin compartir ni heredar credenciales de otros usuarios.',
+    'PiAgent es una plataforma agéntica multi-rol de privacidad estricta por cuenta. Puedes explorar todas las vistas libremente, pero al ejecutar tareas, probar conectores o guardar llaves se solicita tu inicio de sesión (local cifrado o Google multi-entorno). Cada cuenta conserva aisladas sus API keys, conectores N-APIs Webservice, modelos locales .gguf, proyectos de Mesa Redonda y servidores MCP sin mezclarse jamás entre usuarios ni perderse al actualizar.',
     14,
-    120,
+    118,
     182,
   );
 
   y += 4;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text('Índice de Contenidos', 14, y);
-  y += 6.5;
+  doc.text('Índice de Contenidos (10 Páginas)', 14, y);
+  y += 6;
 
   const toc = [
-    'Página 1 · Arquitectura privada, login obligatorio y visión general de Pi Agent',
-    'Página 2 · Anatomía de la interfaz, 9 temas neón (incl. Plata Mate) y logo personalizable',
-    'Página 3 · Registro, Bóveda cifrada por usuario (PC DPAPI / AES-256-GCM) y arranque limpio',
-    'Página 4 · N-APIs Webservices independientes, Groq, Ollama Local y Proxy Corporativo',
-    'Página 5 · Frameo y Servidores MCP privados (OAuth, formularios en español y exportar JSON)',
+    'Página 1 · Arquitectura privada, login multi-entorno y visión general',
+    'Página 2 · Nueva interfaz: Logo 3D Panel de Control, columna cerrable y 13 temas neón',
+    'Página 3 · Registro, Bóveda cifrada por usuario (DPAPI / AES-256-GCM) y persistencia',
+    'Página 4 · N-APIs Webservices independientes, Lector de Modelos Locales .gguf y Ollama',
+    'Página 5 · Estudio Multimedia (Imagen, Sticker, GIF, Video MP4) y servidores MCP privados',
     'Página 6 · Guía paso a paso: Conectar Google Flow MCP (gflow-cli) en PiAgent PC (.exe)',
-    'Página 7 · Carriles Multi-Rol aislados (máx. 5), multimodalidad y exportación Markdown',
-    'Página 8 · Memoria de auto-aprendizaje por categorías y voz multilingüe',
-    'Página 9 · App de Escritorio Windows (.bat / .exe), respaldo de perfil y comandos',
+    'Página 7 · Mesa Redonda - Sala de Juntas, Director General PiAgent y Exportación .MD/.JSON',
+    'Página 8 · Conversación Multi-Rol (Mesa Grupal), multimodalidad y exportación Markdown',
+    'Página 9 · Red Neuronal 3D de Memoria, Aprendizaje configurable y Voces por rol',
+    'Página 10 · Cómo actualizar PiAgent sin perder llaves ni datos + Versionado automático',
   ];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.1);
+  doc.setFontSize(8.9);
   for (const item of toc) {
     doc.text(item, 18, y);
-    y += 5.4;
+    y += 5.1;
   }
 
   if (workspaceData) {
-    doc.addImage(workspaceData, 'JPEG', 14, y + 3, 182, 64);
-    doc.setFontSize(8.5);
+    doc.addImage(workspaceData, 'JPEG', 14, y + 2, 182, 58);
+    doc.setFontSize(8.3);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      'Figura 1.1 — Consola adaptativa de Pi Agent con paneles modulares y bordes neón según tema activo.',
+      `Figura 1.1 — Consola adaptativa ${PIAGENT_DISPLAY_VERSION} con columna de sesiones colapsable y Panel de Control 3D.`,
       14,
-      y + 72,
+      y + 65,
     );
   }
+  addPageFooter(doc);
 
-  // ==================== PAGE 2: INTERFACE ANATOMY & NEON THEMES ====================
+  // ==================== PAGE 2: INTERFACE ANATOMY & THEMES ====================
   doc.addPage();
-  addPageHeader(doc, 'Interfaz y 9 Temas Neón', 2);
+  addPageHeader(doc, 'Nueva Interfaz y 13 Temas Neón', 2);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('2. Anatomía de la Interfaz, Bordes Neón y 9 Temas', 14, 25);
+  doc.text('2. Anatomía Actual de la Interfaz, Logo 3D y Columna Cerrable', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
+  doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'La interfaz adapta su color de acento, retícula de lienzo y cabecera según el rol activo, mientras que las tarjetas y botones principales aplican bordes gradient neón con efecto de palpitación suave coherente con los 9 temas visuales disponibles (incluido el tema claro mate Plata Mate).',
+    'La barra superior reemplaza el antiguo botón de Nueva sesión por un botón con Logo 3D del Panel de Control accesible desde cualquier vista (Conversación, Mesa Redonda, Estudio, Roles, Memoria, Manual o Perfil). Puedes crear nuevas sesiones directamente dentro del chat y cerrar la columna izquierda de Chats y Sesiones para aprovechar el 100% del ancho de pantalla.',
     14,
     33,
     182,
   );
 
-  // Vector UI Schematic Diagram
   const diagY = y + 4;
   doc.setDrawColor(203, 213, 225);
   doc.setFillColor(248, 250, 252);
@@ -216,74 +237,75 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFillColor(15, 23, 42);
   doc.rect(14, diagY, 182, 10, 'F');
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.3);
   doc.text(
-    'Logo Pi  |  Conversación · Roles · Memoria · Manual · Estudio · Perfil  |  [Nueva sesión]',
-    18,
+    'Logo Pi 3D  |  Conversación · Mesa Redonda · Estudio · Roles · Memoria · Manual · Perfil  |  [Logo 3D Panel]',
+    17,
     diagY + 6.5,
   );
 
   doc.setFillColor(241, 245, 249);
-  doc.rect(14, diagY + 10, 40, 84, 'FD');
+  doc.rect(14, diagY + 10, 42, 84, 'FD');
   doc.setTextColor(51, 65, 85);
   doc.setFont('helvetica', 'bold');
-  doc.text('Barra Lateral', 17, diagY + 17);
+  doc.text('Sesiones [Cerrar]', 17, diagY + 17);
   doc.setFont('helvetica', 'normal');
-  doc.text('- Rol y sesión activa', 17, diagY + 24);
-  doc.text('- Exportar chat (.md)', 17, diagY + 30);
-  doc.text('- Historial aislado', 17, diagY + 36);
-  doc.text('- Selector 9 Temas', 17, diagY + 42);
-  doc.text('- Acceso a Perfil', 17, diagY + 48);
+  doc.text('- Botón Cerrar columna', 17, diagY + 24);
+  doc.text('- Rol y sesión activa', 17, diagY + 30);
+  doc.text('- Exportar chat (.md)', 17, diagY + 36);
+  doc.text('- Selector compacto temas', 17, diagY + 42);
+  doc.text('- Perfil y memoria local', 17, diagY + 48);
 
   doc.setFillColor(255, 255, 255);
-  doc.rect(54, diagY + 10, 92, 84, 'FD');
+  doc.rect(56, diagY + 10, 90, 84, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(37, 99, 235);
-  doc.text('Roles (1/5 - 5/5) | Solo rol / Toda sesión', 57, diagY + 17);
+  doc.text('[Sesiones] | Roles (1/5 - 5/5) | Mesa grupal', 58, diagY + 17);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(58, diagY + 23, 84, 17, 1.5, 1.5, 'D');
+  doc.roundedRect(59, diagY + 22, 84, 18, 1.5, 1.5, 'D');
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'normal');
-  doc.text('Mensaje + Adjuntos (IMG/PDF/CSV/TXT)', 60, diagY + 30);
-  doc.text('+ Selector rápido de Motor / Modelo', 60, diagY + 36);
-  doc.roundedRect(58, diagY + 44, 84, 21, 1.5, 1.5, 'D');
-  doc.text('Respuesta Pi + Latencia (ms) + Modelo', 60, diagY + 52);
-  doc.text('+ Voz / Guardar en memoria', 60, diagY + 58);
+  doc.text('+ Nueva sesión | Con rol... | Selector Tema', 61, diagY + 29);
+  doc.text('Mensajes con adjuntos IMG/PDF/CSV/TXT', 61, diagY + 36);
+  doc.roundedRect(59, diagY + 44, 84, 21, 1.5, 1.5, 'D');
+  doc.text('Respuesta Pi + Latencia (ms) + Modelo + Voz', 61, diagY + 52);
+  doc.text('+ Copiar código / Descargar / Memoria', 61, diagY + 58);
   doc.setFillColor(241, 245, 249);
-  doc.roundedRect(58, diagY + 70, 84, 18, 1.5, 1.5, 'FD');
-  doc.text('Compositor: Adjuntar · Voz · Web · Enviar', 60, diagY + 77);
-  doc.text('Exige sesión iniciada para ejecutar', 60, diagY + 83);
+  doc.roundedRect(59, diagY + 69, 84, 19, 1.5, 1.5, 'FD');
+  doc.text('Compositor: Adjuntar · Voz · Web · Estudio', 61, diagY + 76);
+  doc.text('Reapertura de columna en 1 clic si se cierra', 61, diagY + 83);
 
   doc.setFillColor(248, 250, 252);
   doc.rect(146, diagY + 10, 50, 84, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(15, 23, 42);
-  doc.text('Panel de Control', 149, diagY + 17);
+  doc.text('Panel de Control 3D', 148, diagY + 17);
   doc.setFont('helvetica', 'normal');
-  doc.text('Control | Ollama | Proxy | Llaves', 149, diagY + 24);
-  doc.text('• Bóveda privada por usuario', 149, diagY + 32);
-  doc.text('• N-APIs aisladas (sin mezcla)', 149, diagY + 38);
-  doc.text('• Sonda Ollama /api/tags', 149, diagY + 44);
-  doc.text('• Gráfico latencia (ms)', 149, diagY + 50);
-  doc.text('• Voz, idioma y logotipo', 149, diagY + 56);
-  doc.text('• Widgets reordenables', 149, diagY + 62);
+  doc.text('Ajustes | Ollama | Proxy | Llaves', 148, diagY + 24);
+  doc.text('• Lector local .gguf / PC', 148, diagY + 32);
+  doc.text('• N-APIs aisladas (sin mezcla)', 148, diagY + 38);
+  doc.text('• Aprendizaje: Agresivo/Sel.', 148, diagY + 44);
+  doc.text('• Gráfico latencia (ms)', 148, diagY + 50);
+  doc.text('• Voces y logo 3D custom', 148, diagY + 56);
+  doc.text('• Abierto en cualquier vista', 148, diagY + 62);
 
   y = diagY + 103;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(15, 23, 42);
-  doc.text('9 Temas Visuales con Borde Gradient Neón Palpitante', 14, y);
-  y += 6.5;
+  doc.text('13 Temas Visuales con Borde Gradient Neón Palpitante y Estilo de Botones', 14, y);
+  y += 6;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.2);
+  doc.setFontSize(9.1);
   const themesList = [
-    'Claro (Cyan) · Oscuro (Azul/Cian Eléctrico) · Plata Mate (Degradado opaco blanco-gris rata-plateado sin brillo excesivo).',
-    'Papel Cálido (Ámbar Neón) · Bosque Sereno (Esmeralda) · Ártico Nord (Zafiro Glacial) · Menta Neón (Turquesa).',
-    'Aurora Violeta (Púrpura/Fucsia) · Sakura Neón (Rosa/Coral). Logotipo PNG/SVG/JPG personalizable desde Panel de Control.',
+    'Temas Claros y Mate: Claro, Plata Mate (opaco gris-plateado), Papel Cálido, Bosque Sereno, Ártico Nord, Titanio Ejecutivo (biselado 3D), Cristal Esmeralda.',
+    'Temas Oscuros y Neón Vivo: Oscuro, Menta Neón, Aurora Nocturna, Crepúsculo Amatista, Obsidiana Filo (filo recto), Cobalto Técnico (táctil pro).',
+    'Todos los temas están unificados en una lista desplegable compacta con swatches de color y estilo de botón persistente.',
   ];
   for (const t of themesList) {
     y = writeBullet(doc, t, 14, y, 182, 4.7);
   }
+  addPageFooter(doc);
 
   // ==================== PAGE 3: LOGIN GATE & PRIVATE USER VAULTS ====================
   doc.addPage();
@@ -292,103 +314,106 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('3. Registro, Login Obligatorio y Bóveda Cifrada por Usuario', 14, 25);
+  doc.text('3. Login Multi-Entorno, Bóveda Cifrada y Persistencia Garantizada', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.7);
+  doc.setFontSize(9.6);
   y = writeParagraph(
     doc,
-    'Pi Agent separa completamente la navegación de la ejecución: sin iniciar sesión puedes recorrer todas las pantallas, cambiar temas y consultar el manual, pero al intentar enviar mensajes, dictar por voz, probar webservices, generar media o ejecutar herramientas MCP, el sistema muestra un aviso y te redirige automáticamente a Perfil.',
+    'PiAgent opera en navegador web, red local y app de escritorio Windows (.exe). El inicio de sesión con Google funciona en todos los entornos (con respaldo local automático si Firestore no está autorizado en un dominio local), y cada cuenta cuenta con su propia bóveda privada e independiente.',
     14,
     33,
     182,
   );
 
   if (loginVaultData) {
-    doc.addImage(loginVaultData, 'JPEG', 14, y + 3, 182, 86);
-    y += 94;
+    doc.addImage(loginVaultData, 'JPEG', 14, y + 3, 182, 84);
+    y += 92;
   } else {
     y += 6;
   }
 
   const vaultSteps = [
-    'Paso 1 — Crea tu cuenta (Local PBKDF2-SHA-256 o Google Cloud): Cada cuenta nueva recibe un identificador aislado (user_<id>) con sesiones, roles, memoria, conectores y MCP vacíos desde cero.',
-    'Paso 2 — Abre Panel de Control -> Bóveda de Llaves: Registra tus API keys privadas (GEMINI_API_KEY, GROQ_API_KEY, OPENAI_API_KEY, FRAMEO_API_KEY, etc.). Se cifran con AES-256-GCM en navegador o mediante la bóveda nativa del sistema (DPAPI/Keychain) en escritorio.',
-    'Paso 3 — Privacidad estricta: Ninguna llave, token OAuth de MCP ni conector configurado por un usuario se guarda en Firestore ni se expone a otras cuentas o invitados.',
+    'Paso 1 — Cuenta privada aislada: Regístrate con usuario/contraseña (PBKDF2-SHA-256) o Google. Cada cuenta tiene sesiones, roles, recuerdos, proyectos y conectores propios.',
+    'Paso 2 — Bóveda de Llaves (Panel de Control -> Llaves): Registra tus llaves (GEMINI_API_KEY, GROQ_API_KEY, OPENAI_API_KEY, FRAMEO_API_KEY, etc.). Se cifran con AES-256-GCM y DPAPI nativo de Windows.',
+    'Paso 3 — Persistencia Blindada: Las actualizaciones de PiAgent adoptan automáticamente vault.master.bin / vault.key y fusionan conectores por ID sin borrar ni sobrescribir llaves previas.',
   ];
   for (const step of vaultSteps) {
     y = writeBullet(doc, step, 14, y, 182);
   }
+  addPageFooter(doc);
 
-  // ==================== PAGE 4: WEBSERVICES N-APIS, GROQ, OLLAMA & PROXY ====================
+  // ==================== PAGE 4: WEBSERVICES N-APIS & LOCAL MODEL READER ====================
   doc.addPage();
-  addPageHeader(doc, 'N-APIs, Ollama y Proxy', 4);
+  addPageHeader(doc, 'N-APIs, .GGUF, Ollama y Proxy', 4);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('4. Parametrización N-APIs, Groq, Ollama Local y Proxy', 14, 25);
+  doc.text('4. N-APIs Webservice, Lector Local (.gguf) y Ollama', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.7);
+  doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'En la pestaña Proxy & Webservices del Panel de Control puedes parametrizar tantas APIs externas como necesites (OpenAI, Groq, Anthropic, xAI, DeepSeek, Mistral, OpenRouter, LM Studio, OpenWebUI, OneAI o endpoints REST propios). Cada conector guardado conserva su propia URL, modelo, variable de secreto, proxy y cabeceras HTTP sin sobrescribir jamás a los demás.',
+    'Configura múltiples APIs externas en Panel de Control → Proxy & Webservices (OpenAI, Groq, Anthropic, xAI, DeepSeek, Mistral, OpenRouter, LM Studio, Itera u otros endpoints REST) y guárdalas individualmente con su nombre en el selector. Además, en la pestaña Ollama dispones del Lector de Modelos Locales para ejecutar modelos descargados en tu PC.',
     14,
     33,
     182,
   );
 
   if (webservicesData) {
-    doc.addImage(webservicesData, 'JPEG', 14, y + 3, 182, 84);
-    y += 92;
+    doc.addImage(webservicesData, 'JPEG', 14, y + 3, 182, 80);
+    y += 88;
   } else {
     y += 6;
   }
 
   const apiSteps = [
-    'Botón «+ Guardar como nuevo conector»: Guarda cada API parametrizada como perfil independiente y cámbiala desde el selector superior del chat sin perder tus configuraciones anteriores.',
-    'Selector automático para Groq y OpenAI-Compat: Cuando configuras GROQ_API_KEY o seleccionas Groq en el chat o Panel, Pi consulta el endpoint de modelos y los muestra inmediatamente en el desplegable.',
-    'Ollama Local y Proxy Corporativo: Sondea http://localhost:11434/api/tags en tiempo real con indicador de estado y soporta proxies HTTP/HTTPS por conector y cabeceras Bearer personalizadas.',
+    'N-APIs independientes: Pulsa «Guardar nuevo conector» para registrar cada API con su propia URL, modelo, cabeceras, proxy y variable de llave sin mezclarse con las demás.',
+    'Lector de Modelos Locales (.gguf / PC): Escanea automáticamente Descargas, Ollama, LM Studio, HuggingFace, GPT4All, Jan o rutas personalizadas en Disco C:/D: (usando el selector nativo en .exe o ruta local) y activa modelos con llama-server u Ollama en 1 clic.',
+    'Selector automático de modelos: Al elegir Groq, Ollama o cualquier conector Webservice, PiAgent lista sus modelos disponibles y mantiene separadas las configuraciones de cada proveedor.',
   ];
   for (const step of apiSteps) {
     y = writeBullet(doc, step, 14, y, 182);
   }
+  addPageFooter(doc);
 
-  // ==================== PAGE 5: STUDIO, FRAMEO & PRIVATE MCP SERVERS ====================
+  // ==================== PAGE 5: STUDIO & PRIVATE MCP SERVERS ====================
   doc.addPage();
-  addPageHeader(doc, 'Frameo y Servidores MCP Privados', 5);
+  addPageHeader(doc, 'Estudio Multimedia y MCP Privados', 5);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('5. Estudio Multimedia, Frameo, gflow-cli y MCP Privados', 14, 25);
+  doc.text('5. Estudio (Imagen, Sticker, GIF, Video) y Servidores MCP', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.7);
+  doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'La pestaña Estudio integra generación de imágenes, stickers PNG con recorte, GIFs animados, videos y un Registro MCP completo compatible con Frameo, gflow-cli (Google Flow CLI), servidores HTTP/SSE, Streamable HTTP y STDIO locales. Todas las conexiones MCP y sus sesiones OAuth pertenecen exclusivamente al usuario autenticado que las crea.',
+    'La pestaña Estudio permite generar Imágenes, Stickers PNG con recorte automático, GIFs animados y Videos MP4 mediante Pollinations, Gradio Spaces (FLUX.1 Schnell para imagen, LTX-Video y Wan 2.1 para video real), Frameo AI, OpenAI-Compatible o el puente local estudio-bridge.mjs. PiAgent verifica automáticamente si el motor elegido soporta generación de video antes de habilitar el botón.',
     14,
     33,
     182,
   );
 
   if (mcpFrameoData) {
-    doc.addImage(mcpFrameoData, 'JPEG', 14, y + 3, 182, 84);
-    y += 92;
+    doc.addImage(mcpFrameoData, 'JPEG', 14, y + 3, 182, 80);
+    y += 88;
   } else {
     y += 6;
   }
 
   const mcpItems = [
-    'Conexión Frameo y MCP en tu cuenta: Elige una plantilla (o pega un comando/JSON/URL MCP), guarda el servidor en tu perfil privado y autoriza su token OAuth individual si lo requiere.',
-    'Modo Formulario y Descripciones en Español: Al seleccionar cualquier herramienta MCP (como list_references o herramientas de gflow-cli), PiAgent traduce las descripciones de la herramienta y parámetros al español y genera un formulario automático junto al editor JSON.',
-    'Copiar o Descargar Respuesta JSON: Toda ejecución MCP ofrece botones directos para copiar el resultado al portapapeles o descargarlo en .json, además de importar imágenes/videos a tu Galería.',
+    'Validación Imagen vs Video: Si el modelo activo (Ollama/Webservice/Gradio) no soporta video, el sistema te avisa y selecciona motores compatibles con video MP4 (LTX-Video, Wan 2.1, Sora-2, Frameo).',
+    'Servidores MCP privados en español: Conecta Frameo, gflow-cli o cualquier servidor HTTP/SSE/Streamable HTTP/STDIO. Los formularios y descripciones se muestran en español.',
+    'Copiar o Descargar JSON: Toda respuesta MCP puede copiarse o descargarse en .json e importarse directamente a la Galería o enviarse al chat.',
   ];
   for (const item of mcpItems) {
     y = writeBullet(doc, item, 14, y, 182);
   }
+  addPageFooter(doc);
 
   // ==================== PAGE 6: GOOGLE FLOW MCP (gflow-cli) EN PC ====================
   doc.addPage();
@@ -400,10 +425,10 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.text('6. Guía Paso a Paso: Conectar Google Flow MCP (gflow-cli) en PC', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.6);
+  doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'Google Flow (Google Labs) no utiliza una API key convencional: opera mediante la sesión autenticada de tu navegador Chrome a través de ffroliva/gflow-cli. La versión de escritorio PiAgent PC (.exe) detecta automáticamente gflow y uvx instalados en tu perfil de Windows para ejecutarlos vía Stdio o HTTP local.',
+    'Google Flow (Google Labs) opera mediante la sesión autenticada de tu navegador Chrome a través de ffroliva/gflow-cli. La versión de escritorio PiAgent PC (.exe) detecta automáticamente gflow y uvx instalados en tu perfil de Windows para ejecutarlos vía Stdio o HTTP local.',
     14,
     33,
     182,
@@ -428,225 +453,245 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     },
     {
       title: 'Paso 4A · Conectar en PiAgent PC por Stdio (Recomendado en .exe)',
-      body: 'Abre Estudio -> Servidores MCP -> Registrar Servidor MCP y pulsa «Rellenar Stdio (gflow mcp run)» (o elige Tipo: Stdio, Comando: gflow mcp run). No requiere abrir puertos ni dejar una consola abierta.',
+      body: 'Abre Estudio -> Servidores MCP -> Registrar Servidor MCP y pulsa «Rellenar Stdio (gflow mcp run)».',
     },
     {
       title: 'Paso 4B · Alternativa HTTP Local (gflow serve)',
-      body: 'Si prefieres un servicio en segundo plano, ejecuta «gflow serve --host 127.0.0.1 --port 8000» en PowerShell y pulsa «Rellenar HTTP local» (URL: http://127.0.0.1:8000/mcp, Tipo: Streamable HTTP).',
+      body: 'Ejecuta «gflow serve --host 127.0.0.1 --port 8000» en PowerShell y conecta http://127.0.0.1:8000/mcp (Streamable HTTP).',
     },
     {
       title: 'Paso 5 · Probar, Guardar y Descargar Respuestas',
-      body: 'Pulsa «Probar conexión» para listar las herramientas de Flow, luego «Guardar servidor MCP» (queda privado bajo tu usuario) y ábrelo en el Ejecutor para llenar formularios en español y copiar/descargar resultados .json.',
+      body: 'Pulsa «Probar conexión» para listar las herramientas de Flow, guarda el servidor en tu cuenta privada y descarga resultados .json.',
     },
   ];
 
   for (const step of gflowSteps) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.2);
+    doc.setFontSize(10);
     doc.setTextColor(15, 23, 42);
     doc.text(step.title, 14, y);
-    y += 5;
+    y += 4.8;
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.2);
+    doc.setFontSize(9.1);
     doc.setTextColor(51, 65, 85);
-    y = writeParagraph(doc, step.body, 14, y, 182, 4.6);
+    y = writeParagraph(doc, step.body, 14, y, 182, 4.5);
 
     if (step.cmd) {
       doc.setFillColor(15, 23, 42);
-      doc.roundedRect(14, y + 0.5, 182, 8.5, 1.5, 1.5, 'F');
+      doc.roundedRect(14, y + 0.5, 182, 8.2, 1.5, 1.5, 'F');
       doc.setTextColor(226, 232, 240);
       doc.setFont('courier', 'bold');
-      doc.setFontSize(8.4);
-      doc.text(step.cmd, 17, y + 6);
-      y += 12.5;
+      doc.setFontSize(8.2);
+      doc.text(step.cmd, 17, y + 5.8);
+      y += 12;
     } else {
-      y += 2.5;
+      y += 2.2;
     }
   }
+  addPageFooter(doc);
 
-  doc.setFillColor(241, 245, 249);
-  doc.roundedRect(14, y + 1, 182, 22, 2, 2, 'F');
-  doc.setTextColor(15, 23, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.text('Consejo opcional para guardar archivos generados y modo sin gasto:', 18, y + 7.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.8);
-  writeParagraph(
-    doc,
-    'Puedes registrar GFLOW_CLI_OUTPUT_DIR en Panel de Control -> Llaves para fijar la carpeta de descargas en tu PC, o usar el comando «gflow mcp run --no-spend» si deseas consultar proyectos sin consumir créditos.',
-    18,
-    y + 13,
-    174,
-    4.5,
-  );
-
-  // ==================== PAGE 7: MULTI-ROLE, MULTIMODAL & MARKDOWN EXPORT ====================
+  // ==================== PAGE 7: MESA REDONDA - SALA DE JUNTAS ====================
   doc.addPage();
-  addPageHeader(doc, 'Multi-Rol, Multimodal y Exportación', 7);
+  addPageHeader(doc, 'Mesa Redonda - Sala de Juntas', 7);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('7. Sistema Multi-Rol (Máx. 5 Carriles) y Sentimiento', 14, 25);
+  doc.text('7. Mesa Redonda - Sala de Juntas y Director General PiAgent', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
+  doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'Cada sesión admite hasta 5 roles independientes con historial estrictamente aislado por rol. Alterna entre pestañas sin mezclar contexto entre especialistas y filtra la vista entre «Solo rol activo» o «Toda la sesión». Cada mensaje incluye un indicador emocional (Positivo, Analítico, Cercano, Urgente, Crítico o Neutral).',
+    'Ubicada junto a Conversación, la Sala de Juntas reúne al usuario con múltiples especialistas (Desarrollador Full-Stack, Estratega Comercial, Pentester, Ing. de Prompts y roles propios) bajo el liderazgo del Super Rol Director General PiAgent para planificar proyectos, debatir entregas y consolidar resultados.',
     14,
     33,
     182,
   );
 
-  y += 6;
+  y += 4;
+  const boardroomFeatures = [
+    'Gestión completa de proyectos: Crea proyectos en estado «Por realizar», «En curso» o «Ejecutado», define objetivos y selecciona el equipo participante.',
+    'Super Rol Director General PiAgent: Actívalo en 1 clic como tu mano derecha ejecutiva para auditar tareas, detectar riesgos, aprobar entregables (VºBº Director) y emitir veredictos consolidados.',
+    'Chat multimodal de junta: Adjunta, arrastra o pega imágenes, fotos, PDF, TXT y CSV; crea imágenes, stickers, GIFs o videos MP4 directamente dentro de la reunión; investiga en Internet en vivo (o modo Auto-Web) y dicta por voz.',
+    'Código descargable y voces por agente: Todo bloque de código entregado por los roles incluye botones de Copiar y Descargar archivo, y cada agente habla con su propia voz natural realista.',
+    'Exportación completa (.MD y .JSON): Desde la cabecera de la Sala de Juntas elige «Proyecto activo» o «Todos» y descarga informes completos en Markdown (resumen ejecutivo, tabla de tareas, veredicto del Director y acta íntegra) o datos estructurados en JSON.',
+  ];
+  for (const feat of boardroomFeatures) {
+    y = writeBullet(doc, feat, 14, y, 182, 5.0);
+  }
+
+  y += 4;
+  doc.setFillColor(241, 245, 249);
+  doc.roundedRect(14, y, 182, 30, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Flujo recomendado en Sala de Juntas', 18, y + 8);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.1);
+  writeParagraph(
+    doc,
+    '1) Crea el proyecto y asigna tareas por rol · 2) Activa al Director General PiAgent · 3) Debate con el equipo adjuntando documentos o investigando en la web · 4) Pulsa «Supervisión del Director» para auditar avances · 5) Exporta el resumen ejecutivo y acta en .MD o .JSON.',
+    18,
+    y + 14.5,
+    174,
+    4.8,
+  );
+  addPageFooter(doc);
+
+  // ==================== PAGE 8: MULTI-ROLE CHAT, MULTIMODAL & MARKDOWN ====================
+  doc.addPage();
+  addPageHeader(doc, 'Chat Multi-Rol y Exportación', 8);
+
+  doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('8. Visión Multimodal y Análisis de Documentos', 14, y);
-  y += 7;
+  doc.text('8. Conversación Multi-Rol (Mesa Grupal) y Exportación .MD', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
+  doc.setFontSize(9.6);
   y = writeParagraph(
     doc,
-    'Pi Agent inspecciona archivos adjuntos directamente desde el compositor (clip, arrastrar y soltar o pegar capturas):',
+    'Cada sesión en Conversación admite hasta 5 roles independientes. Puedes trabajar en carriles aislados («Solo rol activo» / «Toda la sesión») o activar el modo «Mesa grupal» cuando hay 2 o más roles seleccionados para que las IAs debatan entre ellas y contigo sobre el tema actual en rondas interactivas.',
     14,
-    y,
+    33,
     182,
   );
-  y += 3;
-
-  const multimodalItems = [
-    'Imágenes (PNG, JPEG, WebP, GIF): Visión multimodal directa con vista previa ampliable.',
-    'Documentos PDF (.pdf): Lectura integral de contenido, tablas y resúmenes técnicos.',
-    'Archivos de texto (.txt, .md, logs): Inspección de código, configuraciones o notas.',
-    'Hojas CSV (.csv): Detección automática de columnas, conteo de filas y análisis tabular.',
-    'Web & Integrar: Navegación web autónoma e integraciones HTTP/REST basadas exclusivamente en documentación proporcionada.',
-  ];
-  for (const item of multimodalItems) {
-    y = writeBullet(doc, item, 14, y, 182);
-  }
 
   y += 5;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  doc.text('9. Exportación de Conversación a Markdown (.md)', 14, y);
-  y += 7;
+  doc.setFontSize(12.5);
+  doc.text('9. Visión Multimodal, Sesiones desde el Chat y Exportación', 14, y);
+  y += 6.5;
 
+  const multimodalItems = [
+    'Crear nueva sesión desde el chat: Pulsa «+ Nueva sesión» o elige un rol en «Con rol...» directamente en la barra superior de Conversación (sin depender de botones extra en el encabezado global).',
+    'Imágenes, PDF, TXT y CSV: Adjunta o pega archivos para análisis profundo con vista previa ampliable.',
+    'Web & Integrar: Búsqueda web en tiempo real e integraciones HTTP/REST guiadas por documentación.',
+    'Exportar chat (.md): Desde la columna izquierda de Sesiones (botón «Exportar chat (.md)»), descarga cualquier conversación completa con metadata de roles, modelo y latencia.',
+  ];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
-  y = writeParagraph(
-    doc,
-    'Desde la barra lateral izquierda («Exportar chat (.md)») puedes descargar cualquier sesión en un documento Markdown estructurado con fecha, rol asignado, historial completo, modelo usado y latencia en milisegundos.',
-    14,
-    y,
-    182,
-  );
+  doc.setFontSize(9.4);
+  for (const item of multimodalItems) {
+    y = writeBullet(doc, item, 14, y, 182);
+  }
+  addPageFooter(doc);
 
-  // ==================== PAGE 8: MEMORY & VOICE ====================
+  // ==================== PAGE 9: 3D MEMORY NETWORK & NATURAL VOICES ====================
   doc.addPage();
-  addPageHeader(doc, 'Auto-Aprendizaje y Voz', 8);
+  addPageHeader(doc, 'Red Neuronal 3D y Voces Naturales', 9);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('10. Memoria de Auto-Aprendizaje por Categorías', 14, 25);
+  doc.text('10. Red Neuronal 3D de Memoria y Aprendizaje Configurable', 14, 25);
 
   if (memoryData) {
-    doc.addImage(memoryData, 'JPEG', 14, 31, 84, 63);
+    doc.addImage(memoryData, 'JPEG', 14, 31, 82, 60);
   }
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
+  doc.setFontSize(9.4);
   writeParagraph(
     doc,
-    'Pi extrae preferencias, hechos técnicos, proyectos y adaptaciones de tus intercambios dentro de tu cuenta privada, clasificándolos en 5 categorías: Preferencias, Conocimiento, Técnico, Proyectos y Adaptación.',
-    104,
-    35,
-    92,
+    'La vista Memoria incluye ahora un grafo interactivo en Red Neuronal & Telaraña 3D (Three.js) donde el núcleo central conecta categorías, ganglios de roles y neuronas de recuerdos con impulsos sinápticos animados, rotación 3D, zoom y tarjeta de inspección.',
+    102,
+    34,
+    94,
   );
   writeParagraph(
     doc,
-    'En la vista Memoria puedes crear recuerdos manuales, fijarlos con chincheta, filtrarlos por categoría o elegir cuáles respaldar en Cloud Firestore.',
-    104,
-    74,
-    92,
+    'Desde el Panel de Control puedes elegir el nivel de extracción automática: Aprendizaje agresivo, Aprendizaje selectivo o Desactivado, y seleccionar qué tipos de mensajes analizar.',
+    102,
+    70,
+    94,
   );
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('11. Interacción por Voz Multilingüe', 14, 110);
+  doc.text('11. Voces Naturales Independientes por Rol', 14, 108);
 
   if (voiceData) {
-    doc.addImage(voiceData, 'JPEG', 112, 116, 84, 63);
+    doc.addImage(voiceData, 'JPEG', 114, 114, 82, 60);
   }
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.8);
+  doc.setFontSize(9.4);
   y = writeParagraph(
     doc,
-    'Pulsa el micrófono (con sesión iniciada) para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción en vivo. Pi responde en el idioma detectado.',
+    'Cada rol cuenta con su propia voz natural realista diferenciada (Charon, Fenrir, Puck, Kore, Zephyr y respaldos neuronales del sistema/OpenAI), editable desde la pestaña Roles para distinguir fácilmente quién habla en la Sala de Juntas o Mesa grupal.',
     14,
-    120,
-    92,
+    117,
+    94,
   );
   writeParagraph(
     doc,
-    'Desde el Panel de Control puedes activar lectura automática en voz alta, ajustar velocidad (0.8x a 1.45x) y alternar entre envío continuo o revisión previa.',
+    'Pulsa el micrófono para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción fluida y lectura automática configurable.',
     14,
     y + 4,
-    92,
+    94,
   );
+  addPageFooter(doc);
 
-  // ==================== PAGE 9: DESKTOP INSTALLER, BACKUP & COMMANDS ====================
+  // ==================== PAGE 10: PROPER SYSTEM UPDATE & AUTO-VERSIONING ====================
   doc.addPage();
-  addPageHeader(doc, 'Escritorio Windows y Comandos', 9);
+  addPageHeader(doc, 'Cómo Actualizar PiAgent y Versionado', 10);
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('12. App Windows (.exe), Respaldo Completo y Actualización', 14, 25);
+  doc.text('12. Cómo Actualizar PiAgent Correctamente (Sin Perder Llaves ni Datos)', 14, 25);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(9.4);
   y = writeParagraph(
     doc,
-    'En PC puedes ejecutar Pi Agent como aplicación nativa de Electron o compilar el instalador Windows .exe mediante «compilar_piagent_win.bat». Además, incluye un Lector de Modelos Locales (Panel de Control -> Ollama) que escanea automáticamente modelos .gguf descargados en Descargas, Ollama, LM Studio, HuggingFace, GPT4All o carpetas personalizadas para activarlos directamente con llama-server u Ollama sin alterar tus conectores externos. Al exportar tu respaldo JSON desde Perfil -> Portabilidad y Privacidad, se exportan e importan automáticamente tu usuario, sesiones, roles, recuerdos y conectores.',
+    `Cada compilación e instalador incrementa automáticamente la versión de PiAgent (actualmente ${PIAGENT_DISPLAY_VERSION}) para identificar con exactitud cada entrega. Sigue siempre uno de estos tres procedimientos seguros para actualizar sin perder tus API keys, conectores, sesiones ni memoria:`,
     14,
     33,
     182,
   );
 
   if (desktopIsolationData) {
-    doc.addImage(desktopIsolationData, 'JPEG', 14, y + 3, 182, 74);
-    y += 81;
+    doc.addImage(desktopIsolationData, 'JPEG', 14, y + 2, 182, 60);
+    y += 67;
   } else {
-    y += 5;
+    y += 4;
   }
 
+  const updateMethods = [
+    'Método 1 · Actualización integrada en App Windows (.exe): Abre Perfil -> Actualizaciones, pulsa «Buscar actualizaciones» y luego «Descargar y reiniciar». Tus secretos cifrados en %APPDATA%\\PiAgent (vault.master.bin / vault.key) permanecen intactos.',
+    'Método 2 · Instalar nuevo .EXE encima de la versión actual: Ejecuta directamente el nuevo PiAgent Setup X.Y.Z.exe sin desinstalar manualmente ni borrar tu carpeta de datos. Al iniciar, PiAgent adopta tu bóveda, sesiones y APIs previas.',
+    'Método 3 · Compilar y actualizar desde código fuente: (1) Opcionalmente descarga respaldo desde Perfil -> Exportar respaldo (.json). (2) Ejecuta «git pull» conservando .env.local. (3) Haz doble clic en «CREAR-INSTALADOR-EXE.bat» (o ejecuta npm run desktop:pack:win). El script actualiza la versión automáticamente y genera el nuevo .exe en release\\.',
+  ];
+  for (const m of updateMethods) {
+    y = writeBullet(doc, m, 14, y, 182, 4.7);
+  }
+
+  y += 2;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12.5);
+  doc.setFontSize(11.5);
   doc.text('13. Referencia Rápida de Comandos y Atajos', 14, y);
-  y += 7;
+  y += 6;
 
   const commands = [
     ['/rol <nombre>', 'Asigna o crea al vuelo un rol independiente en la sesión (máx. 5).'],
     ['/memoria <dato>', 'Guarda inmediatamente un dato o preferencia fija en memoria.'],
     ['/limpiar', 'Limpia los mensajes de la sesión actual conservando tus ajustes.'],
-    ['Enter / Shift+Enter', 'Envía el mensaje inmediatamente / Inserta salto de línea.'],
-    ['Exportar chat (.md)', 'Descarga la sesión activa en Markdown con metadata del rol.'],
+    ['CREAR-INSTALADOR-EXE.bat', 'Incrementa la versión de PiAgent, compila y crea el nuevo .exe.'],
   ];
 
-  doc.setFontSize(9.2);
+  doc.setFontSize(8.9);
   for (const [cmd, desc] of commands) {
     doc.setFillColor(241, 245, 249);
-    doc.rect(14, y - 4.2, 182, 9.5, 'F');
+    doc.rect(14, y - 4, 182, 8.8, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.text(cmd, 17, y + 1.5);
+    doc.text(cmd, 17, y + 1.4);
     doc.setFont('helvetica', 'normal');
-    doc.text(desc, 64, y + 1.5);
-    y += 11;
+    doc.text(desc, 68, y + 1.4);
+    y += 10;
   }
 
-  doc.save('Manual_Agent.pdf');
+  addPageFooter(doc);
+  doc.save(`Manual_${PIAGENT_DISPLAY_VERSION.replace(/\s+/g, '_')}.pdf`);
 }

@@ -147,6 +147,7 @@ export const DEFAULT_CONFIG: PiControlConfig = {
   customLogoDataUrl: '',
   webAgentEnabled: true,
   controlPanelOpen: true,
+  sessionsSidebarOpen: true,
   widgetOrder: ['role', 'reasoning', 'memory', 'voice', 'notes'],
   visibleWidgets: {
     role: true,
