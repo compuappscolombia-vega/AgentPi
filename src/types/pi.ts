@@ -199,6 +199,8 @@ export interface UserProfile {
   photoURL?: string;
 }
 
+export type PiVoicePresetId = 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
+
 export interface AgentRole {
   id: string;
   title: string;
@@ -207,6 +209,7 @@ export interface AgentRole {
   tone: string;
   starterPrompts: string[];
   visualStyle?: RoleVisualStyleId;
+  voiceId?: PiVoicePresetId;
   isCustom?: boolean;
   updatedAt: number;
 }
@@ -480,6 +483,9 @@ export interface BoardroomMessage {
   modelUsed?: string;
   timestamp: number;
   replyToName?: string;
+  attachments?: ChatAttachment[];
+  generatedMedia?: GeneratedMediaItem[];
+  webSources?: WebSearchResultItem[];
 }
 
 export interface BoardroomProject {

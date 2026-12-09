@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/activeUserSession';
-import type { VoiceLanguage } from '../types/pi';
+import { resolveRoleVoiceProfile } from '../lib/roleVoice';
+import type { AgentRole, PiVoicePresetId, VoiceLanguage } from '../types/pi';
+
+export interface SpeakVoiceOptions {
+  role?: Pick<AgentRole, 'id' | 'title' | 'voiceId'> | null;
+  speakerName?: string;
+  voiceName?: PiVoicePresetId;
+  pitchOffset?: number;
+  rateOffset?: number;
+  browserSlotIndex?: number;
+}
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -163,18 +173,22 @@ function scoreNaturalVoice(voice: SpeechSynthesisVoice, targetLang: string): num
 function pickBestNaturalVoice(
   voices: SpeechSynthesisVoice[],
   targetLang: string,
+  slotIndex = 0,
 ): SpeechSynthesisVoice | null {
   if (!voices.length) return null;
-  let best: SpeechSynthesisVoice | null = null;
-  let bestScore = -999;
-  for (const v of voices) {
-    const s = scoreNaturalVoice(v, targetLang);
-    if (s > bestScore) {
-      bestScore = s;
-      best = v;
-    }
+  const scored = voices
+    .map((v) => ({ v, score: scoreNaturalVoice(v, targetLang) }))
+    .sort((a, b) => b.score - a.score);
+
+  const primaryPool = scored.filter((item) => item.score >= 85);
+  if (primaryPool.length > 1) {
+    return primaryPool[Math.abs(slotIndex) % primaryPool.length].v;
   }
-  return bestScore > -500 ? best : voices[0];
+  const usablePool = scored.filter((item) => item.score >= 20);
+  if (usablePool.length > 1 && slotIndex > 0) {
+    return usablePool[Math.abs(slotIndex) % Math.min(usablePool.length, 4)].v;
+  }
+  return scored[0].score > -500 ? scored[0].v : voices[0];
 }
 
 interface UseVoiceEngineOptions {
@@ -358,7 +372,13 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
   }, [cleanupAudioElement]);
 
   const speakWithNaturalBrowserQueue = useCallback(
-    (cleanedText: string, targetLang: string, genId: number, messageId?: string) => {
+    (
+      cleanedText: string,
+      targetLang: string,
+      genId: number,
+      messageId?: string,
+      voiceMeta?: { pitchOffset: number; rateOffset: number; browserSlotIndex: number },
+    ) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         setIsSpeaking(false);
         setSpeakingMessageId(null);
@@ -371,7 +391,11 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
         voicesCacheRef.current.length > 0
           ? voicesCacheRef.current
           : window.speechSynthesis.getVoices();
-      const chosenVoice = pickBestNaturalVoice(voices, targetLang);
+      const chosenVoice = pickBestNaturalVoice(
+        voices,
+        targetLang,
+        voiceMeta?.browserSlotIndex ?? 0,
+      );
       const phrases = splitSpeechIntoNaturalPhrases(cleanedText);
 
       let idx = 0;
@@ -391,9 +415,14 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
         if (chosenVoice) {
           utterance.voice = chosenVoice;
         }
-        const clampedRate = Math.max(0.85, Math.min(1.28, rate));
+        const baseRate = rate * (voiceMeta?.rateOffset ?? 1);
+        const clampedRate = Math.max(0.84, Math.min(1.3, baseRate));
         utterance.rate = clampedRate;
-        utterance.pitch = phrase.endsWith('?') ? 1.04 : 0.99;
+        const basePitch = voiceMeta?.pitchOffset ?? 1;
+        utterance.pitch = Math.max(
+          0.82,
+          Math.min(1.18, phrase.endsWith('?') ? basePitch + 0.04 : basePitch),
+        );
 
         utterance.onend = () => {
           if (speechGenIdRef.current !== genId) return;
@@ -419,13 +448,25 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
   );
 
   const speakText = useCallback(
-    (text: string, messageId?: string) => {
+    (text: string, messageId?: string, voiceOptions?: SpeakVoiceOptions) => {
       if (typeof window === 'undefined') return;
       stopSpeaking();
       const genId = speechGenIdRef.current;
 
       const cleaned = formatTextForNaturalSpeech(text);
       if (!cleaned) return;
+
+      const resolvedProfile =
+        voiceOptions?.role || voiceOptions?.speakerName
+          ? resolveRoleVoiceProfile(voiceOptions.role, voiceOptions.speakerName)
+          : null;
+      const chosenVoiceName = voiceOptions?.voiceName || resolvedProfile?.geminiVoice;
+      const voiceMeta = {
+        pitchOffset: voiceOptions?.pitchOffset ?? resolvedProfile?.pitchOffset ?? 1,
+        rateOffset: voiceOptions?.rateOffset ?? resolvedProfile?.rateOffset ?? 1,
+        browserSlotIndex:
+          voiceOptions?.browserSlotIndex ?? resolvedProfile?.browserSlotIndex ?? 0,
+      };
 
       const targetLang = detectTextLanguageBcp47(cleaned, language);
       const controller = new AbortController();
@@ -444,6 +485,7 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
               text: cleaned,
               language: targetLang,
               rate,
+              ...(chosenVoiceName ? { voiceName: chosenVoiceName } : {}),
             }),
           });
 
@@ -472,7 +514,7 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
               }
               audioObjectUrlRef.current = objUrl;
               const audio = new Audio(objUrl);
-              audio.playbackRate = Math.max(0.8, Math.min(1.4, rate));
+              audio.playbackRate = Math.max(0.8, Math.min(1.4, rate * voiceMeta.rateOffset));
               (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
               audioElRef.current = audio;
 
@@ -485,7 +527,13 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
               audio.onerror = () => {
                 if (speechGenIdRef.current !== genId) return;
                 cleanupAudioElement();
-                speakWithNaturalBrowserQueue(cleaned, targetLang, genId, messageId);
+                speakWithNaturalBrowserQueue(
+                  cleaned,
+                  targetLang,
+                  genId,
+                  messageId,
+                  voiceMeta,
+                );
               };
 
               await audio.play();
@@ -499,7 +547,13 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
         }
 
         if (speechGenIdRef.current === genId) {
-          speakWithNaturalBrowserQueue(cleaned, targetLang, genId, messageId);
+          speakWithNaturalBrowserQueue(
+            cleaned,
+            targetLang,
+            genId,
+            messageId,
+            voiceMeta,
+          );
         }
       })();
     },

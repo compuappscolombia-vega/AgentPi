@@ -401,6 +401,8 @@ export default function App() {
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(false);
 
   const [activeView, setActiveView] = useState<WorkspaceView>('chat');
+  const activeViewRef = useRef<WorkspaceView>(activeView);
+  activeViewRef.current = activeView;
   const [roles, setRoles] = useState<AgentRole[]>(DEFAULT_ROLES);
   const [activeRoleId, setActiveRoleId] = useState<string>(DEFAULT_ROLES[0].id);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -420,6 +422,7 @@ export default function App() {
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [voiceDraft, setVoiceDraft] = useState<{ id: number; text: string } | null>(null);
+  const [boardroomVoiceDraft, setBoardroomVoiceDraft] = useState<{ id: number; text: string } | null>(null);
   const [roleLimitNotice, setRoleLimitNotice] = useState<string | null>(null);
   const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
   const [mediaGallery, setMediaGallery] = useState<GeneratedMediaItem[]>([]);
@@ -1910,6 +1913,10 @@ export default function App() {
     language: config.voiceLanguage,
     rate: config.voiceRate,
     onFinalTranscript: (transcript) => {
+      if (activeViewRef.current === 'boardroom') {
+        setBoardroomVoiceDraft({ id: Date.now(), text: transcript });
+        return;
+      }
       if (config.continuousVoiceMode) {
         sendMessageRef.current(transcript, 'voice');
       } else {
@@ -2753,7 +2760,10 @@ export default function App() {
           );
 
           if (accumulated && (config.autoSpeakReplies || inputMode === 'voice')) {
-            voice.speakText(accumulated, assistantMsgId);
+            voice.speakText(accumulated, assistantMsgId, {
+              role: activeRole,
+              speakerName: activeRole.title,
+            });
           }
 
           // Background self-learning memory extraction & reinforcement
@@ -2832,6 +2842,7 @@ export default function App() {
           ];
           let lastRoundReply = '';
           let lastSpeakerId = assistantMsgId;
+          let lastSpeakerRole: AgentRole | undefined;
 
           for (let idx = 0; idx < orderedRoles.length; idx++) {
             if (controller.signal.aborted) break;
@@ -2919,10 +2930,14 @@ export default function App() {
             workingMessages.push(completedTurn);
             lastRoundReply = turnResult.accumulated;
             lastSpeakerId = turnAssistantId;
+            lastSpeakerRole = speakerRole;
           }
 
           if (lastRoundReply && (config.autoSpeakReplies || inputMode === 'voice')) {
-            voice.speakText(lastRoundReply, lastSpeakerId);
+            voice.speakText(lastRoundReply, lastSpeakerId, {
+              role: lastSpeakerRole,
+              speakerName: lastSpeakerRole?.title,
+            });
           }
         }
       } catch (err) {
@@ -3558,6 +3573,8 @@ export default function App() {
               roles={roles}
               projects={boardroomProjects}
               memories={memories}
+              config={config}
+              theme={config.theme}
               activeModelLabel={
                 config.aiProvider === 'ollama'
                   ? `Ollama · ${config.ollamaModel}`
@@ -3565,12 +3582,34 @@ export default function App() {
                     ? `${getEffectiveChatConnector(config).savedConnector?.name || getEffectiveChatConnector(config).profile.platform} · ${getEffectiveChatConnector(config).profile.model}`
                     : 'Pi Nativo (Gemini)'
               }
+              isListening={voice.isListening}
+              isTranscribingFallback={voice.isTranscribingFallback}
+              interimTranscript={voice.interimTranscript}
+              isSpeaking={voice.isSpeaking}
+              speakingMessageId={voice.speakingMessageId}
+              audioLevels={voice.audioLevels}
+              voiceError={voice.voiceError}
+              voiceDraft={boardroomVoiceDraft}
               onUpdateProjects={setBoardroomProjects}
               onAddRole={(newRole) =>
                 setRoles((prev) =>
                   prev.some((r) => r.id === newRole.id) ? prev : [newRole, ...prev],
                 )
               }
+              onAddToGallery={(item) =>
+                setMediaGallery((prev) => [item, ...prev.filter((g) => g.id !== item.id)])
+              }
+              onSaveMemory={(content) => addManualMemory(content, 'proyectos', 4)}
+              onToggleListening={() => {
+                if (!requireAuthForAction('usar el micrófono en la Sala de Juntas')) {
+                  return;
+                }
+                voice.toggleListening();
+              }}
+              onSpeakMessage={voice.speakText}
+              onStopSpeaking={voice.stopSpeaking}
+              onOpenWebAgentModal={() => setWebAgentModalOpen(true)}
+              onOpenMediaStudio={() => setActiveView('media')}
               onRequireAuth={requireAuthForAction}
               onRunRoleTurn={(params) =>
                 runModelTurnStream({

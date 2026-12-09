@@ -52,6 +52,7 @@ import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
 import { VoiceWaveform } from './VoiceWaveform';
+import type { SpeakVoiceOptions } from '../hooks/useVoiceEngine';
 import { parseMessageSegments } from '../lib/codeBlocks';
 import { getRoleVisualTheme } from '../lib/roleTheme';
 import {
@@ -102,7 +103,7 @@ interface ChatWorkspaceProps {
   onStartNewSessionWithRole: (roleId: string) => void;
   onSaveMessageToMemory: (content: string) => void;
   onToggleListening: () => void;
-  onSpeakMessage: (text: string, messageId: string) => void;
+  onSpeakMessage: (text: string, messageId: string, voiceOptions?: SpeakVoiceOptions) => void;
   onStopSpeaking: () => void;
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
   onToggleControlPanel: () => void;
@@ -1108,7 +1109,10 @@ export function ChatWorkspace({
                         onClick={() =>
                           isCurrentlySpeaking
                             ? onStopSpeaking()
-                            : onSpeakMessage(msg.content, msg.id)
+                            : onSpeakMessage(msg.content, msg.id, {
+                                role: msgRoleObj,
+                                speakerName: msg.roleTitle || msgRoleObj?.title,
+                              })
                         }
                         className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
                       >

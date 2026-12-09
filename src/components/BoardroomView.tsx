@@ -1,45 +1,123 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Markdown from 'react-markdown';
 import {
+  BookmarkPlus,
   Briefcase,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Crown,
+  Download,
+  ExternalLink,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Film,
   FolderKanban,
+  Globe,
+  Image as ImageIcon,
   Loader2,
   MessageSquare,
+  Mic,
+  MicOff,
+  Paperclip,
   Plus,
+  Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Square,
+  Sticker,
   Trash2,
   UserPlus,
   Users,
+  Video,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import {
   BOARDROOM_SPECIALIST_SUGGESTIONS,
   DIRECTOR_GENERAL_ROLE,
 } from '../data/presetRoles';
+import type { SpeakVoiceOptions } from '../hooks/useVoiceEngine';
+import { parseMessageSegments } from '../lib/codeBlocks';
+import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  parseAttachmentFile,
+} from '../lib/fileAttachments';
+import {
+  GRADIO_SPACE_PRESETS,
+  createMediaGalleryItem,
+  encodeImagesToGif,
+  generateMediaViaBackend,
+  inspectGradioSpace,
+  pollMediaJobViaBackend,
+  processImageToSticker,
+  runGradioSpace,
+} from '../lib/mediaStudioEngine';
 import { getRoleVisualTheme } from '../lib/roleTheme';
+import { resolveRoleVoiceProfile } from '../lib/roleVoice';
+import {
+  analyzeWebIntentAndDocs,
+  browseWebUrl,
+  searchWeb,
+} from '../lib/webAgentEngine';
+import { AttachmentPreviewModal } from './AttachmentPreviewModal';
+import { CodeBlockCard } from './CodeBlockCard';
+import { VoiceWaveform } from './VoiceWaveform';
 import type {
   AgentRole,
+  AppThemeId,
   BoardroomMessage,
   BoardroomProject,
   BoardroomProjectStatus,
   BoardroomTask,
   BoardroomTaskStatus,
+  ChatAttachment,
+  GeneratedMediaItem,
+  MediaKind,
   MemoryItem,
+  PiControlConfig,
+  WebSearchResultItem,
 } from '../types/pi';
 
 interface BoardroomViewProps {
   roles: AgentRole[];
   projects: BoardroomProject[];
   memories: MemoryItem[];
+  config: PiControlConfig;
   activeModelLabel: string;
+  theme?: AppThemeId;
+  isListening?: boolean;
+  isTranscribingFallback?: boolean;
+  interimTranscript?: string;
+  isSpeaking?: boolean;
+  speakingMessageId?: string | null;
+  audioLevels?: number[];
+  voiceError?: string | null;
+  voiceDraft?: { id: number; text: string } | null;
   onUpdateProjects: (next: BoardroomProject[]) => void;
   onAddRole: (role: AgentRole) => void;
+  onAddToGallery?: (item: GeneratedMediaItem) => void;
+  onSaveMemory?: (content: string) => void;
+  onToggleListening?: () => void;
+  onSpeakMessage?: (
+    text: string,
+    messageId: string,
+    voiceOptions?: SpeakVoiceOptions,
+  ) => void;
+  onStopSpeaking?: () => void;
+  onOpenWebAgentModal?: () => void;
+  onOpenMediaStudio?: () => void;
   onRunRoleTurn: (params: {
     role: AgentRole;
-    messagesPayload: Array<{ role: 'user' | 'assistant'; content: string }>;
+    messagesPayload: Array<{
+      role: 'user' | 'assistant';
+      content: string;
+      attachments?: ChatAttachment[];
+    }>;
     memoriesPayload: MemoryItem[];
     groupParticipants: string[];
     signal: AbortSignal;
@@ -79,6 +157,58 @@ const TASK_STATUS_LABEL: Record<BoardroomTaskStatus, string> = {
   delivered: 'Entregado',
 };
 
+type QuickStudioEngineId =
+  | 'pollinations'
+  | 'gradio-flux'
+  | 'gradio-ltx'
+  | 'gradio-wan'
+  | 'frameo'
+  | 'openai-media';
+
+const QUICK_STUDIO_ENGINES: Array<{
+  id: QuickStudioEngineId;
+  label: string;
+  supportsVideo: boolean;
+  supportsImage: boolean;
+}> = [
+  {
+    id: 'pollinations',
+    label: 'Pollinations.ai (Gratis · Imagen/Sticker)',
+    supportsVideo: false,
+    supportsImage: true,
+  },
+  {
+    id: 'gradio-flux',
+    label: 'Gradio HF · FLUX.1 Schnell (Gratis · Imagen)',
+    supportsVideo: false,
+    supportsImage: true,
+  },
+  {
+    id: 'gradio-ltx',
+    label: 'Gradio HF · LTX-Video (Gratis · Video MP4)',
+    supportsVideo: true,
+    supportsImage: false,
+  },
+  {
+    id: 'gradio-wan',
+    label: 'Gradio HF · Wan 2.1 (Gratis · Video MP4)',
+    supportsVideo: true,
+    supportsImage: false,
+  },
+  {
+    id: 'frameo',
+    label: 'Frameo AI (Imagen & Video · API)',
+    supportsVideo: true,
+    supportsImage: true,
+  },
+  {
+    id: 'openai-media',
+    label: 'OpenAI-Compatible (Imagen/Video · API)',
+    supportsVideo: true,
+    supportsImage: true,
+  },
+];
+
 function createStarterProject(roles: AgentRole[]): BoardroomProject {
   const now = Date.now();
   const initialIds = roles.slice(0, 2).map((r) => r.id);
@@ -97,13 +227,101 @@ function createStarterProject(roles: AgentRole[]): BoardroomProject {
   };
 }
 
+function downloadAsset(dataUrl: string, filename: string) {
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+function renderProseMarkdown(text: string) {
+  return (
+    <Markdown
+      components={{
+        p: ({ children }) => (
+          <p className="mb-2.5 last:mb-0 leading-relaxed break-words">{children}</p>
+        ),
+        h1: ({ children }) => (
+          <h1 className="mb-2 mt-3 first:mt-0 text-base font-semibold text-slate-900 dark:text-white">
+            {children}
+          </h1>
+        ),
+        h2: ({ children }) => (
+          <h2 className="mb-2 mt-3 first:mt-0 text-sm font-semibold text-slate-900 dark:text-white">
+            {children}
+          </h2>
+        ),
+        h3: ({ children }) => (
+          <h3 className="mb-1.5 mt-2.5 first:mt-0 text-sm font-medium text-slate-900 dark:text-slate-100">
+            {children}
+          </h3>
+        ),
+        ul: ({ children }) => (
+          <ul className="mb-2.5 list-disc space-y-1 pl-5 last:mb-0">{children}</ul>
+        ),
+        ol: ({ children }) => (
+          <ol className="mb-2.5 list-decimal space-y-1 pl-5 last:mb-0">{children}</ol>
+        ),
+        li: ({ children }) => <li className="leading-relaxed break-words">{children}</li>,
+        blockquote: ({ children }) => (
+          <blockquote className="my-2 border-l-2 border-cyan-500/60 pl-3 text-slate-600 dark:text-slate-300">
+            {children}
+          </blockquote>
+        ),
+        a: ({ href, children }) => (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-600 underline underline-offset-2 hover:text-blue-500 dark:text-cyan-400"
+          >
+            {children}
+          </a>
+        ),
+        code: ({ children }) => (
+          <code className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[12px] text-slate-900 dark:bg-slate-800 dark:text-cyan-300">
+            {children}
+          </code>
+        ),
+        pre: ({ children }) => (
+          <pre className="my-2 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-3 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
+            {children}
+          </pre>
+        ),
+        hr: () => <hr className="my-3 border-slate-200 dark:border-slate-800" />,
+      }}
+    >
+      {text}
+    </Markdown>
+  );
+}
+
 export function BoardroomView({
   roles,
   projects,
   memories,
+  config,
   activeModelLabel,
+  theme,
+  isListening = false,
+  isTranscribingFallback = false,
+  interimTranscript = '',
+  isSpeaking = false,
+  speakingMessageId = null,
+  audioLevels = [],
+  voiceError = null,
+  voiceDraft = null,
   onUpdateProjects,
   onAddRole,
+  onAddToGallery,
+  onSaveMemory,
+  onToggleListening,
+  onSpeakMessage,
+  onStopSpeaking,
+  onOpenWebAgentModal,
+  onOpenMediaStudio,
   onRunRoleTurn,
   onRequireAuth,
 }: BoardroomViewProps) {
@@ -132,14 +350,56 @@ export function BoardroomView({
   const [taskTitle, setTaskTitle] = useState('');
   const [taskAssigneeId, setTaskAssigneeId] = useState('');
 
-  // Roundtable Chat Input & Running State
+  // Roundtable Chat Input, Attachments & Running State
   const [chatInput, setChatInput] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<ChatAttachment | null>(
+    null,
+  );
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [targetRoleFilter, setTargetRoleFilter] = useState<'all' | string>('all');
   const [runningRoleId, setRunningRoleId] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState('');
   const [runningLabel, setRunningLabel] = useState('');
   const [boardError, setBoardError] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [savedMemId, setSavedMemId] = useState<string | null>(null);
+  const [autoWebResearch, setAutoWebResearch] = useState(false);
+
+  // Inline Studio Drawer inside Sala de Juntas
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [mediaKind, setMediaKind] = useState<MediaKind>('image');
+  const [studioEngine, setStudioEngine] =
+    useState<QuickStudioEngineId>('pollinations');
+  const [studioPrompt, setStudioPrompt] = useState('');
+  const [studioAspect, setStudioAspect] = useState('1:1');
+  const [studioCustomModel, setStudioCustomModel] = useState('');
+  const [studioDiscussWithTeam, setStudioDiscussWithTeam] = useState(true);
+  const [studioGenerating, setStudioGenerating] = useState(false);
+  const [studioStatus, setStudioStatus] = useState('');
+
+  // Inline Internet Research Drawer inside Sala de Juntas
+  const [webDrawerOpen, setWebDrawerOpen] = useState(false);
+  const [webQueryInput, setWebQueryInput] = useState('');
+  const [webSearching, setWebSearching] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const chatFeedEndRef = useRef<HTMLDivElement | null>(null);
+  const lastVoiceDraftIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!voiceDraft || lastVoiceDraftIdRef.current === voiceDraft.id) return;
+    lastVoiceDraftIdRef.current = voiceDraft.id;
+    setChatInput((prev) =>
+      prev.trim() ? `${prev.trim()} ${voiceDraft.text}` : voiceDraft.text,
+    );
+  }, [voiceDraft]);
+
+  useEffect(() => {
+    chatFeedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeProject.messages.length, streamingText]);
 
   const hasDirectorRole = useMemo(
     () => roles.some((r) => r.id === DIRECTOR_GENERAL_ROLE.id),
@@ -184,6 +444,50 @@ export function BoardroomView({
     onUpdateProjects(nextList);
   };
 
+  const handleFilesAdded = async (files: FileList | File[]) => {
+    setAttachmentError(null);
+    const remainingSlots = MAX_ATTACHMENTS_PER_MESSAGE - pendingAttachments.length;
+    if (remainingSlots <= 0) {
+      setAttachmentError(
+        `Máximo ${MAX_ATTACHMENTS_PER_MESSAGE} adjuntos por intervención.`,
+      );
+      return;
+    }
+    const list = Array.from(files).slice(0, remainingSlots);
+    const parsed: ChatAttachment[] = [];
+    for (const file of list) {
+      try {
+        const att = await parseAttachmentFile(file);
+        parsed.push(att);
+      } catch (err) {
+        setAttachmentError(
+          err instanceof Error
+            ? err.message
+            : `No se pudo leer ${file.name}.`,
+        );
+      }
+    }
+    if (parsed.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...parsed]);
+    }
+  };
+
+  const handleCopyMessage = async (msgId: string, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMsgId(msgId);
+      window.setTimeout(() => setCopiedMsgId(null), 1800);
+    } catch {
+      // ignore clipboard restriction
+    }
+  };
+
+  const handleSaveMem = (msgId: string, content: string) => {
+    onSaveMemory?.(content);
+    setSavedMemId(msgId);
+    window.setTimeout(() => setSavedMemId(null), 2000);
+  };
+
   const handleCreateProject = (e: React.FormEvent) => {
     e.preventDefault();
     const name = newProjName.trim();
@@ -197,7 +501,8 @@ export function BoardroomView({
     const created: BoardroomProject = {
       id: `proj_${now}_${Math.random().toString(36).slice(2, 5)}`,
       name,
-      objective: newProjObjective.trim() || 'Sesión ejecutiva de seguimiento y ejecución.',
+      objective:
+        newProjObjective.trim() || 'Sesión ejecutiva de seguimiento y ejecución.',
       status: newProjStatus,
       participantRoleIds: defaultParticipantIds,
       directorEnabled: hasDirectorRole,
@@ -330,6 +635,7 @@ export function BoardroomView({
       `Estado del proyecto: ${PROJECT_STATUS_META[proj.status].label}`,
       `Objetivo / Resumen: ${proj.objective}`,
       `Participantes activos: ${participantRoles.map((r) => r.title).join(', ') || 'Equipo PiAgent'}`,
+      `Nota de formato: Cuando entregues código fuente, scripts o configuraciones, usa bloques Markdown con lenguaje explícito (\`\`\`tsx, \`\`\`python, etc.) para que el usuario pueda copiarlo o descargarlo en 1 clic.`,
       `Tablero de tareas y entregas:\n${taskLines}`,
     ].join('\n');
   };
@@ -339,28 +645,49 @@ export function BoardroomView({
     history: BoardroomMessage[],
     speakerRole: AgentRole,
     extraUserDirective?: string,
-  ): Array<{ role: 'user' | 'assistant'; content: string }> => {
+  ): Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    attachments?: ChatAttachment[];
+  }> => {
     const contextHeader = buildBoardroomContextHeader(proj);
     const recent = history.slice(-18);
-    const payload: Array<{ role: 'user' | 'assistant'; content: string }> = [
-      { role: 'user', content: contextHeader },
-    ];
+    const payload: Array<{
+      role: 'user' | 'assistant';
+      content: string;
+      attachments?: ChatAttachment[];
+    }> = [{ role: 'user', content: contextHeader }];
 
     for (const msg of recent) {
+      const mediaNote =
+        msg.generatedMedia && msg.generatedMedia.length > 0
+          ? `\n[Multimedia adjunta en sala: ${msg.generatedMedia
+              .map((gm) => `${gm.kind.toUpperCase()} "${gm.title}" (${gm.engineLabel})`)
+              .join(', ')}]`
+          : '';
+      const webNote =
+        msg.webSources && msg.webSources.length > 0
+          ? `\n[Fuentes Web consultadas:\n${msg.webSources
+              .map((w, i) => `${i + 1}. ${w.title} (${w.url}) — ${w.snippet}`)
+              .join('\n')}]`
+          : '';
+
       if (msg.senderType === 'user') {
         payload.push({
           role: 'user',
-          content: `[Usuario / Socio Directivo]: ${msg.content}`,
+          content: `[Usuario / Socio Directivo]: ${msg.content}${mediaNote}${webNote}`,
+          ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
         });
       } else if (msg.senderId === speakerRole.id) {
         payload.push({
           role: 'assistant',
-          content: msg.content,
+          content: `${msg.content}${mediaNote}`,
         });
       } else {
         payload.push({
           role: 'user',
-          content: `[${msg.senderName}]: ${msg.content}`,
+          content: `[${msg.senderName}]: ${msg.content}${mediaNote}${webNote}`,
+          ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
         });
       }
     }
@@ -373,7 +700,7 @@ export function BoardroomView({
     ) {
       payload.push({
         role: 'user',
-        content: `Como ${speakerRole.title}, aporta tu análisis, estado de trabajo o propuesta concreta sobre el proyecto "${proj.name}".`,
+        content: `Como ${speakerRole.title}, aporta tu análisis, código descargable si aplica, estado de trabajo o propuesta concreta sobre el proyecto "${proj.name}".`,
       });
     }
 
@@ -463,7 +790,8 @@ export function BoardroomView({
       return;
     }
     const clean = chatInput.trim();
-    if (!clean) return;
+    const currentAttachments = [...pendingAttachments];
+    if (!clean && currentAttachments.length === 0) return;
 
     const speakers =
       targetRoleFilter === 'all'
@@ -477,19 +805,416 @@ export function BoardroomView({
       return;
     }
 
+    const effectiveContent =
+      clean ||
+      `Adjunto para revisión del equipo: ${currentAttachments.map((a) => a.name).join(', ')}`;
+
+    setBoardError(null);
+    setChatInput('');
+    setPendingAttachments([]);
+
+    let gatheredSources: WebSearchResultItem[] = [];
+    let webContextDirective: string | undefined;
+
+    const webIntent = analyzeWebIntentAndDocs(effectiveContent, currentAttachments);
+    const shouldSearchWeb =
+      Boolean(effectiveContent) &&
+      (autoWebResearch ||
+        webIntent.urls.length > 0 ||
+        webIntent.wantsWebSearch);
+
+    if (shouldSearchWeb && config.webAgentEnabled !== false) {
+      setRunningRoleId('web-research');
+      setRunningLabel('Investigando fuentes en Internet para la Sala de Juntas...');
+      setStreamingText('');
+      try {
+        const ctxChunks: string[] = [];
+        if (webIntent.urls.length > 0) {
+          for (const url of webIntent.urls.slice(0, 2)) {
+            const page = await browseWebUrl(url, config);
+            if (page.ok && page.textContent) {
+              gatheredSources.push({
+                title: page.title || url,
+                url: page.finalUrl || url,
+                snippet: page.textContent.slice(0, 220),
+              });
+              ctxChunks.push(
+                `Fuente consultada: ${page.title} (${page.finalUrl})\n${page.textContent.slice(0, 4500)}`,
+              );
+            }
+          }
+        } else if (webIntent.searchQuery || effectiveContent) {
+          const query = webIntent.searchQuery || effectiveContent.slice(0, 120);
+          const sRes = await searchWeb(query, config, undefined, 4);
+          if (sRes.ok && sRes.results.length > 0) {
+            gatheredSources = sRes.results;
+            ctxChunks.push(
+              sRes.results
+                .map((r, i) => `${i + 1}. ${r.title} (${r.url}) — ${r.snippet}`)
+                .join('\n'),
+            );
+            const firstPage = await browseWebUrl(sRes.results[0].url, config).catch(
+              () => null,
+            );
+            if (firstPage?.ok && firstPage.textContent) {
+              ctxChunks.push(
+                `Contenido extendido de ${firstPage.title} (${firstPage.finalUrl}):\n${firstPage.textContent.slice(0, 3500)}`,
+              );
+            }
+          }
+        }
+        if (ctxChunks.length > 0) {
+          webContextDirective = `[INFORMACIÓN EN TIEMPO REAL OBTENIDA DE INTERNET]\n${ctxChunks.join('\n\n')}\nUsa estos datos verificados y cita URLs cuando sea útil.`;
+        }
+      } catch {
+        // Non-blocking fallback
+      } finally {
+        setRunningRoleId(null);
+        setRunningLabel('');
+      }
+    }
+
     const userMsg: BoardroomMessage = {
       id: `bmsg_${Date.now()}_u`,
       senderType: 'user',
       senderId: 'user',
       senderName: 'Usuario (Socio Directivo)',
-      content: clean,
+      content: effectiveContent,
       timestamp: Date.now(),
+      ...(currentAttachments.length > 0
+        ? { attachments: currentAttachments }
+        : {}),
+      ...(gatheredSources.length > 0 ? { webSources: gatheredSources } : {}),
     };
+
     const nextHistory = [...activeProject.messages, userMsg];
     mutateProject(activeProject.id, (p) => ({ ...p, messages: nextHistory }));
-    setChatInput('');
 
-    await executeRoleSequence(speakers, nextHistory);
+    await executeRoleSequence(speakers, nextHistory, webContextDirective);
+  };
+
+  const handleRunInlineWebResearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (webSearching || runningRoleId) return;
+    if (onRequireAuth && !onRequireAuth('investigar en Internet desde la Sala de Juntas')) {
+      return;
+    }
+    const clean = webQueryInput.trim();
+    if (!clean) return;
+    setWebSearching(true);
+    setBoardError(null);
+
+    try {
+      const intent = analyzeWebIntentAndDocs(clean);
+      const sources: WebSearchResultItem[] = [];
+      const summaries: string[] = [];
+
+      if (intent.urls.length > 0) {
+        for (const url of intent.urls.slice(0, 2)) {
+          const page = await browseWebUrl(url, config);
+          if (page.ok && page.textContent) {
+            sources.push({
+              title: page.title || url,
+              url: page.finalUrl || url,
+              snippet: page.textContent.slice(0, 240),
+            });
+            summaries.push(
+              `### ${page.title} (${page.finalUrl})\n${page.textContent.slice(0, 2400)}`,
+            );
+          }
+        }
+      } else {
+        const res = await searchWeb(clean, config, undefined, 4);
+        if (!res.ok || res.results.length === 0) {
+          throw new Error(res.error || 'No se encontraron resultados web.');
+        }
+        sources.push(...res.results);
+        summaries.push(
+          res.results
+            .map((r, i) => `**${i + 1}. [${r.title}](${r.url})**\n${r.snippet}`)
+            .join('\n\n'),
+        );
+      }
+
+      const researchMsg: BoardroomMessage = {
+        id: `bmsg_${Date.now()}_web`,
+        senderType: 'user',
+        senderId: 'user-web',
+        senderName: 'Investigación Internet (Sala de Juntas)',
+        content: `Investigación en Internet sobre: **${clean}**\n\n${summaries.join('\n\n')}`,
+        timestamp: Date.now(),
+        webSources: sources,
+      };
+      const nextHistory = [...activeProject.messages, researchMsg];
+      mutateProject(activeProject.id, (p) => ({ ...p, messages: nextHistory }));
+      setWebQueryInput('');
+      setWebDrawerOpen(false);
+    } catch (err) {
+      setBoardError(
+        err instanceof Error ? err.message : 'Error al investigar en Internet.',
+      );
+    } finally {
+      setWebSearching(false);
+    }
+  };
+
+  const handleSelectMediaKind = (kind: MediaKind) => {
+    setMediaKind(kind);
+    if (kind === 'video') {
+      const currentMeta = QUICK_STUDIO_ENGINES.find((e) => e.id === studioEngine);
+      if (!currentMeta?.supportsVideo) {
+        setStudioEngine('gradio-ltx');
+      }
+    } else if (studioEngine === 'gradio-ltx' || studioEngine === 'gradio-wan') {
+      setStudioEngine('pollinations');
+    }
+  };
+
+  const handleGenerateInlineMedia = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (studioGenerating || runningRoleId) return;
+    if (onRequireAuth && !onRequireAuth('crear multimedia desde la Sala de Juntas')) {
+      return;
+    }
+    const cleanPrompt = studioPrompt.trim();
+    if (!cleanPrompt) return;
+
+    const engineMeta = QUICK_STUDIO_ENGINES.find((item) => item.id === studioEngine);
+    if (mediaKind === 'video' && !engineMeta?.supportsVideo) {
+      setBoardError(
+        'El motor elegido solo genera imágenes. Selecciona "Gradio HF · LTX-Video", "Wan 2.1" o "Frameo AI" para generar video.',
+      );
+      return;
+    }
+
+    setStudioGenerating(true);
+    setBoardError(null);
+    setStudioStatus('Generando recurso multimedia...');
+
+    try {
+      let dataUrl = '';
+      let mimeType = mediaKind === 'video' ? 'video/mp4' : 'image/png';
+      let sourceUrl: string | undefined;
+      let engineLabel = engineMeta?.label || studioEngine;
+
+      if (
+        studioEngine === 'gradio-flux' ||
+        studioEngine === 'gradio-ltx' ||
+        studioEngine === 'gradio-wan'
+      ) {
+        const presetId =
+          studioEngine === 'gradio-ltx'
+            ? 'ltx-video-distilled'
+            : studioEngine === 'gradio-wan'
+              ? 'wan-2-1'
+              : 'flux-1-schnell';
+        const preset =
+          GRADIO_SPACE_PRESETS.find((p) => p.id === presetId) ||
+          GRADIO_SPACE_PRESETS[0];
+
+        setStudioStatus(`Conectando con Space ${preset.label}...`);
+        const insp = await inspectGradioSpace(preset.spaceUrl, 'NONE');
+        const activeEp =
+          insp.endpoints?.find((ep) => ep.name === preset.fnName) ||
+          insp.endpoints?.find((ep) =>
+            mediaKind === 'video' ? ep.outputKind === 'video' : ep.outputKind === 'image',
+          ) ||
+          insp.endpoints?.[0];
+
+        const chosenFn = activeEp?.name || preset.fnName;
+        const dims =
+          studioAspect === '16:9'
+            ? { w: 704, h: 448 }
+            : studioAspect === '9:16'
+              ? { w: 448, h: 704 }
+              : { w: 512, h: 512 };
+
+        const inputs: unknown[] =
+          activeEp && activeEp.parameters.length > 0
+            ? activeEp.parameters.map((p, idx) => {
+                const key = `${p.name} ${p.label || ''}`.toLowerCase();
+                if (idx === 0 || /prompt/.test(key)) return cleanPrompt;
+                if (Array.isArray(p.enumValues) && p.enumValues.includes('text-to-video')) {
+                  return 'text-to-video';
+                }
+                if (/duration/.test(key)) return 4;
+                if (/\bwidth\b|width_ui/.test(key)) return dims.w;
+                if (/\bheight\b|height_ui/.test(key)) return dims.h;
+                if (p.hasDefault && p.defaultValue !== undefined) return p.defaultValue;
+                if (p.type === 'number' || p.type === 'integer') return 0;
+                if (p.type === 'boolean') return true;
+                return '';
+              })
+            : [cleanPrompt];
+
+        const gRes = await runGradioSpace({
+          spaceUrl: preset.spaceUrl,
+          fnName: chosenFn,
+          inputs,
+          secretEnvVar: 'NONE',
+          kind: mediaKind === 'video' ? 'video' : 'image',
+        });
+        if (!gRes.ok || !gRes.dataUrl) {
+          throw new Error(gRes.error || 'El Space Gradio no devolvió contenido.');
+        }
+        dataUrl = gRes.dataUrl;
+        mimeType = gRes.mimeType || mimeType;
+        sourceUrl = gRes.sourceUrl;
+        engineLabel = preset.label;
+      } else {
+        const mappedEngine =
+          studioEngine === 'frameo'
+            ? 'frameo'
+            : studioEngine === 'openai-media'
+              ? 'openai-media'
+              : 'pollinations';
+        const res = await generateMediaViaBackend({
+          engine: mappedEngine,
+          kind: mediaKind === 'video' ? 'video' : 'image',
+          prompt: cleanPrompt,
+          aspectRatio: studioAspect,
+          durationSec: mediaKind === 'video' ? 5 : undefined,
+          model:
+            studioCustomModel.trim() ||
+            (mappedEngine === 'openai-media'
+              ? mediaKind === 'video'
+                ? 'sora-2'
+                : 'gpt-image-1'
+              : mappedEngine === 'frameo'
+                ? ''
+                : 'flux'),
+          secretEnvVar:
+            mappedEngine === 'frameo'
+              ? 'FRAMEO_API_KEY'
+              : mappedEngine === 'openai-media'
+                ? 'OPENAI_API_KEY'
+                : 'NONE',
+          authMode: mappedEngine === 'pollinations' ? 'none' : 'bearer',
+        });
+
+        if (!res.ok) {
+          throw new Error(res.error || 'No se pudo generar el multimedia.');
+        }
+
+        if (res.status === 'processing' && res.pollUrl) {
+          setStudioStatus('Renderizando en servidor...');
+          let attempts = 0;
+          while (attempts < 45) {
+            attempts += 1;
+            await new Promise((r) => window.setTimeout(r, 2500));
+            const polled = await pollMediaJobViaBackend({
+              engine: mappedEngine,
+              kind: mediaKind === 'video' ? 'video' : 'image',
+              pollUrl: res.pollUrl,
+              secretEnvVar:
+                mappedEngine === 'frameo' ? 'FRAMEO_API_KEY' : 'OPENAI_API_KEY',
+              authMode: 'bearer',
+            });
+            if (polled.ok && polled.dataUrl) {
+              dataUrl = polled.dataUrl;
+              mimeType = polled.mimeType || mimeType;
+              sourceUrl = polled.sourceUrl;
+              break;
+            }
+            if (!polled.ok && polled.status === 'failed') {
+              throw new Error(polled.error || 'Falló la generación de media.');
+            }
+          }
+        } else if (res.dataUrl) {
+          dataUrl = res.dataUrl;
+          mimeType = res.mimeType || mimeType;
+          sourceUrl = res.sourceUrl;
+        }
+      }
+
+      if (!dataUrl) {
+        throw new Error('No se recibió el archivo multimedia generado.');
+      }
+
+      let finalKind: MediaKind = mediaKind;
+      if (mediaKind === 'sticker' && mimeType.startsWith('image/')) {
+        setStudioStatus('Recortando fondo de sticker...');
+        const st = await processImageToSticker(dataUrl, {
+          removeBackground: true,
+          tolerance: 36,
+          borderSize: 10,
+          borderColorHex: '#ffffff',
+          shape: 'free',
+          format: 'image/png',
+          size: 512,
+        });
+        dataUrl = st.dataUrl;
+        mimeType = st.mimeType;
+        finalKind = 'sticker';
+      } else if (mediaKind === 'gif' && mimeType !== 'image/gif') {
+        setStudioStatus('Codificando GIF animado...');
+        const gif = await encodeImagesToGif([dataUrl], {
+          effect: 'zoom-in',
+          fps: 12,
+          durationSec: 2.4,
+          width: 384,
+        });
+        dataUrl = gif.dataUrl;
+        mimeType = 'image/gif';
+        finalKind = 'gif';
+      }
+
+      const galleryItem = createMediaGalleryItem({
+        kind: finalKind,
+        title: cleanPrompt.slice(0, 44) || 'Creación en Sala de Juntas',
+        prompt: cleanPrompt,
+        engineLabel,
+        mimeType,
+        dataUrl,
+        sourceUrl,
+      });
+      onAddToGallery?.(galleryItem);
+
+      const imageAttachment: ChatAttachment | undefined = mimeType.startsWith('image/')
+        ? {
+            id: `att_${Date.now()}`,
+            name: `${finalKind}-${Date.now()}.png`,
+            mimeType,
+            sizeBytes: Math.round(dataUrl.length * 0.75),
+            kind: 'image',
+            base64Data: dataUrl.includes(',') ? dataUrl.split(',')[1] : undefined,
+            previewDataUrl: dataUrl,
+          }
+        : undefined;
+
+      const mediaMsg: BoardroomMessage = {
+        id: `bmsg_${Date.now()}_media`,
+        senderType: 'user',
+        senderId: 'user-studio',
+        senderName: 'Estudio Sala de Juntas',
+        content: `Se generó **${finalKind.toUpperCase()}** con **${engineLabel}**:\n> *${cleanPrompt}*`,
+        timestamp: Date.now(),
+        generatedMedia: [galleryItem],
+        ...(imageAttachment ? { attachments: [imageAttachment] } : {}),
+      };
+
+      const nextHistory = [...activeProject.messages, mediaMsg];
+      mutateProject(activeProject.id, (p) => ({ ...p, messages: nextHistory }));
+      setStudioPrompt('');
+      setStudioOpen(false);
+
+      if (studioDiscussWithTeam && participantRoles.length > 0) {
+        await executeRoleSequence(
+          participantRoles,
+          nextHistory,
+          `El usuario acaba de generar este recurso visual (${finalKind}) en la Sala de Juntas con el prompt "${cleanPrompt}". Evalúalo desde tu especialidad (calidad visual, aplicación comercial, técnica o mejoras sugeridas).`,
+        );
+      }
+    } catch (err) {
+      setBoardError(
+        err instanceof Error
+          ? err.message
+          : 'Error al generar el archivo multimedia en la Sala de Juntas.',
+      );
+    } finally {
+      setStudioGenerating(false);
+      setStudioStatus('');
+    }
   };
 
   const handleDirectorSupervisionAudit = async () => {
@@ -508,7 +1233,7 @@ export function BoardroomView({
       'Como Director General PiAgent (mano derecha del Usuario), audita el estado completo de esta Mesa Redonda:',
       '1) Resume lo realizado por cada rol y evalúa la calidad real de las tareas pendientes, en revisión o entregadas.',
       '2) Detecta cuellos de botella, riesgos técnicos o de seguridad y asigna responsabilidades claras por rol.',
-      '3) Entrega un veredicto ejecutivo consolidado con los entregables listos para el Usuario y los próximos 3 pasos concretos.',
+      '3) Entrega un veredicto ejecutivo consolidado con los entregables listos para el Usuario (con bloques de código descargables si corresponde) y los próximos 3 pasos concretos.',
     ].join('\n');
 
     await executeRoleSequence(
@@ -535,7 +1260,7 @@ export function BoardroomView({
               </h1>
             </div>
             <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-              Coordina proyectos ejecutados y por realizar, asigna tareas por rol, debate soluciones y apoya tu gestión con el Super Rol Director General PiAgent.
+              Chat multimodal completo con imágenes, fotos, creación de imagen/video, investigación en Internet, descarga de código y voces naturales independientes por agente.
             </p>
           </div>
 
@@ -655,7 +1380,7 @@ export function BoardroomView({
                 </select>
               </div>
 
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+              <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
                 {effectiveProjects.map((proj) => {
                   const selected = proj.id === activeProject.id;
                   const meta = PROJECT_STATUS_META[proj.status];
@@ -679,7 +1404,9 @@ export function BoardroomView({
                           </span>
                         </div>
                         <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
-                          <span className={`rounded border px-1.5 py-0 text-[9px] font-medium ${meta.badgeClass}`}>
+                          <span
+                            className={`rounded border px-1.5 py-0 text-[9px] font-medium ${meta.badgeClass}`}
+                          >
                             {meta.label}
                           </span>
                           <span>{proj.tasks.length} tareas</span>
@@ -747,11 +1474,12 @@ export function BoardroomView({
                 </div>
               </div>
 
-              <div className="space-y-1 max-h-56 overflow-y-auto pr-0.5 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
+              <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
                 {roles.map((r) => {
                   const checked = activeProject.participantRoleIds.includes(r.id);
                   const isDirector = r.id === DIRECTOR_GENERAL_ROLE.id;
                   const rt = getRoleVisualTheme(r);
+                  const voiceProf = resolveRoleVoiceProfile(r);
                   return (
                     <label
                       key={r.id}
@@ -775,9 +1503,14 @@ export function BoardroomView({
                           {r.title}
                         </span>
                       </div>
-                      {isDirector && (
-                        <Crown className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[9px] text-slate-400">
+                          {voiceProf.geminiVoice}
+                        </span>
+                        {isDirector && (
+                          <Crown className="h-3.5 w-3.5 text-amber-500" />
+                        )}
+                      </div>
                     </label>
                   );
                 })}
@@ -826,7 +1559,7 @@ export function BoardroomView({
                 </div>
               </form>
 
-              <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
                 {activeProject.tasks.length === 0 ? (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     Asigna trabajos por rol para que el Director General PiAgent supervise su cumplimiento y entrega.
@@ -907,9 +1640,28 @@ export function BoardroomView({
             </section>
           </div>
 
-          {/* Right Main Column: Roundtable Debate & Director Supervision */}
+          {/* Right Main Column: Full-Featured Roundtable Chat & Director Supervision */}
           <div className="space-y-4 lg:col-span-8 flex flex-col">
-            <section className="pi-neon-card rounded-xl p-4 sm:p-5 flex flex-col min-h-[540px]">
+            <section
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!isDraggingFiles) setIsDraggingFiles(true);
+              }}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                setIsDraggingFiles(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingFiles(false);
+                if (e.dataTransfer?.files?.length) {
+                  void handleFilesAdded(e.dataTransfer.files);
+                }
+              }}
+              className={`pi-neon-card rounded-xl p-4 sm:p-5 flex flex-col min-h-[620px] transition-colors ${
+                isDraggingFiles ? 'ring-2 ring-cyan-500' : ''
+              }`}
+            >
               {/* Active Project Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
                 <div className="min-w-0">
@@ -940,38 +1692,54 @@ export function BoardroomView({
               </div>
 
               {/* Roundtable Feed */}
-              <div className="flex-1 overflow-y-auto py-4 space-y-3 max-h-[430px] pr-1">
+              <div className="flex-1 overflow-y-auto py-4 space-y-3.5 max-h-[520px] pr-1">
                 {activeProject.messages.length === 0 && !runningRoleId ? (
                   <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
                     <MessageSquare className="mx-auto h-7 w-7 text-slate-400" />
                     <h3 className="mt-2 text-sm font-semibold text-slate-900 dark:text-white">
                       Sala de Juntas lista para sesionar
                     </h3>
-                    <p className="mx-auto mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-                      Plantea un proyecto, una duda, un debate técnico o comercial abajo. Todos los roles seleccionados responderán en secuencia y el Director General PiAgent consolidará las entregas.
+                    <p className="mx-auto mt-1 max-w-lg text-xs text-slate-500 dark:text-slate-400">
+                      Envía mensajes, arrastra fotos o documentos, genera imágenes o videos, investiga en Internet y escucha a cada agente con su propia voz natural. Todo código generado incluye botones de Copiar y Descargar.
                     </p>
                   </div>
                 ) : (
                   activeProject.messages.map((m) => {
                     const isUser = m.senderType === 'user';
                     const isDirector = m.senderType === 'director';
+                    const roleObj = roles.find((r) => r.id === m.senderId) || null;
+                    const voiceProfile = resolveRoleVoiceProfile(
+                      roleObj,
+                      m.senderName,
+                    );
+                    const isCurrentlySpeaking =
+                      isSpeaking && speakingMessageId === m.id;
+                    const segments = parseMessageSegments(m.content || '', {
+                      isStreaming: false,
+                    });
+
                     return (
-                      <div
+                      <article
                         key={m.id}
                         className={`rounded-xl border p-3.5 ${
                           isUser
-                            ? 'ml-auto max-w-[90%] border-blue-200 bg-blue-50/80 dark:border-blue-900/60 dark:bg-blue-950/35'
+                            ? 'ml-auto max-w-[92%] border-blue-200 bg-blue-50/75 dark:border-blue-900/60 dark:bg-blue-950/35'
                             : isDirector
-                              ? 'max-w-[96%] border-amber-300/80 bg-amber-50/70 dark:border-amber-700/60 dark:bg-amber-950/25'
-                              : 'max-w-[94%] border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80'
+                              ? 'max-w-[98%] border-amber-300/80 bg-amber-50/70 dark:border-amber-700/60 dark:bg-amber-950/25'
+                              : 'max-w-[96%] border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                        <header className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
                             {isDirector && (
                               <Crown className="h-3.5 w-3.5 text-amber-500" />
                             )}
                             <span>{m.senderName}</span>
+                            {!isUser && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-500 dark:bg-slate-800 dark:text-cyan-300">
+                                Voz {voiceProfile.geminiVoice}
+                              </span>
+                            )}
                           </span>
                           <span className="text-[10px] text-slate-400 tabular-nums">
                             {m.modelUsed ? `${m.modelUsed} · ` : ''}
@@ -980,18 +1748,244 @@ export function BoardroomView({
                               minute: '2-digit',
                             })}
                           </span>
+                        </header>
+
+                        {/* Multimodal Attachments Strip */}
+                        {m.attachments && m.attachments.length > 0 && (
+                          <div className="mb-2.5 flex flex-wrap gap-2">
+                            {m.attachments.map((att) => {
+                              const imgSrc =
+                                att.kind === 'image'
+                                  ? att.previewDataUrl ||
+                                    (att.base64Data
+                                      ? `data:${att.mimeType};base64,${att.base64Data}`
+                                      : undefined)
+                                  : undefined;
+                              return (
+                                <button
+                                  key={att.id}
+                                  type="button"
+                                  onClick={() => setPreviewAttachment(att)}
+                                  className="group/att flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-left text-xs text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                                >
+                                  {imgSrc ? (
+                                    <img
+                                      src={imgSrc}
+                                      alt={att.name}
+                                      className="h-12 w-12 rounded-md object-cover shrink-0"
+                                    />
+                                  ) : att.kind === 'csv' ? (
+                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-500">
+                                      <FileSpreadsheet className="h-4 w-4" />
+                                    </span>
+                                  ) : (
+                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-500">
+                                      <FileText className="h-4 w-4" />
+                                    </span>
+                                  )}
+                                  <div className="min-w-0 max-w-[160px]">
+                                    <p className="truncate font-medium">{att.name}</p>
+                                    <p className="truncate text-[10px] opacity-75">
+                                      {att.kind.toUpperCase()}
+                                    </p>
+                                  </div>
+                                  <Eye className="h-3.5 w-3.5 opacity-60 group-hover/att:opacity-100" />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Generated Media Cards (Images, Stickers, GIFs, Videos) */}
+                        {m.generatedMedia && m.generatedMedia.length > 0 && (
+                          <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {m.generatedMedia.map((gm) => (
+                              <div
+                                key={gm.id}
+                                className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950/90 dark:border-slate-700"
+                              >
+                                {gm.kind === 'video' ? (
+                                  <video
+                                    src={gm.dataUrl}
+                                    controls
+                                    loop
+                                    playsInline
+                                    className="max-h-64 w-full bg-black object-contain"
+                                  />
+                                ) : (
+                                  <img
+                                    src={gm.dataUrl}
+                                    alt={gm.title}
+                                    className="max-h-64 w-full object-contain bg-slate-900"
+                                  />
+                                )}
+                                <div className="flex items-center justify-between gap-2 bg-slate-900 px-2.5 py-1.5 text-[10px] text-slate-200">
+                                  <span className="truncate">
+                                    {gm.kind.toUpperCase()} · {gm.engineLabel}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      downloadAsset(
+                                        gm.dataUrl,
+                                        `piagent-${gm.kind}-${gm.id}.${
+                                          gm.mimeType.includes('mp4')
+                                            ? 'mp4'
+                                            : gm.mimeType.includes('webm')
+                                              ? 'webm'
+                                              : gm.mimeType.includes('gif')
+                                                ? 'gif'
+                                                : 'png'
+                                        }`,
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 text-cyan-300 hover:bg-slate-700 shrink-0"
+                                  >
+                                    <Download className="h-3 w-3" />
+                                    <span>Descargar</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Web Research Sources */}
+                        {m.webSources && m.webSources.length > 0 && (
+                          <div className="mb-2.5 space-y-1.5 rounded-lg border border-cyan-500/30 bg-cyan-950/20 p-2.5">
+                            <p className="flex items-center gap-1.5 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                              <Globe className="h-3 w-3" />
+                              <span>Fuentes web verificadas ({m.webSources.length})</span>
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {m.webSources
+                                .filter((src) => /^https?:\/\//i.test(src.url || ''))
+                                .map((src, idx) => (
+                                  <a
+                                    key={`${src.url}-${idx}`}
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-start justify-between gap-2 rounded border border-slate-200/80 bg-white/80 p-1.5 text-[10px] hover:border-cyan-500 dark:border-slate-800 dark:bg-slate-900/90"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                                        {src.title}
+                                      </p>
+                                      <p className="line-clamp-2 text-[9px] text-slate-500 dark:text-slate-400">
+                                        {src.snippet}
+                                      </p>
+                                    </div>
+                                    <ExternalLink className="h-3 w-3 shrink-0 text-cyan-500" />
+                                  </a>
+                                ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Rendered Markdown + CodeBlockCard (Copy & Download built in) */}
+                        <div className="space-y-2.5 text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200">
+                          {segments.map((seg, segIdx) =>
+                            seg.type === 'code' ? (
+                              <CodeBlockCard
+                                key={`${m.id}-code-${segIdx}`}
+                                code={seg.code}
+                                displayLanguage={seg.displayLanguage}
+                                filename={seg.filename}
+                                isStreamingOpen={seg.isStreamingOpen}
+                                theme={theme || config.theme}
+                              />
+                            ) : (
+                              <div key={`${m.id}-md-${segIdx}`}>
+                                {renderProseMarkdown(seg.content)}
+                              </div>
+                            ),
+                          )}
                         </div>
-                        <div className="whitespace-pre-wrap text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200">
-                          {m.content}
-                        </div>
-                      </div>
+
+                        {/* Message Action Bar: Copy / Speak (distinct role voice) / Remember */}
+                        {m.content && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-3 border-t border-slate-200/60 pt-2 text-[11px] text-slate-500 dark:border-slate-800/70 dark:text-slate-400">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMessage(m.id, m.content)}
+                              className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                            >
+                              {copiedMsgId === m.id ? (
+                                <Check className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              <span>
+                                {copiedMsgId === m.id ? 'Copiado' : 'Copiar'}
+                              </span>
+                            </button>
+
+                            {onSpeakMessage && (
+                              <button
+                                type="button"
+                                title={`Escuchar con voz natural ${voiceProfile.label}`}
+                                onClick={() =>
+                                  isCurrentlySpeaking
+                                    ? onStopSpeaking?.()
+                                    : onSpeakMessage(m.content, m.id, {
+                                        role: roleObj,
+                                        speakerName: m.senderName,
+                                      })
+                                }
+                                className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                              >
+                                {isCurrentlySpeaking ? (
+                                  <VolumeX className="h-3 w-3 text-amber-500" />
+                                ) : (
+                                  <Volume2 className="h-3 w-3" />
+                                )}
+                                <span>
+                                  {isCurrentlySpeaking
+                                    ? 'Detener'
+                                    : `Escuchar (${voiceProfile.geminiVoice})`}
+                                </span>
+                                {isCurrentlySpeaking && audioLevels.length > 0 && (
+                                  <VoiceWaveform
+                                    levels={audioLevels}
+                                    mode="speaking"
+                                    compact
+                                  />
+                                )}
+                              </button>
+                            )}
+
+                            {onSaveMemory && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSaveMem(
+                                    m.id,
+                                    `[${activeProject.name} · ${m.senderName}] ${m.content.slice(0, 170)}`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                              >
+                                {savedMemId === m.id ? (
+                                  <Check className="h-3 w-3 text-emerald-500" />
+                                ) : (
+                                  <BookmarkPlus className="h-3 w-3" />
+                                )}
+                                <span>
+                                  {savedMemId === m.id ? 'Recordado' : 'Recordar'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </article>
                     );
                   })
                 )}
 
                 {runningRoleId && (
                   <div className="rounded-xl border border-blue-300 bg-blue-50/60 p-3.5 dark:border-cyan-500/40 dark:bg-cyan-950/25">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-blue-800 dark:text-cyan-300 mb-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-blue-800 dark:text-cyan-300 mb-2">
                       <span className="inline-flex items-center gap-1.5">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         <span>{runningLabel}</span>
@@ -1005,31 +1999,373 @@ export function BoardroomView({
                         <span>Detener</span>
                       </button>
                     </div>
-                    <div className="whitespace-pre-wrap text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200">
-                      {streamingText || 'Analizando contexto de la junta...'}
+                    <div className="space-y-2 text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200">
+                      {streamingText ? (
+                        parseMessageSegments(streamingText, {
+                          isStreaming: true,
+                        }).map((seg, i) =>
+                          seg.type === 'code' ? (
+                            <CodeBlockCard
+                              key={`stream-code-${i}`}
+                              code={seg.code}
+                              displayLanguage={seg.displayLanguage}
+                              filename={seg.filename}
+                              isStreamingOpen={seg.isStreamingOpen}
+                              theme={theme || config.theme}
+                            />
+                          ) : (
+                            <div key={`stream-md-${i}`}>
+                              {renderProseMarkdown(seg.content)}
+                            </div>
+                          ),
+                        )
+                      ) : (
+                        <p className="text-slate-500 dark:text-slate-400">
+                          Analizando contexto de la junta...
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}
+                <div ref={chatFeedEndRef} />
               </div>
 
-              {boardError && (
+              {(boardError || voiceError || attachmentError) && (
                 <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                  {boardError}
+                  {boardError || voiceError || attachmentError}
                 </p>
               )}
 
-              {/* Composer */}
+              {/* Live Dictation / Playback Waveform Strips */}
+              {(isListening || isTranscribingFallback || interimTranscript) && (
+                <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-cyan-500/40 bg-cyan-950/20 px-3 py-2 text-xs">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <VoiceWaveform
+                      levels={audioLevels}
+                      mode={isTranscribingFallback ? 'transcribing' : 'listening'}
+                    />
+                    <div className="min-w-0">
+                      <p className="font-medium text-slate-900 dark:text-white">
+                        {isTranscribingFallback
+                          ? 'Transcribiendo audio con Pi...'
+                          : 'Escuchando dictado para Sala de Juntas'}
+                      </p>
+                      {interimTranscript && (
+                        <p className="truncate italic text-cyan-600 dark:text-cyan-300">
+                          “{interimTranscript}”
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {isListening && onToggleListening && (
+                    <button
+                      type="button"
+                      onClick={onToggleListening}
+                      className="rounded bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700"
+                    >
+                      Detener
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {isSpeaking && !isListening && (
+                <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-950/20 px-3 py-1.5 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <VoiceWaveform levels={audioLevels} mode="speaking" />
+                    <span className="font-medium text-slate-900 dark:text-white">
+                      Agente hablando en voz natural...
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onStopSpeaking}
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  >
+                    <VolumeX className="h-3 w-3 text-amber-500" />
+                    <span>Silenciar</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Inline Studio Drawer (Image, Sticker, GIF, Video right inside Sala de Juntas) */}
+              {studioOpen && (
+                <form
+                  onSubmit={(e) => void handleGenerateInlineMedia(e)}
+                  className="mt-3 rounded-xl border border-cyan-500/40 bg-slate-900/80 p-3.5 text-slate-100 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold">
+                      <Sparkles className="h-4 w-4 text-cyan-400" />
+                      <span>Estudio Multimedia en Sala de Juntas</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {onOpenMediaStudio && (
+                        <button
+                          type="button"
+                          onClick={onOpenMediaStudio}
+                          className="text-[11px] text-cyan-300 hover:underline"
+                        >
+                          Abrir Estudio completo
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setStudioOpen(false)}
+                        className="rounded p-0.5 text-slate-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'image', label: 'Imagen', icon: ImageIcon },
+                        { id: 'sticker', label: 'Sticker', icon: Sticker },
+                        { id: 'gif', label: 'GIF', icon: Film },
+                        { id: 'video', label: 'Video MP4', icon: Video },
+                      ] as const
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      const active = mediaKind === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelectMediaKind(item.id)}
+                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'bg-cyan-600 text-white'
+                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          <Icon className="h-3 w-3" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <select
+                      aria-label="Motor multimedia de Sala de Juntas"
+                      value={studioEngine}
+                      onChange={(e) =>
+                        setStudioEngine(e.target.value as QuickStudioEngineId)
+                      }
+                      className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                    >
+                      {QUICK_STUDIO_ENGINES.map((eng) => {
+                        const disabledForKind =
+                          mediaKind === 'video' && !eng.supportsVideo;
+                        return (
+                          <option
+                            key={eng.id}
+                            value={eng.id}
+                            disabled={disabledForKind}
+                          >
+                            {eng.label}
+                            {disabledForKind ? ' (Solo imagen)' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <select
+                      aria-label="Proporción"
+                      value={studioAspect}
+                      onChange={(e) => setStudioAspect(e.target.value)}
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                    >
+                      <option value="1:1">1:1 Cuadrado</option>
+                      <option value="16:9">16:9 Panorámico</option>
+                      <option value="9:16">9:16 Vertical</option>
+                    </select>
+                  </div>
+
+                  {(studioEngine === 'frameo' || studioEngine === 'openai-media') && (
+                    <input
+                      type="text"
+                      value={studioCustomModel}
+                      onChange={(e) => setStudioCustomModel(e.target.value)}
+                      placeholder={
+                        studioEngine === 'frameo'
+                          ? 'ID exacto del modelo Frameo...'
+                          : 'Modelo (ej. gpt-image-1 o sora-2)...'
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                    />
+                  )}
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={studioPrompt}
+                      onChange={(e) => setStudioPrompt(e.target.value)}
+                      placeholder={
+                        mediaKind === 'video'
+                          ? 'Describe la escena en movimiento para generar el video...'
+                          : 'Describe la imagen, foto o diseño que quieres crear en la junta...'
+                      }
+                      className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={studioGenerating || !studioPrompt.trim()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-cyan-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-cyan-500 disabled:opacity-40 shrink-0"
+                    >
+                      {studioGenerating ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {studioGenerating
+                          ? studioStatus || 'Generando...'
+                          : `Crear ${mediaKind}`}
+                      </span>
+                    </button>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={studioDiscussWithTeam}
+                      onChange={(e) => setStudioDiscussWithTeam(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-600 text-cyan-500"
+                    />
+                    <span>
+                      Al finalizar, pedir a los roles de la Sala que analicen el resultado
+                    </span>
+                  </label>
+                </form>
+              )}
+
+              {/* Inline Internet Research Drawer */}
+              {webDrawerOpen && (
+                <form
+                  onSubmit={(e) => void handleRunInlineWebResearch(e)}
+                  className="mt-3 rounded-xl border border-blue-500/40 bg-slate-900/80 p-3.5 text-slate-100 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <Globe className="h-4 w-4 text-cyan-400" />
+                      <span>Investigar en Internet / Leer URL en directo</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {onOpenWebAgentModal && (
+                        <button
+                          type="button"
+                          onClick={onOpenWebAgentModal}
+                          className="text-[11px] text-cyan-300 hover:underline"
+                        >
+                          Web &amp; Integrar avanzado
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setWebDrawerOpen(false)}
+                        className="rounded p-0.5 text-slate-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={webQueryInput}
+                      onChange={(e) => setWebQueryInput(e.target.value)}
+                      placeholder="Escribe un tema a investigar o pega una URL https://..."
+                      className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={webSearching || !webQueryInput.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                    >
+                      {webSearching ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Search className="h-3.5 w-3.5" />
+                      )}
+                      <span>{webSearching ? 'Buscando...' : 'Investigar'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Full Multimodal Composer */}
               <form
                 onSubmit={(e) => void handleSendToBoardroom(e)}
                 className="mt-3 border-t border-slate-200 pt-3 space-y-2.5 dark:border-slate-800"
               >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp,image/gif,.pdf,application/pdf,.txt,.md,.log,.json,.yaml,.yml,.csv,.tsv,text/plain,text/csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void handleFilesAdded(e.target.files);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+
+                {pendingAttachments.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {pendingAttachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setPreviewAttachment(att)}
+                          className="flex items-center gap-1.5 text-left hover:opacity-80"
+                        >
+                          {att.kind === 'image' && att.previewDataUrl ? (
+                            <img
+                              src={att.previewDataUrl}
+                              alt={att.name}
+                              className="h-7 w-7 rounded object-cover shrink-0"
+                            />
+                          ) : att.kind === 'csv' ? (
+                            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
+                          ) : (
+                            <FileText className="h-3.5 w-3.5 text-amber-500" />
+                          )}
+                          <span className="max-w-[140px] truncate text-[11px] font-medium">
+                            {att.name}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Quitar ${att.name}`}
+                          onClick={() =>
+                            setPendingAttachments((prev) =>
+                              prev.filter((i) => i.id !== att.id),
+                            )
+                          }
+                          className="rounded p-0.5 text-slate-400 hover:text-rose-500"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <label
                       htmlFor="boardroom-target-select"
                       className="text-[11px] font-medium text-slate-600 dark:text-slate-400"
                     >
-                      Dirigir intervención a:
+                      Dirigir a:
                     </label>
                     <select
                       id="boardroom-target-select"
@@ -1038,7 +2374,7 @@ export function BoardroomView({
                       className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
                     >
                       <option value="all">
-                        Todos los roles en la sala ({participantRoles.length})
+                        Todos los roles ({participantRoles.length})
                       </option>
                       {participantRoles.map((r) => (
                         <option key={r.id} value={r.id}>
@@ -1056,7 +2392,7 @@ export function BoardroomView({
                         void executeRoleSequence(
                           participantRoles,
                           activeProject.messages,
-                          'Continúen el debate respondiendo a lo planteado por sus colegas y afinen el plan de acción o entregables pendientes.',
+                          'Continúen el debate respondiendo a lo planteado por sus colegas y afinen el plan de acción o código descargable pendiente.',
                         )
                       }
                       className="text-[11px] font-medium text-blue-700 hover:underline disabled:opacity-40 dark:text-cyan-400"
@@ -1066,28 +2402,136 @@ export function BoardroomView({
                   )}
                 </div>
 
-                <div className="flex gap-2">
+                <div className="rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
                   <textarea
                     rows={2}
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Plantea un proyecto, asigna objetivos, haz preguntas o inicia un debate entre los roles..."
-                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                    onPaste={(e) => {
+                      if (e.clipboardData?.files?.length) {
+                        const pasted = Array.from(e.clipboardData.files);
+                        if (pasted.length > 0) {
+                          e.preventDefault();
+                          void handleFilesAdded(pasted);
+                        }
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSendToBoardroom(e);
+                      }
+                    }}
+                    placeholder={
+                      isDraggingFiles
+                        ? 'Suelta aquí fotos, imágenes, PDF, TXT o CSV para la junta...'
+                        : 'Escribe, pega fotos/imágenes, dicta por voz o usa /web para investigar en directo...'
+                    }
+                    className="w-full resize-none bg-transparent px-2 py-1 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
                   />
-                  <button
-                    type="submit"
-                    disabled={!chatInput.trim() || Boolean(runningRoleId)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600 dark:hover:bg-blue-500 shrink-0"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Sesionar</span>
-                  </button>
+
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-1.5 dark:border-slate-800/70">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={Boolean(runningRoleId)}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <Paperclip className="h-3.5 w-3.5" />
+                        <span>Img / Archivo</span>
+                      </button>
+
+                      {onToggleListening && (
+                        <button
+                          type="button"
+                          onClick={onToggleListening}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                            isListening
+                              ? 'bg-rose-600 text-white'
+                              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {isListening ? (
+                            <MicOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Mic className="h-3.5 w-3.5" />
+                          )}
+                          <span>{isListening ? 'Detener voz' : 'Voz'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioOpen((v) => !v);
+                          setWebDrawerOpen(false);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          studioOpen
+                            ? 'bg-cyan-600 text-white'
+                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-cyan-500" />
+                        <span>Imagen / Video</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWebDrawerOpen((v) => !v);
+                          setStudioOpen(false);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          webDrawerOpen
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Globe className="h-3.5 w-3.5 text-blue-500 dark:text-cyan-400" />
+                        <span>Investigar Web</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setAutoWebResearch((v) => !v)}
+                        title="Cuando está activo, PiAgent busca automáticamente en Internet antes de que los roles respondan"
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                          autoWebResearch
+                            ? 'border-cyan-500/60 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300'
+                            : 'border-slate-200 text-slate-500 hover:text-slate-800 dark:border-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        <span>Auto-Web: {autoWebResearch ? 'ON' : 'OFF'}</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={
+                        (!chatInput.trim() && pendingAttachments.length === 0) ||
+                        Boolean(runningRoleId)
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600 dark:hover:bg-blue-500 shrink-0"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Sesionar</span>
+                    </button>
+                  </div>
                 </div>
               </form>
             </section>
           </div>
         </div>
       </div>
+
+      {previewAttachment && (
+        <AttachmentPreviewModal
+          attachment={previewAttachment}
+          onClose={() => setPreviewAttachment(null)}
+        />
+      )}
     </div>
   );
 }

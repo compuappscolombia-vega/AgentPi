@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
 import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
-import type { AgentRole, RoleVisualStyleId } from '../types/pi';
+import { PI_VOICE_CATALOG, PI_VOICE_IDS, resolveRoleVoiceProfile } from '../lib/roleVoice';
+import type { AgentRole, PiVoicePresetId, RoleVisualStyleId } from '../types/pi';
 
 interface RolesViewProps {
   roles: AgentRole[];
@@ -28,6 +29,7 @@ export function RolesView({
   const [instructions, setInstructions] = useState('');
   const [tone, setTone] = useState('Claro, experto y directo');
   const [visualStyle, setVisualStyle] = useState<RoleVisualStyleId>('sapphire');
+  const [voiceId, setVoiceId] = useState<PiVoicePresetId | ''>('');
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const filtered = roles.filter((r) => {
@@ -51,6 +53,7 @@ export function RolesView({
         instructions: instructions.trim(),
         tone: tone.trim() || 'Claro y resolutivo',
         visualStyle,
+        voiceId: voiceId || undefined,
       });
       setEditingId(null);
     } else {
@@ -60,6 +63,7 @@ export function RolesView({
         instructions: instructions.trim(),
         tone: tone.trim() || 'Claro y resolutivo',
         visualStyle,
+        voiceId: voiceId || undefined,
         starterPrompts: [
           `Actúa como ${title.trim()} y dime cómo puedes ayudarme hoy`,
           `Define los principios clave de trabajo en ${domain.trim() || title.trim()}`,
@@ -73,6 +77,7 @@ export function RolesView({
     setInstructions('');
     setTone('Claro, experto y directo');
     setVisualStyle('sapphire');
+    setVoiceId('');
   };
 
   const startEdit = (role: AgentRole) => {
@@ -82,6 +87,7 @@ export function RolesView({
     setInstructions(role.instructions);
     setTone(role.tone);
     setVisualStyle(resolveRoleStyleId(role));
+    setVoiceId(role.voiceId || '');
   };
 
   return (
@@ -201,6 +207,24 @@ export function RolesView({
               </select>
             </label>
 
+            <label className="block">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Voz natural del agente
+              </span>
+              <select
+                value={voiceId}
+                onChange={(e) => setVoiceId(e.target.value as PiVoicePresetId | '')}
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              >
+                <option value="">Automática según rol (recomendado)</option>
+                {PI_VOICE_IDS.map((vid) => (
+                  <option key={vid} value={vid}>
+                    {PI_VOICE_CATALOG[vid].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <button
               type="submit"
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500"
@@ -225,8 +249,8 @@ export function RolesView({
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span>
-                        {role.domain} · {ROLE_THEMES[resolveRoleStyleId(role)].label}
+                      <span className="truncate">
+                        {role.domain} · {ROLE_THEMES[resolveRoleStyleId(role)].label} · Voz {resolveRoleVoiceProfile(role).geminiVoice}
                       </span>
                       {isActive && (
                         <span className="font-medium text-blue-700 dark:text-blue-400">

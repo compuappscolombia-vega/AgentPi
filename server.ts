@@ -1027,6 +1027,14 @@ async function startServer() {
       const openAiKey =
         resolveUserSecretValue('OPENAI_API_KEY') || (process.env.OPENAI_API_KEY || '').trim();
       if (openAiKey) {
+        const openAiVoiceMap: Record<string, string> = {
+          Charon: 'onyx',
+          Fenrir: 'echo',
+          Puck: 'fable',
+          Kore: 'nova',
+          Zephyr: 'shimmer',
+        };
+        const chosenOpenAiVoice = openAiVoiceMap[chosenVoice] || 'nova';
         try {
           const oaRes = await fetch('https://api.openai.com/v1/audio/speech', {
             method: 'POST',
@@ -1036,7 +1044,7 @@ async function startServer() {
             },
             body: JSON.stringify({
               model: 'tts-1',
-              voice: 'nova',
+              voice: chosenOpenAiVoice,
               input: cleanedSpeech,
               response_format: 'mp3',
             }),
@@ -1046,7 +1054,7 @@ async function startServer() {
             res.json({
               ok: true,
               provider: 'openai-tts',
-              voiceName: 'nova',
+              voiceName: chosenOpenAiVoice,
               mimeType: 'audio/mpeg',
               audioBase64: audioBuf.toString('base64'),
             });

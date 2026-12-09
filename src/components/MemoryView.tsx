@@ -166,7 +166,7 @@ export function MemoryView({
               {(
                 [
                   { id: 'split', label: 'Mixto', icon: Columns2 },
-                  { id: 'graph', label: 'Mapa D3', icon: Network },
+                  { id: 'graph', label: 'Red 3D', icon: Network },
                   { id: 'list', label: 'Lista', icon: List },
                 ] as const
               ).map((m) => {
