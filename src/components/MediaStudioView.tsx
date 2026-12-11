@@ -17,19 +17,23 @@ import {
   RefreshCw,
   Save,
   Scissors,
+  Search,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Sticker,
-  Terminal,
   Trash2,
   Upload,
   Video,
+  Volume2,
   Wand2,
 } from 'lucide-react';
 import {
   MCP_SERVER_CATALOG,
   buildDefaultArgsFromToolSchema,
+  buildMcpArgsFromPromptStudio,
   callMcpTool,
+  classifyMcpToolEndpoint,
   connectMcpServer,
   createMcpServerProfile,
   formatMcpResponseOutputs,
@@ -37,11 +41,14 @@ import {
   isGoogleFlowMcpTarget,
   logoutMcpOAuth,
   parseMcpCliCommand,
+  sortMcpToolsForStudio,
   startMcpOAuth,
   translateMcpTextsToSpanish,
   validateMcpInputClient,
   type McpCallResult,
   type McpConnectResult,
+  type McpEndpointMediaKind,
+  type McpGraphicalEndpointMeta,
   type McpToolDefinition,
 } from '../lib/mcpClient';
 import { McpServerRegistryView } from './McpServerRegistryView';
@@ -287,6 +294,9 @@ export function MediaStudioView({
   const [mcpDownloadedResponse, setMcpDownloadedResponse] = useState(false);
   const [showExplorerGflowGuide, setShowExplorerGflowGuide] = useState(false);
   const [copiedExplorerCmd, setCopiedExplorerCmd] = useState<string | null>(null);
+  const [studioGenerateViaMcp, setStudioGenerateViaMcp] = useState(false);
+  const [mcpConfigExpanded, setMcpConfigExpanded] = useState(false);
+  const [mcpShowTechPanel, setMcpShowTechPanel] = useState(false);
 
   const selectedPreset = useMemo(
     () => MEDIA_ENGINE_CATALOG.find((item) => item.engine === engine) || MEDIA_ENGINE_CATALOG[0],
@@ -307,17 +317,27 @@ export function MediaStudioView({
     return list.find((t) => t.name === mcpSelectedToolName) || list[0] || null;
   }, [mcpConnectResult, mcpSelectedToolName]);
 
-  const filteredMcpTools = useMemo(() => {
-    const list = mcpConnectResult?.tools || [];
+  const graphicalMcpEndpoints = useMemo<McpGraphicalEndpointMeta[]>(
+    () => sortMcpToolsForStudio(mcpConnectResult?.tools || []),
+    [mcpConnectResult],
+  );
+
+  const selectedMcpEndpointMeta = useMemo<McpGraphicalEndpointMeta | null>(
+    () => (selectedMcpTool ? classifyMcpToolEndpoint(selectedMcpTool) : null),
+    [selectedMcpTool],
+  );
+
+  const filteredGraphicalMcpEndpoints = useMemo(() => {
     const q = mcpToolSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        (t.description || '').toLowerCase().includes(q) ||
-        (t.title || '').toLowerCase().includes(q),
+    if (!q) return graphicalMcpEndpoints;
+    return graphicalMcpEndpoints.filter(
+      (ep) =>
+        ep.displayTitle.toLowerCase().includes(q) ||
+        ep.badgeLabel.toLowerCase().includes(q) ||
+        ep.tool.name.toLowerCase().includes(q) ||
+        ep.summary.toLowerCase().includes(q),
     );
-  }, [mcpConnectResult, mcpToolSearch]);
+  }, [graphicalMcpEndpoints, mcpToolSearch]);
 
   const selectedFrameoModel = useMemo<FrameoModelInfo | null>(
     () => frameoModels.find((fm) => fm.id === model.trim()) || null,
@@ -807,6 +827,41 @@ export function MediaStudioView({
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!guardAuth('generar contenido multimedia en Estudio')) return;
+
+    if (studioGenerateViaMcp) {
+      if (!mcpConnectResult?.ok || !selectedMcpTool) {
+        setGenError('Conecta primero un servidor MCP o selecciona uno guardado para generar por MCP.');
+        return;
+      }
+      if (selectedMcpEndpointMeta?.supportsPrompt && !prompt.trim()) {
+        setGenError('Escribe lo que deseas generar en el cuadro de prompt.');
+        return;
+      }
+      setIsGenerating(true);
+      setGenError(null);
+      setGenStatusText(
+        `Generando ${selectedMcpEndpointMeta?.badgeLabel || 'contenido'} vía MCP (${selectedMcpEndpointMeta?.displayTitle || selectedMcpTool.name})...`,
+      );
+      try {
+        const autoArgs = buildMcpArgsFromPromptStudio({
+          tool: selectedMcpTool,
+          prompt,
+          negativePrompt,
+          aspectRatio,
+          durationSec,
+          referenceImageUrl,
+        });
+        const ok = await handleCallMcpTool(autoArgs);
+        if (!ok) {
+          setGenError('No se pudo completar la generación en el servidor MCP.');
+        }
+      } finally {
+        setIsGenerating(false);
+        setGenStatusText('');
+      }
+      return;
+    }
+
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt || isGenerating) return;
     if (targetKind === 'video' && !mediaCapability.supportsVideo) {
@@ -1343,14 +1398,85 @@ export function MediaStudioView({
     };
   };
 
+  const renderMcpEndpointIcon = (kind: McpEndpointMediaKind) => {
+    switch (kind) {
+      case 'video':
+        return <Video className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
+      case 'sticker':
+        return <Sticker className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
+      case 'gif':
+        return <Film className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
+      case 'audio':
+        return <Volume2 className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
+      case 'search':
+        return <Search className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
+      case 'image':
+        return <ImageIcon className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
+      default:
+        return <Sparkles className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
+    }
+  };
+
+  const handleQuickConnectSavedMcp = async (prof: McpServerProfile) => {
+    if (!guardAuth(`conectar el servidor MCP ${prof.name}`)) return;
+    handleLoadMcpProfile(prof);
+    const target = (prof.command || prof.serverUrl).trim();
+    const transport = prof.transport;
+    const authModeForSrv = transport === 'stdio' ? 'none' : prof.authMode || 'none';
+    const secretForSrv = prof.secretEnvVar || 'NONE';
+    const useProxy = transport !== 'stdio' && prof.useCorporateProxy !== false;
+    setMcpConnecting(true);
+    setMcpError(null);
+    setGenError(null);
+    setMcpOAuthChallenge(null);
+    try {
+      const res = await connectMcpServer({
+        serverUrl: target,
+        ...(transport === 'stdio' ? { command: target } : {}),
+        transport,
+        authMode: authModeForSrv,
+        secretEnvVar: secretForSrv,
+        ...(useProxy
+          ? buildMcpProxyPayload()
+          : { proxyEnabled: false }),
+      });
+      if (!res.ok) {
+        if (res.requiresOAuth) {
+          setMcpOAuthChallenge({
+            serverUrl: res.serverUrl || target,
+            resourceMetadataUrl: res.resourceMetadataUrl,
+          });
+        }
+        throw new Error(res.error || 'No se pudo conectar al servidor MCP.');
+      }
+      setMcpConnectResult(res);
+      setMcpConfigExpanded(false);
+      if (res.tools.length > 0) {
+        const sorted = sortMcpToolsForStudio(res.tools);
+        const preferred =
+          sorted.find((ep) => ep.kind === targetKind)?.tool ||
+          sorted.find((ep) => ep.isMediaGenerator)?.tool ||
+          sorted[0].tool;
+        handleSelectMcpTool(preferred);
+      } else {
+        setMcpSelectedToolName('');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error conectando servidor MCP.';
+      setMcpError(msg);
+      setGenError(msg);
+    } finally {
+      setMcpConnecting(false);
+    }
+  };
+
   const handleSelectMcpTool = (tool: McpToolDefinition) => {
     setMcpSelectedToolName(tool.name);
     const defaults = buildDefaultArgsFromToolSchema(tool);
-    // Smart prefill prompt-like field if user typed a prompt in Estudio
     const studioPrompt = prompt.trim();
     if (studioPrompt) {
       for (const key of Object.keys(defaults)) {
-        if (/^(prompt|text|query|description|input)$/i.test(key) && !defaults[key]) {
+        if (/^(prompt|text|query|description|input|instruction)$/i.test(key) && !defaults[key]) {
           defaults[key] = studioPrompt;
           break;
         }
@@ -1358,6 +1484,18 @@ export function MediaStudioView({
     }
     setMcpToolArgs(defaults);
     setMcpRawArgsText(JSON.stringify(defaults, null, 2));
+    const meta = classifyMcpToolEndpoint(tool);
+    if (
+      meta.kind === 'image' ||
+      meta.kind === 'video' ||
+      meta.kind === 'sticker' ||
+      meta.kind === 'gif'
+    ) {
+      setTargetKind(meta.kind);
+    }
+    if (meta.aspectRatioOptions.length > 0 && !meta.aspectRatioOptions.includes(aspectRatio)) {
+      setAspectRatio(meta.aspectRatioOptions[0]);
+    }
   };
 
   const handleConnectMcp = async (e?: React.FormEvent) => {
@@ -1388,11 +1526,11 @@ export function MediaStudioView({
         throw new Error(res.error || 'No se pudo conectar al servidor MCP.');
       }
       setMcpConnectResult(res);
+      setMcpConfigExpanded(false);
       if (res.tools.length > 0) {
+        const sorted = sortMcpToolsForStudio(res.tools);
         const preferred =
-          res.tools.find((t) =>
-            /image|video|gen|render|sticker|gif|flux|wan|draw/i.test(t.name),
-          ) || res.tools[0];
+          sorted.find((ep) => ep.isMediaGenerator)?.tool || sorted[0].tool;
         handleSelectMcpTool(preferred);
       } else {
         setMcpSelectedToolName('');
@@ -1456,21 +1594,22 @@ export function MediaStudioView({
     }
   };
 
-  const handleCallMcpTool = async () => {
-    if (!guardAuth('ejecutar una herramienta del servidor MCP')) return;
-    if (!selectedMcpTool || mcpCalling) return;
+  const handleCallMcpTool = async (overrideArgs?: Record<string, unknown>): Promise<boolean> => {
+    if (!guardAuth('ejecutar una herramienta del servidor MCP')) return false;
+    if (!selectedMcpTool || mcpCalling) return false;
     setMcpCalling(true);
     setMcpError(null);
     try {
-      let argsPayload = mcpToolArgs;
-      if (mcpRawJsonMode) {
+      let argsPayload: Record<string, unknown>;
+      if (overrideArgs) {
+        argsPayload = overrideArgs;
+      } else if (mcpShowTechPanel && mcpRawJsonMode) {
         const parsed = JSON.parse(mcpRawArgsText || '{}') as unknown;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('El payload JSON Raw debe ser un objeto válido.');
         }
         argsPayload = parsed as Record<string, unknown>;
-      } else {
-        // Strip empty optional string values that are not required
+      } else if (mcpShowTechPanel) {
         const requiredSet = new Set(selectedMcpTool.inputSchema?.required || []);
         const cleaned: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(mcpToolArgs)) {
@@ -1478,6 +1617,16 @@ export function MediaStudioView({
           cleaned[k] = v;
         }
         argsPayload = cleaned;
+      } else {
+        argsPayload = buildMcpArgsFromPromptStudio({
+          tool: selectedMcpTool,
+          prompt,
+          negativePrompt,
+          aspectRatio,
+          durationSec,
+          referenceImageUrl,
+          baseArgs: mcpToolArgs,
+        });
       }
 
       const cleanTarget = mcpServerUrl.trim();
@@ -1501,22 +1650,24 @@ export function MediaStudioView({
             resourceMetadataUrl: res.resourceMetadataUrl,
           });
         }
-        throw new Error(res.error || `Error ejecutando tool ${selectedMcpTool.name}.`);
+        throw new Error(res.error || `Error ejecutando endpoint ${selectedMcpTool.name}.`);
       }
 
       setMcpCallResult(res);
       if (mcpAutoAddToGallery && res.assets.length > 0) {
         const serverTitle = mcpConnectResult?.serverInfo?.name || 'MCP';
+        const usedPromptText =
+          prompt.trim() ||
+          (typeof argsPayload.prompt === 'string' && argsPayload.prompt.trim()
+            ? argsPayload.prompt.trim()
+            : `${serverTitle} · ${selectedMcpEndpointMeta?.displayTitle || selectedMcpTool.name}`);
         for (const asset of res.assets) {
           if (asset.kind === 'audio') continue;
           onAddToGallery(
             createMediaGalleryItem({
               kind: asset.kind,
-              title: asset.name || selectedMcpTool.name,
-              prompt:
-                typeof argsPayload.prompt === 'string' && argsPayload.prompt.trim()
-                  ? argsPayload.prompt.trim()
-                  : `${serverTitle} · ${selectedMcpTool.name}`,
+              title: asset.name || selectedMcpEndpointMeta?.displayTitle || selectedMcpTool.name,
+              prompt: usedPromptText,
               engineLabel: `MCP (${serverTitle})`,
               mimeType: asset.mimeType,
               dataUrl: asset.dataUrl,
@@ -1527,8 +1678,12 @@ export function MediaStudioView({
           setManualSourceMime(asset.mimeType);
         }
       }
+      return true;
     } catch (err) {
-      setMcpError(err instanceof Error ? err.message : 'Error ejecutando tool MCP.');
+      const msg = err instanceof Error ? err.message : 'Error ejecutando endpoint MCP.';
+      setMcpError(msg);
+      if (studioGenerateViaMcp) setGenError(msg);
+      return false;
     } finally {
       setMcpCalling(false);
     }
@@ -1584,19 +1739,20 @@ export function MediaStudioView({
     setMcpError(null);
     if (preconnectedResult?.ok) {
       setMcpConnectResult(preconnectedResult);
+      setMcpConfigExpanded(false);
       if (preselectedTool) {
         handleSelectMcpTool(preselectedTool);
       } else if (preconnectedResult.tools.length > 0) {
+        const sorted = sortMcpToolsForStudio(preconnectedResult.tools);
         const preferred =
-          preconnectedResult.tools.find((t) =>
-            /image|video|gen|render|sticker|gif|flux|wan|draw/i.test(t.name),
-          ) || preconnectedResult.tools[0];
+          sorted.find((ep) => ep.isMediaGenerator)?.tool || sorted[0].tool;
         handleSelectMcpTool(preferred);
       } else {
         setMcpSelectedToolName('');
       }
     } else {
       setMcpConnectResult(null);
+      setMcpConfigExpanded(true);
     }
   };
 
@@ -1707,13 +1863,22 @@ export function MediaStudioView({
                   ).map((fmt) => {
                     const Icon = fmt.icon;
                     const active = targetKind === fmt.id;
-                    const videoBlocked = fmt.id === 'video' && !mediaCapability.supportsVideo;
+                    const mcpHasVideo = graphicalMcpEndpoints.some((ep) => ep.kind === 'video');
+                    const videoBlocked = studioGenerateViaMcp
+                      ? Boolean(mcpConnectResult?.ok && fmt.id === 'video' && !mcpHasVideo)
+                      : fmt.id === 'video' && !mediaCapability.supportsVideo;
                     return (
                       <button
                         key={fmt.id}
                         type="button"
                         onClick={() => handleSelectTargetKind(fmt.id)}
-                        title={videoBlocked ? mediaCapability.videoReason : fmt.label}
+                        title={
+                          videoBlocked
+                            ? studioGenerateViaMcp
+                              ? 'El servidor MCP conectado no expone un endpoint de video.'
+                              : mediaCapability.videoReason
+                            : fmt.label
+                        }
                         className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                           active
                             ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-200'
@@ -1730,36 +1895,56 @@ export function MediaStudioView({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/75 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
                   <div className="flex items-center gap-2 min-w-0">
-                    {probingCapability ? (
+                    {probingCapability && !studioGenerateViaMcp ? (
                       <Loader2 className="h-3 w-3 animate-spin text-blue-500 shrink-0" />
                     ) : (
                       <Sparkles className="h-3 w-3 text-blue-500 shrink-0" />
                     )}
                     <span className="truncate">
-                      {probingCapability
-                        ? 'Consultando capacidades del modelo...'
-                        : mediaCapability.reason}
+                      {studioGenerateViaMcp
+                        ? mcpConnectResult?.ok
+                          ? `MCP activo (${mcpConnectResult.serverInfo?.name || 'Servidor'}) · ${selectedMcpEndpointMeta?.displayTitle || 'Selecciona un endpoint gráfico'}`
+                          : 'Modo MCP: conecta o elige un servidor MCP guardado para generar sin JSON manual.'
+                        : probingCapability
+                          ? 'Consultando capacidades del modelo...'
+                          : mediaCapability.reason}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 font-mono text-[10px] shrink-0">
-                    <span
-                      className={
-                        mediaCapability.supportsImage
-                          ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                          : 'text-slate-400'
-                      }
-                    >
-                      IMG {mediaCapability.supportsImage ? '✓' : '✗'}
-                    </span>
-                    <span
-                      className={
-                        mediaCapability.supportsVideo
-                          ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                          : 'text-amber-600 dark:text-amber-400 font-semibold'
-                      }
-                    >
-                      VIDEO {mediaCapability.supportsVideo ? '✓' : '✗'}
-                    </span>
+                    {studioGenerateViaMcp ? (
+                      <span
+                        className={
+                          mcpConnectResult?.ok
+                            ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                            : 'text-slate-500 dark:text-slate-400 font-semibold'
+                        }
+                      >
+                        {mcpConnectResult?.ok
+                          ? `${graphicalMcpEndpoints.length} ENDPOINTS`
+                          : 'SIN CONECTAR'}
+                      </span>
+                    ) : (
+                      <>
+                        <span
+                          className={
+                            mediaCapability.supportsImage
+                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                              : 'text-slate-400'
+                          }
+                        >
+                          IMG {mediaCapability.supportsImage ? '✓' : '✗'}
+                        </span>
+                        <span
+                          className={
+                            mediaCapability.supportsVideo
+                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                              : 'text-amber-600 dark:text-amber-400 font-semibold'
+                          }
+                        >
+                          VIDEO {mediaCapability.supportsVideo ? '✓' : '✗'}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1797,37 +1982,190 @@ export function MediaStudioView({
                 </div>
               )}
 
-              {/* Engine / Platform Selector */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
+              {/* Engine / Platform Selector OR Connected MCP Graphical Endpoints */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
                     htmlFor="media-engine-select"
                     className="text-xs font-medium text-slate-700 dark:text-slate-300"
                   >
-                    2. Plataforma / Motor (Manual)
+                    2. Plataforma / Motor o Servidor MCP
                   </label>
-                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    {selectedPreset.badge}
-                  </span>
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudioGenerateViaMcp(false);
+                        setGenError(null);
+                      }}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        !studioGenerateViaMcp
+                          ? 'bg-slate-900 text-white dark:bg-blue-600'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      Motor Directo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudioGenerateViaMcp(true);
+                        setGenError(null);
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        studioGenerateViaMcp
+                          ? 'bg-slate-900 text-white dark:bg-blue-600'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      <Plug className="h-3 w-3" />
+                      <span>
+                        {mcpConnectResult?.ok ? 'MCP Conectado' : 'Vía MCP'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
-                <select
-                  id="media-engine-select"
-                  value={engine}
-                  onChange={(e) => handleSelectEnginePreset(e.target.value as MediaEngineType)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                >
-                  {MEDIA_ENGINE_CATALOG.map((item) => (
-                    <option key={item.engine} value={item.engine}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  {selectedPreset.description}
-                </p>
+
+                {studioGenerateViaMcp ? (
+                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                    {savedMcpServers.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Servidores MCP:
+                        </span>
+                        {savedMcpServers.map((srv) => {
+                          const isLoaded =
+                            mcpConnectResult?.ok &&
+                            (mcpServerUrl.trim() === (srv.command || srv.serverUrl).trim());
+                          return (
+                            <button
+                              key={srv.id}
+                              type="button"
+                              disabled={mcpConnecting}
+                              onClick={() => void handleQuickConnectSavedMcp(srv)}
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                isLoaded
+                                  ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-200'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200'
+                              }`}
+                            >
+                              {mcpConnecting &&
+                              mcpServerUrl.trim() === (srv.command || srv.serverUrl).trim() ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Plug className="h-3 w-3" />
+                              )}
+                              <span>{srv.name}</span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudioTab('mcp');
+                            setMcpSubView('explore');
+                          }}
+                          className="ml-auto text-[11px] font-medium text-blue-600 hover:underline dark:text-cyan-400"
+                        >
+                          Gestionar / otro MCP
+                        </button>
+                      </div>
+                    )}
+
+                    {mcpConnectResult?.ok && graphicalMcpEndpoints.length > 0 ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            Endpoints Gráficos de {mcpConnectResult.serverInfo?.name || 'MCP'} ({graphicalMcpEndpoints.length})
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400">
+                            Elige uno y escribe tu prompt abajo
+                          </span>
+                        </div>
+                        <div className="grid max-h-48 grid-cols-1 sm:grid-cols-2 gap-2 overflow-y-auto pr-1">
+                          {graphicalMcpEndpoints.map((ep) => {
+                            const active = selectedMcpTool?.name === ep.tool.name;
+                            return (
+                              <button
+                                key={ep.tool.name}
+                                type="button"
+                                onClick={() => handleSelectMcpTool(ep.tool)}
+                                className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors ${
+                                  active
+                                    ? 'border-blue-600 bg-blue-50/80 dark:border-cyan-400 dark:bg-cyan-950/35'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/70'
+                                }`}
+                              >
+                                <div className="mt-0.5">{renderMcpEndpointIcon(ep.kind)}</div>
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                      {ep.displayTitle}
+                                    </span>
+                                    <span className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                                      {ep.badgeLabel}
+                                    </span>
+                                  </div>
+                                  {ep.summary && (
+                                    <p className="line-clamp-1 text-[10px] text-slate-500 dark:text-slate-400">
+                                      {mcpTr(ep.summary)}
+                                    </p>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 p-3 text-xs dark:border-slate-700">
+                        <span className="text-slate-600 dark:text-slate-300">
+                          {savedMcpServers.length > 0
+                            ? 'Selecciona un servidor MCP arriba para cargar sus endpoints gráficos.'
+                            : 'Conecta primero un servidor MCP para usar sus endpoints directamente aquí.'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudioTab('mcp');
+                            setMcpSubView('explore');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white dark:bg-blue-600"
+                        >
+                          <Plug className="h-3.5 w-3.5" />
+                          <span>Conectar Servidor MCP</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-end">
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        {selectedPreset.badge}
+                      </span>
+                    </div>
+                    <select
+                      id="media-engine-select"
+                      value={engine}
+                      onChange={(e) => handleSelectEnginePreset(e.target.value as MediaEngineType)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                      {MEDIA_ENGINE_CATALOG.map((item) => (
+                        <option key={item.engine} value={item.engine}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      {selectedPreset.description}
+                    </p>
+                  </>
+                )}
               </div>
 
               {/* Manual Connection Fields */}
+              {!studioGenerateViaMcp && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 border-t border-slate-200/80 pt-4 dark:border-slate-800">
                 {engine !== 'pollinations' && (
                   <div className="sm:col-span-2 space-y-1">
@@ -2347,6 +2685,7 @@ export function MediaStudioView({
                   </>
                 )}
               </div>
+              )}
 
               {/* Prompt & Options */}
               <div className="space-y-3 border-t border-slate-200/80 pt-4 dark:border-slate-800">
@@ -2416,9 +2755,13 @@ export function MediaStudioView({
                   </div>
                 </div>
 
-                {(targetKind === 'video' || engine === 'frameo') && (
+                {(targetKind === 'video' ||
+                  (!studioGenerateViaMcp && engine === 'frameo') ||
+                  (studioGenerateViaMcp &&
+                    (selectedMcpEndpointMeta?.supportsDuration ||
+                      selectedMcpEndpointMeta?.supportsReferenceImage))) && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {engine === 'frameo' ? (
+                    {!studioGenerateViaMcp && engine === 'frameo' ? (
                       <div className="space-y-1">
                         <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
                           Duración opcional (segundos{selectedFrameoModel?.durations?.length ? `: ${selectedFrameoModel.durations.join(', ')}s` : ''})
@@ -2558,7 +2901,7 @@ export function MediaStudioView({
                   </div>
                 )}
 
-                {targetKind === 'video' && !mediaCapability.supportsVideo && (
+                {!studioGenerateViaMcp && targetKind === 'video' && !mediaCapability.supportsVideo && (
                   <div className="rounded-lg border border-amber-300 bg-amber-50/90 px-3 py-2.5 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-100 space-y-2">
                     <div className="flex items-start gap-2">
                       <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
@@ -2621,20 +2964,31 @@ export function MediaStudioView({
                     type="submit"
                     disabled={
                       isGenerating ||
-                      !prompt.trim() ||
-                      (targetKind === 'video' && !mediaCapability.supportsVideo)
+                      mcpCalling ||
+                      (studioGenerateViaMcp
+                        ? !mcpConnectResult?.ok ||
+                          !selectedMcpTool ||
+                          (Boolean(selectedMcpEndpointMeta?.supportsPrompt) && !prompt.trim())
+                        : !prompt.trim() || (targetKind === 'video' && !mediaCapability.supportsVideo))
                     }
                     title={
-                      targetKind === 'video' && !mediaCapability.supportsVideo
+                      !studioGenerateViaMcp && targetKind === 'video' && !mediaCapability.supportsVideo
                         ? mediaCapability.videoReason
                         : undefined
                     }
                     className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
                   >
-                    {isGenerating ? (
+                    {isGenerating || mcpCalling ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         <span>{genStatusText || 'Generando...'}</span>
+                      </>
+                    ) : studioGenerateViaMcp ? (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>
+                          Generar {selectedMcpEndpointMeta?.badgeLabel || 'con MCP'}
+                        </span>
                       </>
                     ) : (
                       <>
@@ -3626,14 +3980,14 @@ export function MediaStudioView({
             ================================================================ */}
         {studioTab === 'mcp' && (
           <div className="space-y-5">
-            {/* Sub-view Bar: Gestión MCP (Registro y Estado) vs Ejecutor de Herramientas */}
+            {/* Sub-view Bar: Gestión MCP (Registro y Estado) vs Estudio Gráfico MCP */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                  Gestión MCP · Servidores Locales y Remotos
+                  Gestión MCP · Estudio Gráfico y Conectores
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Registra servidores mediante comandos o URLs, valida su estado activo/inactivo y lista o ejecuta las herramientas expuestas por cada servidor.
+                  Conecta cualquier servidor MCP y genera imágenes, videos o contenido escribiendo directamente en español, sin editar JSON ni peticiones técnicas.
                 </p>
               </div>
               <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950 shrink-0">
@@ -3658,8 +4012,8 @@ export function MediaStudioView({
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                   }`}
                 >
-                  <Terminal className="h-3.5 w-3.5" />
-                  <span>Ejecutor de Herramientas</span>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Estudio Gráfico MCP</span>
                 </button>
               </div>
             </div>
@@ -3694,26 +4048,45 @@ export function MediaStudioView({
               />
             ) : (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-            {/* Left Connection + Tools Explorer Column */}
-            <div className="pi-neon-card rounded-xl p-5 lg:col-span-6 space-y-5">
+            {/* Left Column: Graphical Endpoints + Collapsible Connection Panel */}
+            <div className="pi-neon-card rounded-xl p-5 lg:col-span-5 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-1">
                   <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                    Conector Universal MCP (Model Context Protocol)
+                    {mcpConnectResult?.ok
+                      ? 'Endpoints Gráficos MCP'
+                      : 'Conector Universal MCP'}
                   </h2>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    1. Elige plantilla o comando/URL · 2. Pulsa <strong>Conectar e Inspeccionar</strong> · 3. Ejecuta tools en español y copia o descarga la respuesta JSON.
+                    {mcpConnectResult?.ok
+                      ? 'Elige el tipo de generación o endpoint disponible y escribe tu solicitud normalmente a la derecha.'
+                      : '1. Elige un servidor o plantilla · 2. Conecta · 3. Genera contenido escribiendo de forma natural.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMcpSubView('register')}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>Registrar nuevo</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {mcpConnectResult?.ok && (
+                    <button
+                      type="button"
+                      onClick={() => setMcpConfigExpanded((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      <Plug className="h-3 w-3" />
+                      <span>{mcpConfigExpanded ? 'Ocultar conexión' : 'Cambiar servidor'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMcpSubView('register')}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Registrar nuevo</span>
+                  </button>
+                </div>
               </div>
+
+              {(!mcpConnectResult?.ok || mcpConfigExpanded) && (
+                <div className="space-y-4">
 
               <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-950/60 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3816,7 +4189,7 @@ export function MediaStudioView({
                       >
                         <button
                           type="button"
-                          onClick={() => handleLoadMcpProfile(prof)}
+                          onClick={() => void handleQuickConnectSavedMcp(prof)}
                           className="px-2.5 py-1 font-medium text-slate-800 hover:text-blue-700 dark:text-slate-200 dark:hover:text-cyan-300 truncate max-w-[180px]"
                         >
                           {prof.name}
@@ -4035,6 +4408,8 @@ export function MediaStudioView({
                   </button>
                 </div>
               </form>
+                </div>
+              )}
 
               {mcpError && (
                 <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
@@ -4057,9 +4432,9 @@ export function MediaStudioView({
                 </div>
               )}
 
-              {/* Connected Server Tools & Resources Explorer */}
+              {/* Connected Server Graphical Endpoints */}
               {mcpConnectResult?.ok && (
-                <div className="space-y-3 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+                <div className={`space-y-3 ${mcpConfigExpanded ? 'border-t border-slate-200/80 pt-4 dark:border-slate-800' : ''}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
                     <div className="min-w-0">
                       <span className="font-semibold">
@@ -4084,9 +4459,21 @@ export function MediaStudioView({
                         </button>
                       )}
                     </div>
-                    <span className="font-mono text-[10px] tabular-nums shrink-0">
-                      {mcpConnectResult.transportUsed} · {mcpConnectResult.tools.length} herramientas · {mcpConnectResult.latencyMs} ms
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-[10px] tabular-nums">
+                        {mcpConnectResult.tools.length} endpoints · {mcpConnectResult.latencyMs} ms
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioGenerateViaMcp(true);
+                          setStudioTab('generate');
+                        }}
+                        className="rounded border border-emerald-300 bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-white dark:border-emerald-800 dark:bg-slate-900/80 dark:text-emerald-200 whitespace-nowrap"
+                      >
+                        Usar en Generar
+                      </button>
+                    </div>
                   </div>
 
                   {mcpConnectResult.tools.length > 0 ? (
@@ -4095,36 +4482,44 @@ export function MediaStudioView({
                         type="search"
                         value={mcpToolSearch}
                         onChange={(e) => setMcpToolSearch(e.target.value)}
-                        placeholder={`Filtrar ${mcpConnectResult.tools.length} herramientas MCP...`}
+                        placeholder={`Buscar entre ${mcpConnectResult.tools.length} endpoints MCP...`}
                         className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                       />
-                      <div className="max-h-[240px] space-y-1.5 overflow-y-auto pr-1">
-                        {filteredMcpTools.map((tool) => {
-                          const active = selectedMcpTool?.name === tool.name;
+                      <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+                        {filteredGraphicalMcpEndpoints.map((ep) => {
+                          const active = selectedMcpTool?.name === ep.tool.name;
                           return (
                             <button
-                              key={tool.name}
+                              key={ep.tool.name}
                               type="button"
-                              onClick={() => handleSelectMcpTool(tool)}
-                              className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                              onClick={() => handleSelectMcpTool(ep.tool)}
+                              className={`w-full flex items-start gap-3 rounded-xl border p-3 text-left transition-colors ${
                                 active
-                                  ? 'border-blue-600 bg-blue-50/70 dark:border-cyan-400 dark:bg-cyan-950/30'
+                                  ? 'border-blue-600 bg-blue-50/75 dark:border-cyan-400 dark:bg-cyan-950/35'
                                   : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70'
                               }`}
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                  {tool.name}
-                                </span>
-                                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
-                                  {Object.keys(tool.inputSchema?.properties || {}).length} parámetros
+                              <div className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950 shrink-0">
+                                {renderMcpEndpointIcon(ep.kind)}
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    {ep.displayTitle}
+                                  </span>
+                                  <span className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                                    {ep.badgeLabel}
+                                  </span>
+                                </div>
+                                {ep.summary && (
+                                  <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
+                                    {mcpTr(ep.summary)}
+                                  </p>
+                                )}
+                                <span className="block font-mono text-[10px] text-slate-400 truncate">
+                                  {ep.tool.name}
                                 </span>
                               </div>
-                              {tool.description && (
-                                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
-                                  {mcpTr(tool.description)}
-                                </p>
-                              )}
                             </button>
                           );
                         })}
@@ -4132,7 +4527,7 @@ export function MediaStudioView({
                     </>
                   ) : (
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      El servidor MCP conectó correctamente pero no expuso herramientas públicas en tools/list.
+                      El servidor MCP conectó correctamente pero no expuso endpoints públicos en tools/list.
                     </p>
                   )}
 
@@ -4158,14 +4553,27 @@ export function MediaStudioView({
               )}
             </div>
 
-            {/* Right Column: Dynamic Tool Executor + Result Viewer */}
-            <div className="pi-neon-card rounded-xl p-5 lg:col-span-6 space-y-4">
+            {/* Right Column: Prompt-First Graphical MCP Studio + Result Viewer */}
+            <div className="pi-neon-card rounded-xl p-5 lg:col-span-7 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Terminal className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
-                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white truncate">
-                    {selectedMcpTool ? `Herramienta: ${selectedMcpTool.name}` : 'Ejecutor de Herramientas MCP'}
-                  </h2>
+                  {selectedMcpEndpointMeta ? (
+                    renderMcpEndpointIcon(selectedMcpEndpointMeta.kind)
+                  ) : (
+                    <Sparkles className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white truncate">
+                      {selectedMcpEndpointMeta
+                        ? selectedMcpEndpointMeta.displayTitle
+                        : 'Estudio Gráfico MCP'}
+                    </h2>
+                    {selectedMcpTool && (
+                      <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        {selectedMcpEndpointMeta?.badgeLabel} · {selectedMcpTool.name}
+                      </p>
+                    )}
+                  </div>
                 </div>
                 {selectedMcpTool && (
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -4186,6 +4594,25 @@ export function MediaStudioView({
                     </button>
                     <button
                       type="button"
+                      onClick={() => setMcpShowTechPanel((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
+                    >
+                      <SlidersHorizontal className="h-3 w-3" />
+                      <span>{mcpShowTechPanel ? 'Vista Simple' : 'Ajustes técnicos / JSON'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {selectedMcpTool && selectedMcpEndpointMeta ? (
+                mcpShowTechPanel ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Modo técnico avanzado (campos individuales del esquema o JSON manual)
+                    </span>
+                    <button
+                      type="button"
                       onClick={() => {
                         if (!mcpRawJsonMode) {
                           setMcpRawArgsText(JSON.stringify(mcpToolArgs, null, 2));
@@ -4201,19 +4628,9 @@ export function MediaStudioView({
                       }}
                       className="rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
                     >
-                      {mcpRawJsonMode ? 'Modo Formulario' : 'Modo JSON'}
+                      {mcpRawJsonMode ? 'Modo Campos' : 'Modo JSON'}
                     </button>
                   </div>
-                )}
-              </div>
-
-              {selectedMcpTool ? (
-                <div className="space-y-4">
-                  {selectedMcpTool.description && (
-                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      {mcpTr(selectedMcpTool.description)}
-                    </p>
-                  )}
 
                   {mcpRawJsonMode ? (
                     <div className="space-y-1">
@@ -4231,7 +4648,7 @@ export function MediaStudioView({
                     <div className="space-y-3">
                       {Object.entries(selectedMcpTool.inputSchema?.properties || {}).length === 0 ? (
                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Esta herramienta no requiere argumentos de entrada.
+                          Este endpoint no requiere argumentos de entrada.
                         </p>
                       ) : (
                         Object.entries(selectedMcpTool.inputSchema?.properties || {}).map(
@@ -4389,19 +4806,179 @@ export function MediaStudioView({
                     ) : (
                       <>
                         <Play className="h-3.5 w-3.5" />
-                        <span>Ejecutar Herramienta MCP ({selectedMcpTool.name})</span>
+                        <span>Ejecutar Endpoint ({selectedMcpTool.name})</span>
                       </>
                     )}
                   </button>
                 </div>
+                ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const autoArgs = buildMcpArgsFromPromptStudio({
+                      tool: selectedMcpTool,
+                      prompt,
+                      negativePrompt,
+                      aspectRatio,
+                      durationSec,
+                      referenceImageUrl,
+                      baseArgs: mcpToolArgs,
+                    });
+                    void handleCallMcpTool(autoArgs);
+                  }}
+                  className="space-y-4"
+                >
+                  {selectedMcpTool.description && (
+                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                      {mcpTr(selectedMcpTool.description)}
+                    </p>
+                  )}
+
+                  {selectedMcpEndpointMeta.supportsPrompt ? (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="mcp-simple-prompt-input"
+                        className="block text-xs font-medium text-slate-700 dark:text-slate-200"
+                      >
+                        Describe lo que quieres crear o consultar
+                      </label>
+                      <textarea
+                        id="mcp-simple-prompt-input"
+                        rows={4}
+                        value={prompt}
+                        onChange={(e) => setPrompt(e.target.value)}
+                        placeholder={
+                          selectedMcpEndpointMeta.kind === 'video'
+                            ? 'Ej: Toma cinematográfica en 4K de un atardecer sobre el mar, cámara suave...'
+                            : selectedMcpEndpointMeta.kind === 'search'
+                              ? 'Escribe lo que deseas buscar o consultar...'
+                              : 'Escribe directamente lo que deseas generar (sin JSON ni códigos)...'
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
+                      Este endpoint funciona directamente con un clic, sin necesidad de escribir parámetros manuales.
+                    </div>
+                  )}
+
+                  {(selectedMcpEndpointMeta.supportsAspectRatio ||
+                    selectedMcpEndpointMeta.supportsDuration ||
+                    selectedMcpEndpointMeta.supportsNegativePrompt ||
+                    selectedMcpEndpointMeta.supportsReferenceImage) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {selectedMcpEndpointMeta.supportsAspectRatio && (
+                        <label className="block space-y-1">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            Proporción / Tamaño
+                          </span>
+                          <select
+                            value={aspectRatio}
+                            onChange={(e) => setAspectRatio(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            {selectedMcpEndpointMeta.aspectRatioOptions.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+
+                      {selectedMcpEndpointMeta.supportsDuration && (
+                        <label className="block space-y-1">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            Duración (segundos)
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={60}
+                            value={durationSec}
+                            onChange={(e) => setDurationSec(Number(e.target.value) || 5)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                        </label>
+                      )}
+
+                      {selectedMcpEndpointMeta.supportsNegativePrompt && (
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            Qué evitar (opcional)
+                          </span>
+                          <input
+                            type="text"
+                            value={negativePrompt}
+                            onChange={(e) => setNegativePrompt(e.target.value)}
+                            placeholder="Ej: borroso, texto, baja calidad..."
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                        </label>
+                      )}
+
+                      {selectedMcpEndpointMeta.supportsReferenceImage && (
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            Imagen base / referencia (URL opcional)
+                          </span>
+                          <input
+                            type="text"
+                            value={referenceImageUrl}
+                            onChange={(e) => setReferenceImageUrl(e.target.value)}
+                            placeholder="https://... o vacío"
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={mcpAutoAddToGallery}
+                      onChange={(e) => setMcpAutoAddToGallery(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-blue-600"
+                    />
+                    <span>Guardar automáticamente imágenes/videos devueltos en la Galería de Sesión</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={
+                      mcpCalling ||
+                      (selectedMcpEndpointMeta.supportsPrompt && !prompt.trim())
+                    }
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500"
+                  >
+                    {mcpCalling ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Generando con {selectedMcpEndpointMeta.displayTitle}...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>
+                          {selectedMcpEndpointMeta.isMediaGenerator
+                            ? `Generar ${selectedMcpEndpointMeta.badgeLabel} con MCP`
+                            : `Enviar a ${selectedMcpEndpointMeta.displayTitle}`}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </form>
+                )
               ) : (
                 <div className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700">
                   <Plug className="h-8 w-8 text-slate-400 dark:text-slate-500 mb-2" />
                   <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                    Conecta un servidor MCP para ver sus herramientas
+                    Conecta un servidor MCP para usar su Estudio Gráfico
                   </p>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm">
-                    Elige Hugging Face MCP, un servidor local (ComfyUI/FFmpeg/Docker MCP) o cualquier URL MCP remota en el panel izquierdo y pulsa Conectar e Inspeccionar.
+                    Elige un servidor guardado, Hugging Face MCP, Google Flow o tu servidor local en el panel izquierdo y pulsa Conectar e Inspeccionar.
                   </p>
                 </div>
               )}
@@ -4592,7 +5169,7 @@ export function MediaStudioView({
                       );
                     };
 
-                    return (
+                    const responseBlock = (
                       <div className="space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
@@ -4650,6 +5227,19 @@ export function MediaStudioView({
                         </pre>
                       </div>
                     );
+
+                    if (mcpCallResult.assets.length > 0) {
+                      return (
+                        <details className="rounded-lg border border-slate-200/80 bg-slate-50/50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/50">
+                          <summary className="cursor-pointer text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                            Ver respuesta técnica y metadatos del servidor MCP
+                          </summary>
+                          <div className="pt-2">{responseBlock}</div>
+                        </details>
+                      );
+                    }
+
+                    return responseBlock;
                   })()}
                 </div>
               )}

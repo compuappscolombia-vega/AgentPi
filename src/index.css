@@ -767,9 +767,7 @@ html[data-theme="emerald-glass"] button[class*="border-slate-200"][class*="px-"]
 }
 
 .pi-gear-btn-active {
-  box-shadow:
-    0 0 16px -1px var(--pi-neon-glow-1),
-    0 0 8px 0 var(--pi-neon-glow-2);
+  filter: drop-shadow(0 0 8px var(--pi-neon-glow-1));
 }
 
 @keyframes pi-neon-flow {
@@ -845,110 +843,109 @@ select option:hover {
 }
 
 /* ============================================================================
-   Living Pulsing ("Palpitación") Neon Gradient Border System — All Borders & Themes
+   Subtle Hairline + Diffused Outward Breathing Neon Halo Border System
+   (Preserves exact dimensions, padding, and theme color palettes)
    ============================================================================ */
+:root {
+  --pi-hairline-edge: color-mix(in srgb, var(--pi-neon-1) 24%, rgba(71, 85, 105, 0.24));
+  --pi-hairline-inner: rgba(255, 255, 255, 0.55);
+}
+
+.dark {
+  --pi-hairline-edge: color-mix(in srgb, var(--pi-neon-1) 22%, rgba(255, 255, 255, 0.14));
+  --pi-hairline-inner: rgba(255, 255, 255, 0.08);
+}
+
 @keyframes pi-neon-palpitate {
   0%, 100% {
-    background-position: 0% 50%;
     box-shadow:
-      0 0 10px -4px var(--pi-neon-glow-1),
-      0 0 4px -2px var(--pi-neon-glow-2);
+      0 0 12px -2px color-mix(in srgb, var(--pi-neon-glow-1) 62%, transparent),
+      0 0 24px -8px color-mix(in srgb, var(--pi-neon-glow-2) 55%, transparent),
+      inset 0 1px 0 0 var(--pi-hairline-inner);
   }
   50% {
-    background-position: 100% 50%;
     box-shadow:
-      0 0 28px 0px var(--pi-neon-glow-1),
-      0 0 16px -1px var(--pi-neon-glow-2);
+      0 0 20px 1px color-mix(in srgb, var(--pi-neon-glow-1) 92%, transparent),
+      0 0 38px -4px color-mix(in srgb, var(--pi-neon-glow-2) 78%, transparent),
+      inset 0 1px 0 0 var(--pi-hairline-inner);
   }
 }
 
 @keyframes pi-neon-palpitate-soft {
   0%, 100% {
-    background-position: 0% 50%;
     box-shadow:
-      0 0 7px -4px var(--pi-neon-glow-1),
-      inset 0 0 0 0 transparent;
+      0 0 8px -3px color-mix(in srgb, var(--pi-neon-glow-1) 46%, transparent),
+      0 0 16px -8px color-mix(in srgb, var(--pi-neon-glow-2) 42%, transparent),
+      inset 0 1px 0 0 var(--pi-hairline-inner);
   }
   50% {
-    background-position: 100% 50%;
     box-shadow:
-      0 0 20px -1px var(--pi-neon-glow-1),
-      0 0 10px -2px var(--pi-neon-glow-2);
+      0 0 15px 0px color-mix(in srgb, var(--pi-neon-glow-1) 76%, transparent),
+      0 0 28px -6px color-mix(in srgb, var(--pi-neon-glow-2) 64%, transparent),
+      inset 0 1px 0 0 var(--pi-hairline-inner);
   }
 }
 
 @keyframes pi-neon-seam-palpitate {
   0%, 100% {
-    box-shadow: 0 0 6px -3px var(--pi-neon-glow-2);
+    box-shadow: 0 0 10px -4px color-mix(in srgb, var(--pi-neon-glow-2) 52%, transparent);
   }
   50% {
-    box-shadow: 0 0 18px -1px var(--pi-neon-glow-1);
+    box-shadow: 0 0 18px -2px color-mix(in srgb, var(--pi-neon-glow-1) 74%, transparent);
   }
 }
 
 @keyframes pi-shell-breathe {
   0%, 100% {
     box-shadow:
-      inset 0 0 0 1.5px color-mix(in srgb, var(--pi-neon-1) 68%, transparent),
-      inset 0 0 16px -6px var(--pi-neon-glow-2);
+      inset 0 0 0 1px var(--pi-hairline-edge),
+      inset 0 0 18px -6px color-mix(in srgb, var(--pi-neon-glow-2) 60%, transparent);
   }
   50% {
     box-shadow:
-      inset 0 0 0 2px color-mix(in srgb, var(--pi-neon-2) 92%, transparent),
-      inset 0 0 34px -4px var(--pi-neon-glow-1);
+      inset 0 0 0 1px color-mix(in srgb, var(--pi-neon-1) 36%, var(--pi-hairline-edge)),
+      inset 0 0 30px -4px color-mix(in srgb, var(--pi-neon-glow-1) 82%, transparent);
   }
 }
 
-/* App Shell Breathing Neon Frame */
+/* App Shell Subtle Breathing Halo Frame */
 .pi-app-shell {
   position: relative;
-  animation: pi-shell-breathe 3.1s ease-in-out infinite;
+  animation: pi-shell-breathe 3.4s ease-in-out infinite;
 }
 
 .pi-neon-card {
-  border: 1.5px solid transparent !important;
-  background-image:
-    var(--pi-card-grad, linear-gradient(var(--pi-card-bg), var(--pi-card-bg))),
-    var(--pi-neon-grad);
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-  background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate 2.9s ease-in-out infinite;
+  border: 1px solid var(--pi-hairline-edge) !important;
+  background-color: var(--pi-card-bg);
+  background-image: var(--pi-card-grad, linear-gradient(var(--pi-card-bg), var(--pi-card-bg)));
+  animation: pi-neon-palpitate 3.1s ease-in-out infinite;
 }
 
 .pi-neon-surface {
-  border: 1.5px solid transparent !important;
-  background-image:
-    var(--pi-canvas-grad, linear-gradient(var(--pi-surface-bg), var(--pi-surface-bg))),
-    var(--pi-neon-grad);
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-  background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate 3.2s ease-in-out infinite;
+  border: 1px solid var(--pi-hairline-edge) !important;
+  background-color: var(--pi-surface-bg);
+  background-image: var(--pi-canvas-grad, linear-gradient(var(--pi-surface-bg), var(--pi-surface-bg)));
+  animation: pi-neon-palpitate 3.4s ease-in-out infinite;
 }
 
 .pi-neon-subtle {
-  border: 1.25px solid transparent !important;
-  background-image:
-    linear-gradient(var(--pi-subtle-bg), var(--pi-subtle-bg)),
-    var(--pi-neon-grad);
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-  background-size: 100% 100%, 240% 240%;
-  animation: pi-neon-palpitate-soft 3.1s ease-in-out infinite;
+  border: 1px solid var(--pi-hairline-edge) !important;
+  background-color: var(--pi-subtle-bg);
+  background-image: none;
+  animation: pi-neon-palpitate-soft 3.2s ease-in-out infinite;
 }
 
 /* Emphasized Living Neon Footer */
 .pi-neon-footer {
   position: relative;
-  border-top: 2px solid transparent;
-  border-image-source: var(--pi-neon-grad);
-  border-image-slice: 1;
+  border-top: 1px solid color-mix(in srgb, var(--pi-neon-1) 32%, var(--pi-hairline-edge));
+  background-color: var(--pi-card-bg);
   background-image: var(--pi-card-grad);
   box-shadow:
-    0 -6px 24px -6px var(--pi-neon-glow-1),
-    inset 0 1px 0 0 color-mix(in srgb, var(--pi-neon-1) 45%, transparent);
-  animation: pi-neon-seam-palpitate 2.8s ease-in-out infinite;
+    0 -4px 18px -4px color-mix(in srgb, var(--pi-neon-glow-1) 72%, transparent),
+    0 -10px 28px -8px color-mix(in srgb, var(--pi-neon-glow-2) 55%, transparent),
+    inset 0 1px 0 0 var(--pi-hairline-inner);
+  animation: pi-neon-seam-palpitate 3.0s ease-in-out infinite;
 }
 
 .pi-footer-version {
@@ -964,26 +961,23 @@ select option:hover {
   filter: drop-shadow(0 0 8px var(--pi-neon-glow-1));
 }
 
-/* Form controls (inputs, selects, textareas) carry breathing theme neon gradient borders */
+/* Form controls (inputs, selects, textareas) carry crisp hairline edge + soft diffused halo */
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
 select,
 textarea {
-  border: 1.5px solid transparent;
-  background-image:
-    linear-gradient(var(--pi-field-bg), var(--pi-field-bg)),
-    var(--pi-neon-grad);
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-  background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate-soft 3.2s ease-in-out infinite;
+  border: 1px solid var(--pi-hairline-edge);
+  background-color: var(--pi-field-bg);
+  background-image: none;
+  animation: pi-neon-palpitate-soft 3.4s ease-in-out infinite;
 }
 
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
 select:focus,
 textarea:focus {
+  border-color: color-mix(in srgb, var(--pi-neon-1) 52%, var(--pi-hairline-edge));
   box-shadow:
-    0 0 24px 0px var(--pi-neon-glow-1),
-    0 0 12px 0px var(--pi-neon-glow-2);
+    0 0 18px 0px var(--pi-neon-glow-1),
+    0 0 8px 0px var(--pi-neon-glow-2);
 }
 
 /* Straight structural borders & dividers across header, sidebars, panels & sections */
@@ -993,16 +987,15 @@ textarea:focus {
 :where(header, nav, aside, section, div, footer, hr, li):not([class*="rounded-"])[class*="border-r"],
 hr,
 .divide-y > :not(:first-child) {
-  border-image-source: var(--pi-neon-grad);
-  border-image-slice: 1;
+  border-color: var(--pi-hairline-edge);
 }
 
 :where(header, aside, footer):is([class*="border-b"], [class*="border-t"], [class*="border-l"], [class*="border-r"]),
 div:not([class*="rounded-"]):is([class*="border-l"], [class*="border-r"], [class*="border-t"], [class*="border-b"]) {
-  animation: pi-neon-seam-palpitate 3.0s ease-in-out infinite;
+  animation: pi-neon-seam-palpitate 3.2s ease-in-out infinite;
 }
 
-/* Neutral rounded cards, panels, lists, modals & outlined buttons (works across all backgrounds & opacities) */
+/* Neutral rounded cards, panels, lists, modals & outlined buttons — subtle 1px edge + soft outward glow */
 :where(div, section, article, ul, button, a, label)[class*="rounded-"]:is(
   [class*="border-slate-"],
   [class*="border-gray-"],
@@ -1018,37 +1011,28 @@ div:not([class*="rounded-"]):is([class*="border-l"], [class*="border-r"], [class
   [class*="bg-slate-900"],
   [class*="bg-slate-950"]
 ):not([class*="border-dashed"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-amber-"]):not([class*="bg-red-"]):not([class*="bg-cyan-"]):not(:hover) {
-  border-color: transparent;
-  background-image:
-    var(--pi-card-grad, linear-gradient(var(--pi-card-bg), var(--pi-card-bg))),
-    var(--pi-neon-grad);
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-  background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate-soft 3.1s ease-in-out infinite;
+  border-color: var(--pi-hairline-edge);
+  background-image: var(--pi-card-grad, linear-gradient(var(--pi-card-bg), var(--pi-card-bg)));
+  animation: pi-neon-palpitate-soft 3.3s ease-in-out infinite;
 }
 
-/* Dark terminal / JSON pre viewers keep dark inner ground + neon gradient border */
+/* Dark terminal / JSON pre viewers keep dark inner ground + subtle hairline + soft glow */
 pre[class*="rounded-"].bg-slate-900,
 pre[class*="rounded-"].bg-slate-950,
 pre[class*="rounded-"].bg-slate-100 {
-  border: 1.5px solid transparent;
-  background-image:
-    linear-gradient(var(--pi-field-bg), var(--pi-field-bg)),
-    var(--pi-neon-grad);
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-  background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate-soft 3.4s ease-in-out infinite;
+  border: 1px solid var(--pi-hairline-edge);
+  background-color: var(--pi-field-bg);
+  background-image: none;
+  animation: pi-neon-palpitate-soft 3.5s ease-in-out infinite;
 }
 
-/* Dashed dropzones / empty states inherit living theme neon color */
+/* Dashed dropzones / empty states inherit living subtle neon edge */
 [class*="border-dashed"] {
-  border-color: color-mix(in srgb, var(--pi-neon-1) 68%, transparent);
-  animation: pi-neon-seam-palpitate 3.2s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--pi-neon-1) 36%, var(--pi-hairline-edge));
+  animation: pi-neon-seam-palpitate 3.3s ease-in-out infinite;
 }
 
-/* Highlighted / active selection cards preserve tinted interior + glowing pulsing neon edge */
+/* Highlighted / active selection cards preserve tinted interior + stronger outward neon halo */
 :where(div, section, article, button)[class*="rounded-"]:is(
   [class*="border-blue-"],
   [class*="border-cyan-"],
@@ -1059,14 +1043,10 @@ pre[class*="rounded-"].bg-slate-100 {
   [class*="bg-emerald-50"],
   [class*="bg-emerald-950"]
 ):not([class*="bg-blue-600"]):not([class*="bg-emerald-600"]):not(:hover) {
-  border-color: transparent;
-  background-image:
-    linear-gradient(var(--pi-active-tint), var(--pi-active-tint)),
-    var(--pi-neon-grad);
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-  background-size: 100% 100%, 260% 260%;
-  animation: pi-neon-palpitate 2.8s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--pi-neon-1) 46%, var(--pi-hairline-edge));
+  background-color: var(--pi-active-tint);
+  background-image: none;
+  animation: pi-neon-palpitate 2.9s ease-in-out infinite;
 }
 
 /* Playback waveform fallback cadence */

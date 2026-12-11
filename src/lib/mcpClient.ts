@@ -737,3 +737,332 @@ export function formatMcpResponseOutputs(outputs: string[]): {
   };
 }
 
+export type McpEndpointMediaKind =
+  | 'image'
+  | 'video'
+  | 'sticker'
+  | 'gif'
+  | 'audio'
+  | 'search'
+  | 'utility';
+
+export interface McpGraphicalEndpointMeta {
+  tool: McpToolDefinition;
+  kind: McpEndpointMediaKind;
+  isMediaGenerator: boolean;
+  displayTitle: string;
+  badgeLabel: string;
+  summary: string;
+  supportsPrompt: boolean;
+  supportsNegativePrompt: boolean;
+  supportsAspectRatio: boolean;
+  aspectRatioOptions: string[];
+  supportsDuration: boolean;
+  supportsReferenceImage: boolean;
+  promptFieldKey?: string;
+  negativePromptFieldKey?: string;
+  aspectRatioFieldKey?: string;
+  widthFieldKey?: string;
+  heightFieldKey?: string;
+  durationFieldKey?: string;
+  referenceImageFieldKey?: string;
+  paramCount: number;
+}
+
+const FRIENDLY_MCP_TOOL_TITLES: Array<[RegExp, string]> = [
+  [/^(?:t2v|text[_-]?to[_-]?video|generate[_-]?video|create[_-]?video|make[_-]?video)$/i, 'Texto a Video'],
+  [/^(?:i2v|img2vid|image[_-]?to[_-]?video)$/i, 'Imagen a Video'],
+  [/^(?:t2i|text[_-]?to[_-]?image|generate[_-]?image|create[_-]?image|make[_-]?image|draw|paint)$/i, 'Texto a Imagen'],
+  [/^(?:i2i|img2img|image[_-]?to[_-]?image|edit[_-]?image)$/i, 'Editar / Transformar Imagen'],
+  [/whoami/i, 'Estado de Cuenta / Sesión'],
+  [/space[_-]?search|search[_-]?spaces/i, 'Buscar Spaces Multimedia'],
+  [/model[_-]?search|list[_-]?models|get[_-]?models/i, 'Explorar Modelos'],
+  [/sticker/i, 'Generar Sticker'],
+  [/\bgif\b/i, 'Generar GIF Animado'],
+];
+
+function formatMcpFriendlyName(tool: McpToolDefinition): string {
+  if (tool.title?.trim()) return tool.title.trim();
+  const clean = tool.name.trim();
+  for (const [pattern, label] of FRIENDLY_MCP_TOOL_TITLES) {
+    if (pattern.test(clean)) return label;
+  }
+  return clean
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEndpointMeta {
+  const props = tool.inputSchema?.properties || {};
+  const entries = Object.entries(props);
+  const haystack = `${tool.name} ${tool.title || ''} ${tool.description || ''}`.toLowerCase();
+
+  let promptFieldKey: string | undefined;
+  let negativePromptFieldKey: string | undefined;
+  let aspectRatioFieldKey: string | undefined;
+  let widthFieldKey: string | undefined;
+  let heightFieldKey: string | undefined;
+  let durationFieldKey: string | undefined;
+  let referenceImageFieldKey: string | undefined;
+
+  for (const [key, prop] of entries) {
+    const k = `${key} ${prop.description || ''}`.toLowerCase();
+    const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
+
+    if (!negativePromptFieldKey && /negative|avoid|exclude|neg_prompt/i.test(key)) {
+      negativePromptFieldKey = key;
+      continue;
+    }
+    if (
+      !promptFieldKey &&
+      (pType === 'string' || !prop.type) &&
+      /^(?:prompt|text|query|description|input|instruction|script|caption|message|topic|subject|scene)$/i.test(
+        key,
+      )
+    ) {
+      promptFieldKey = key;
+      continue;
+    }
+    if (
+      !promptFieldKey &&
+      (pType === 'string' || !prop.type) &&
+      /(?:prompt|text_input|search_query|user_prompt)/i.test(key)
+    ) {
+      promptFieldKey = key;
+      continue;
+    }
+    if (!aspectRatioFieldKey && /(?:aspect_ratio|aspect|ratio|\bsize\b|resolution|dimensions)/i.test(key)) {
+      aspectRatioFieldKey = key;
+      continue;
+    }
+    if (!widthFieldKey && /^width$/i.test(key)) {
+      widthFieldKey = key;
+      continue;
+    }
+    if (!heightFieldKey && /^height$/i.test(key)) {
+      heightFieldKey = key;
+      continue;
+    }
+    if (!durationFieldKey && /(?:duration|seconds|secs|length|clip_len)/i.test(key)) {
+      durationFieldKey = key;
+      continue;
+    }
+    if (
+      !referenceImageFieldKey &&
+      /(?:image_url|input_image|init_image|start_image|reference_image|source_image|^image$|^img$)/i.test(
+        key,
+      )
+    ) {
+      referenceImageFieldKey = key;
+      continue;
+    }
+    void k;
+  }
+
+  // Fallback prompt field: first required string parameter without enum
+  if (!promptFieldKey) {
+    const required = tool.inputSchema?.required || [];
+    const fallbackReq = entries.find(([key, prop]) => {
+      const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
+      return required.includes(key) && pType === 'string' && !Array.isArray(prop.enum);
+    });
+    if (fallbackReq) {
+      promptFieldKey = fallbackReq[0];
+    } else {
+      const firstStr = entries.find(([, prop]) => {
+        const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
+        return pType === 'string' && !Array.isArray(prop.enum);
+      });
+      if (firstStr) promptFieldKey = firstStr[0];
+    }
+  }
+
+  let kind: McpEndpointMediaKind = 'utility';
+  if (/sticker|die.?cut|cutout/i.test(haystack)) {
+    kind = 'sticker';
+  } else if (/\bgif\b|animated.?gif/i.test(haystack)) {
+    kind = 'gif';
+  } else if (
+    /(?:video|veo|sora|kling|runway|luma|wan|animate|movie|clip|t2v|i2v|mp4)/i.test(haystack)
+  ) {
+    kind = 'video';
+  } else if (
+    /(?:audio|speech|tts|music|voice|sound|song|narration)/i.test(haystack) &&
+    !/generate_audio|supports_audio/.test(haystack)
+  ) {
+    kind = 'audio';
+  } else if (
+    /(?:image|img|photo|flux|imagen|nano.?banana|draw|paint|render|picture|sdxl|dalle|t2i|i2i|art|portrait|illustration)/i.test(
+      haystack,
+    )
+  ) {
+    kind = 'image';
+  } else if (/(?:search|find|list|whoami|info|status|health|auth|get_|fetch|lookup)/i.test(haystack)) {
+    kind = 'search';
+  } else if (promptFieldKey) {
+    kind = 'image';
+  }
+
+  const badgeMap: Record<McpEndpointMediaKind, string> = {
+    image: 'Imagen',
+    video: 'Video',
+    sticker: 'Sticker',
+    gif: 'GIF',
+    audio: 'Audio',
+    search: 'Consulta',
+    utility: 'Endpoint',
+  };
+
+  let aspectRatioOptions = ['1:1', '16:9', '9:16', '4:3', '3:4'];
+  if (aspectRatioFieldKey && Array.isArray(props[aspectRatioFieldKey]?.enum)) {
+    const enums = (props[aspectRatioFieldKey]?.enum || []).map((v) => String(v));
+    if (enums.length > 0) aspectRatioOptions = enums;
+  }
+
+  const isMediaGenerator =
+    kind === 'image' || kind === 'video' || kind === 'sticker' || kind === 'gif' || kind === 'audio';
+
+  return {
+    tool,
+    kind,
+    isMediaGenerator,
+    displayTitle: formatMcpFriendlyName(tool),
+    badgeLabel: badgeMap[kind],
+    summary: tool.description?.trim() || '',
+    supportsPrompt: Boolean(promptFieldKey),
+    supportsNegativePrompt: Boolean(negativePromptFieldKey),
+    supportsAspectRatio: Boolean(aspectRatioFieldKey || (widthFieldKey && heightFieldKey)),
+    aspectRatioOptions,
+    supportsDuration: Boolean(durationFieldKey),
+    supportsReferenceImage: Boolean(referenceImageFieldKey),
+    promptFieldKey,
+    negativePromptFieldKey,
+    aspectRatioFieldKey,
+    widthFieldKey,
+    heightFieldKey,
+    durationFieldKey,
+    referenceImageFieldKey,
+    paramCount: entries.length,
+  };
+}
+
+export function sortMcpToolsForStudio(tools: McpToolDefinition[]): McpGraphicalEndpointMeta[] {
+  const rank: Record<McpEndpointMediaKind, number> = {
+    image: 0,
+    video: 1,
+    sticker: 2,
+    gif: 3,
+    audio: 4,
+    search: 5,
+    utility: 6,
+  };
+  return tools
+    .map(classifyMcpToolEndpoint)
+    .sort((a, b) => {
+      const diff = rank[a.kind] - rank[b.kind];
+      if (diff !== 0) return diff;
+      return a.displayTitle.localeCompare(b.displayTitle);
+    });
+}
+
+function ratioToDimensions(ratio: string): { width: number; height: number } {
+  switch (ratio) {
+    case '16:9':
+      return { width: 1344, height: 768 };
+    case '9:16':
+      return { width: 768, height: 1344 };
+    case '4:3':
+      return { width: 1152, height: 896 };
+    case '3:4':
+      return { width: 896, height: 1152 };
+    default:
+      return { width: 1024, height: 1024 };
+  }
+}
+
+export function buildMcpArgsFromPromptStudio(params: {
+  tool: McpToolDefinition;
+  prompt: string;
+  negativePrompt?: string;
+  aspectRatio?: string;
+  durationSec?: number;
+  referenceImageUrl?: string;
+  baseArgs?: Record<string, unknown>;
+}): Record<string, unknown> {
+  const { tool, prompt, negativePrompt, aspectRatio, durationSec, referenceImageUrl, baseArgs } =
+    params;
+  const meta = classifyMcpToolEndpoint(tool);
+  const props = tool.inputSchema?.properties || {};
+  const defaults = buildDefaultArgsFromToolSchema(tool);
+  const merged: Record<string, unknown> = { ...defaults, ...(baseArgs || {}) };
+
+  const cleanPrompt = prompt.trim();
+  if (meta.promptFieldKey && cleanPrompt) {
+    merged[meta.promptFieldKey] = cleanPrompt;
+  }
+
+  if (meta.negativePromptFieldKey && negativePrompt?.trim()) {
+    merged[meta.negativePromptFieldKey] = negativePrompt.trim();
+  }
+
+  if (aspectRatio && aspectRatio !== 'auto') {
+    const dims = ratioToDimensions(aspectRatio);
+    if (meta.aspectRatioFieldKey) {
+      const prop = props[meta.aspectRatioFieldKey];
+      const expectsPixelSize =
+        /size|dimension/i.test(meta.aspectRatioFieldKey) ||
+        (Array.isArray(prop?.enum) && prop.enum.some((v) => /^\d+x\d+$/i.test(String(v))));
+      if (expectsPixelSize) {
+        const targetStr = `${dims.width}x${dims.height}`;
+        if (Array.isArray(prop?.enum) && prop.enum.length > 0) {
+          const enumStrs = prop.enum.map(String);
+          merged[meta.aspectRatioFieldKey] = enumStrs.includes(targetStr)
+            ? targetStr
+            : aspectRatio === '16:9'
+              ? enumStrs.find((s) => {
+                  const [w, h] = s.split('x').map(Number);
+                  return w > h;
+                }) || enumStrs[0]
+              : aspectRatio === '9:16'
+                ? enumStrs.find((s) => {
+                    const [w, h] = s.split('x').map(Number);
+                    return h > w;
+                  }) || enumStrs[0]
+                : enumStrs[0];
+        } else {
+          merged[meta.aspectRatioFieldKey] = targetStr;
+        }
+      } else if (Array.isArray(prop?.enum) && prop.enum.length > 0) {
+        const enumStrs = prop.enum.map(String);
+        merged[meta.aspectRatioFieldKey] = enumStrs.includes(aspectRatio)
+          ? aspectRatio
+          : enumStrs[0];
+      } else {
+        merged[meta.aspectRatioFieldKey] = aspectRatio;
+      }
+    }
+    if (meta.widthFieldKey) merged[meta.widthFieldKey] = dims.width;
+    if (meta.heightFieldKey) merged[meta.heightFieldKey] = dims.height;
+  }
+
+  if (meta.durationFieldKey && typeof durationSec === 'number' && Number.isFinite(durationSec)) {
+    const prop = props[meta.durationFieldKey];
+    let val = durationSec;
+    if (typeof prop?.minimum === 'number') val = Math.max(prop.minimum, val);
+    if (typeof prop?.maximum === 'number') val = Math.min(prop.maximum, val);
+    merged[meta.durationFieldKey] = val;
+  }
+
+  if (meta.referenceImageFieldKey && referenceImageUrl?.trim()) {
+    merged[meta.referenceImageFieldKey] = referenceImageUrl.trim();
+  }
+
+  // Omit blank optional values that are not required
+  const requiredSet = new Set(tool.inputSchema?.required || []);
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(merged)) {
+    if ((v === '' || v === null) && !requiredSet.has(k)) continue;
+    cleaned[k] = v;
+  }
+  return cleaned;
+}

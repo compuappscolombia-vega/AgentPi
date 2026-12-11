@@ -101,10 +101,11 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Hyper-Realistic 3D Platinum Gear Control Panel button */}
+        {/* Zone 3: Frameless Hyper-Realistic 3D Platinum Gear Control Panel button */}
         <div className="flex items-center shrink-0">
           <button
             type="button"
+            data-no-neon-hover="true"
             onClick={onToggleControlPanel}
             aria-pressed={controlPanelOpen}
             aria-label={
@@ -117,17 +118,14 @@ export function TopBar({
                 ? 'Cerrar Panel de Control'
                 : 'Abrir Panel de Control'
             }
-            className={`group pi-neon-subtle inline-flex items-center gap-2 rounded-xl px-2 py-1 transition-all duration-150 hover:scale-[1.03] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+            className={`group inline-flex items-center justify-center rounded-full bg-transparent border-0 p-1 transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
               controlPanelOpen ? 'pi-gear-btn-active' : ''
             }`}
           >
             <ControlPanelLogo3D
               active={controlPanelOpen}
-              className="h-9 w-9 sm:h-10 sm:w-10 shrink-0"
+              className="h-7 w-7 shrink-0"
             />
-            <span className="hidden xl:inline pr-1 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-              Panel
-            </span>
           </button>
         </div>
       </div>

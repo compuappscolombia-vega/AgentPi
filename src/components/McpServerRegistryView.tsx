@@ -763,7 +763,7 @@ export function McpServerRegistryView({
               <ul className="space-y-1 list-disc list-inside text-[11px] text-slate-600 dark:text-slate-300">
                 <li>Pulsa <strong>Probar conexión</strong> abajo para verificar que PiAgent lista todas las herramientas de Google Flow.</li>
                 <li>Pulsa <strong>Guardar servidor MCP</strong> para guardarlo privado en tu cuenta (no aparece en otros usuarios).</li>
-                <li>Pulsa <strong>Abrir en Ejecutor</strong> para usar formularios en español y copiar o descargar cualquier salida en <code className="font-mono">.json</code>.</li>
+                <li>Pulsa <strong>Abrir en Estudio MCP</strong> para elegir el endpoint gráficamente, escribir lo que quieres generar y enviarlo sin editar JSON.</li>
               </ul>
             </div>
           </div>
@@ -1310,7 +1310,7 @@ export function McpServerRegistryView({
                       className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
                     >
                       <Play className="h-3 w-3" />
-                      <span>Abrir ejecutor</span>
+                      <span>Abrir en Estudio MCP</span>
                     </button>
                   </div>
 
