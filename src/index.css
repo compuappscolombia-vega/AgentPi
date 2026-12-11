@@ -1214,3 +1214,48 @@ pre[class*="rounded-"].bg-slate-100 {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ============================================================================
+   Modo Fluido / Bajos Recursos: desactiva animaciones, neón, sombras y blur
+   ============================================================================ */
+html[data-low-graphics="true"] *,
+html[data-low-graphics="true"] *::before,
+html[data-low-graphics="true"] *::after {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-low-graphics="true"] .pi-app-shell,
+html[data-low-graphics="true"] .pi-neon-card,
+html[data-low-graphics="true"] .pi-neon-surface,
+html[data-low-graphics="true"] .pi-neon-subtle,
+html[data-low-graphics="true"] .pi-neon-footer,
+html[data-low-graphics="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+html[data-low-graphics="true"] select,
+html[data-low-graphics="true"] textarea {
+  animation: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  filter: none !important;
+}
+
+html[data-low-graphics="true"] .pi-footer-version,
+html[data-low-graphics="true"] .pi-footer-brand {
+  text-shadow: none !important;
+  filter: none !important;
+  color: var(--pi-neon-1) !important;
+  background-image: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+}
+
+html[data-low-graphics="true"] button:not([disabled]):not([data-no-neon-hover="true"]):hover,
+html[data-low-graphics="true"] [role="tab"]:not([disabled]):hover,
+html[data-low-graphics="true"] select:not([disabled]):hover {
+  transform: none !important;
+  box-shadow: none !important;
+  background-image: none !important;
+}
+

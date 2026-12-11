@@ -347,13 +347,18 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
       ttsAbortRef.current = null;
     }
     if (audioElRef.current) {
+      const el = audioElRef.current;
+      audioElRef.current = null;
       try {
-        audioElRef.current.pause();
-        audioElRef.current.src = '';
+        el.onended = null;
+        el.onerror = null;
+        el.onpause = null;
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
       } catch {
         // ignore
       }
-      audioElRef.current = null;
     }
     if (audioObjectUrlRef.current) {
       URL.revokeObjectURL(audioObjectUrlRef.current);
@@ -476,6 +481,23 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
       setSpeakingMessageId(messageId ?? null);
 
       void (async () => {
+        let completedPlayback = false;
+        let browserFallbackStarted = false;
+        const triggerBrowserFallbackOnce = () => {
+          if (completedPlayback || browserFallbackStarted || speechGenIdRef.current !== genId) {
+            return;
+          }
+          browserFallbackStarted = true;
+          cleanupAudioElement();
+          speakWithNaturalBrowserQueue(
+            cleaned,
+            targetLang,
+            genId,
+            messageId,
+            voiceMeta,
+          );
+        };
+
         try {
           const resp = await apiFetch('/api/pi/tts', {
             method: 'POST',
@@ -519,21 +541,16 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
               audioElRef.current = audio;
 
               audio.onended = () => {
-                if (speechGenIdRef.current !== genId) return;
+                if (speechGenIdRef.current !== genId || completedPlayback) return;
+                completedPlayback = true;
+                speechGenIdRef.current += 1;
                 cleanupAudioElement();
                 setIsSpeaking(false);
                 setSpeakingMessageId(null);
               };
               audio.onerror = () => {
-                if (speechGenIdRef.current !== genId) return;
-                cleanupAudioElement();
-                speakWithNaturalBrowserQueue(
-                  cleaned,
-                  targetLang,
-                  genId,
-                  messageId,
-                  voiceMeta,
-                );
+                if (speechGenIdRef.current !== genId || completedPlayback) return;
+                triggerBrowserFallbackOnce();
               };
 
               await audio.play();
@@ -541,20 +558,12 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
             }
           }
         } catch {
-          if (controller.signal.aborted || speechGenIdRef.current !== genId) {
+          if (controller.signal.aborted || completedPlayback || speechGenIdRef.current !== genId) {
             return;
           }
         }
 
-        if (speechGenIdRef.current === genId) {
-          speakWithNaturalBrowserQueue(
-            cleaned,
-            targetLang,
-            genId,
-            messageId,
-            voiceMeta,
-          );
-        }
+        triggerBrowserFallbackOnce();
       })();
     },
     [cleanupAudioElement, language, rate, speakWithNaturalBrowserQueue, stopSpeaking],

@@ -6,6 +6,7 @@ import type { MemoryCategory, MemoryItem } from '../types/pi';
 interface MemoryViewProps {
   memories: MemoryItem[];
   activeRoleTitle: string;
+  lowGraphicsMode?: boolean;
   onAddMemory: (content: string, category: MemoryCategory, importance: number) => void;
   onTogglePin: (id: string) => void;
   onDeleteMemory: (id: string) => void;
@@ -24,6 +25,7 @@ const CATEGORIES: Array<{ id: 'all' | MemoryCategory; label: string }> = [
 export function MemoryView({
   memories,
   activeRoleTitle,
+  lowGraphicsMode = false,
   onAddMemory,
   onTogglePin,
   onDeleteMemory,
@@ -226,6 +228,7 @@ export function MemoryView({
         {(viewMode === 'graph' || viewMode === 'split') && (
           <MemoryNetworkGraph
             memories={filtered}
+            lowGraphicsMode={lowGraphicsMode}
             onTogglePin={onTogglePin}
             onDeleteMemory={onDeleteMemory}
           />

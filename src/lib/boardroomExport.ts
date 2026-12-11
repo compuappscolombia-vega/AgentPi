@@ -405,3 +405,567 @@ export function downloadBoardroomJson(params: {
   );
   return filename;
 }
+
+function normalizeProjectStatus(raw: unknown): BoardroomProjectStatus {
+  const s = String(raw || '').toLowerCase().trim();
+  if (s === 'executed' || s.includes('ejecutad')) return 'executed';
+  if (s === 'planned' || s.includes('por realizar') || s.includes('plan')) return 'planned';
+  return 'active';
+}
+
+function normalizeTaskStatus(raw: unknown): BoardroomTaskStatus {
+  const s = String(raw || '').toLowerCase().trim();
+  if (s === 'delivered' || s.includes('entregad')) return 'delivered';
+  if (s === 'review' || s.includes('revisi')) return 'review';
+  if (s === 'in_progress' || s.includes('progreso') || s.includes('curso')) return 'in_progress';
+  return 'pending';
+}
+
+function matchRoleIdByNameOrId(
+  candidateId: unknown,
+  candidateTitle: unknown,
+  roles: AgentRole[],
+): string {
+  const rawId = typeof candidateId === 'string' ? candidateId.trim() : '';
+  if (rawId && roles.some((r) => r.id === rawId)) return rawId;
+  const rawTitle = typeof candidateTitle === 'string' ? candidateTitle.trim() : '';
+  if (rawTitle) {
+    const cleanTitle = rawTitle.replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
+    const byTitle = roles.find((r) => r.title.trim().toLowerCase() === cleanTitle);
+    if (byTitle) return byTitle.id;
+  }
+  return rawId || roles[0]?.id || 'pi-universal';
+}
+
+function parseFlexibleDate(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Date.parse(raw.trim());
+  if (!Number.isNaN(parsed)) return parsed;
+  // Handle DD/MM/YYYY, HH:mm
+  const m = /(\d{2})\/(\d{2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2}))?/.exec(raw);
+  if (m) {
+    const [, dd, mm, yyyy, hh = '0', min = '0'] = m;
+    const d = new Date(
+      Number(yyyy),
+      Number(mm) - 1,
+      Number(dd),
+      Number(hh),
+      Number(min),
+    );
+    if (!Number.isNaN(d.getTime())) return d.getTime();
+  }
+  return fallback;
+}
+
+function sanitizeImportedProject(
+  raw: Record<string, unknown>,
+  roles: AgentRole[],
+  index: number,
+): BoardroomProject {
+  const now = Date.now();
+  const baseId =
+    typeof raw.id === 'string' && raw.id.trim()
+      ? raw.id.trim()
+      : `br_imp_${now}_${index}_${Math.random().toString(36).slice(2, 6)}`;
+  const name =
+    typeof raw.name === 'string' && raw.name.trim()
+      ? raw.name.trim()
+      : `Proyecto importado ${index + 1}`;
+  const objective = typeof raw.objective === 'string' ? raw.objective : '';
+  const status = normalizeProjectStatus(raw.statusLabel || raw.status);
+  const directorEnabled =
+    typeof raw.directorEnabled === 'boolean' ? raw.directorEnabled : true;
+
+  const participantRoleIds: string[] = [];
+  const rawIds = Array.isArray(raw.participantRoleIds) ? raw.participantRoleIds : [];
+  const rawNames = Array.isArray(raw.participantNames) ? raw.participantNames : [];
+  rawIds.forEach((rid, idx) => {
+    const resolved = matchRoleIdByNameOrId(rid, rawNames[idx], roles);
+    if (resolved && !participantRoleIds.includes(resolved)) {
+      participantRoleIds.push(resolved);
+    }
+  });
+  if (participantRoleIds.length === 0 && rawNames.length > 0) {
+    rawNames.forEach((n) => {
+      const resolved = matchRoleIdByNameOrId(undefined, n, roles);
+      if (resolved && !participantRoleIds.includes(resolved)) {
+        participantRoleIds.push(resolved);
+      }
+    });
+  }
+  if (participantRoleIds.length === 0 && roles[0]) {
+    participantRoleIds.push(roles[0].id);
+  }
+
+  const rawTasks = Array.isArray(raw.tasks) ? raw.tasks : [];
+  const tasks = rawTasks
+    .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+    .map((t, tIdx) => ({
+      id:
+        typeof t.id === 'string' && t.id.trim()
+          ? t.id.trim()
+          : `task_imp_${now}_${tIdx}`,
+      title:
+        typeof t.title === 'string' && t.title.trim()
+          ? t.title.trim()
+          : `Tarea ${tIdx + 1}`,
+      description: typeof t.description === 'string' ? t.description : undefined,
+      assignedRoleId: matchRoleIdByNameOrId(
+        t.assignedRoleId,
+        t.assignedRoleTitle,
+        roles,
+      ),
+      status: normalizeTaskStatus(t.statusLabel || t.status),
+      deliverable:
+        typeof t.deliverable === 'string' && t.deliverable.trim() && t.deliverable.trim() !== '—'
+          ? t.deliverable
+          : undefined,
+      reviewedByDirector: Boolean(t.reviewedByDirector),
+      updatedAt:
+        typeof t.updatedAt === 'number' && Number.isFinite(t.updatedAt)
+          ? t.updatedAt
+          : now,
+    }));
+
+  const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
+  const messages: BoardroomMessage[] = rawMessages
+    .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+    .map((m, mIdx) => {
+      const senderType: BoardroomMessage['senderType'] =
+        m.senderType === 'user' || m.senderType === 'director' || m.senderType === 'role'
+          ? m.senderType
+          : 'role';
+      const senderName =
+        typeof m.senderName === 'string' && m.senderName.trim()
+          ? m.senderName.trim()
+          : senderType === 'user'
+            ? 'Usuario'
+            : senderType === 'director'
+              ? 'Director General PiAgent'
+              : 'Especialista';
+      const senderId =
+        typeof m.senderId === 'string' && m.senderId.trim()
+          ? m.senderId.trim()
+          : senderType === 'user'
+            ? 'user'
+            : matchRoleIdByNameOrId(undefined, senderName, roles);
+
+      return {
+        id:
+          typeof m.id === 'string' && m.id.trim()
+            ? m.id.trim()
+            : `msg_imp_${now}_${mIdx}`,
+        senderType,
+        senderId,
+        senderName,
+        content: typeof m.content === 'string' ? m.content : '',
+        modelUsed: typeof m.modelUsed === 'string' ? m.modelUsed : undefined,
+        timestamp:
+          typeof m.timestamp === 'number' && Number.isFinite(m.timestamp)
+            ? m.timestamp
+            : parseFlexibleDate(
+                typeof m.formattedTime === 'string' ? m.formattedTime : undefined,
+                now + mIdx,
+              ),
+        replyToName: typeof m.replyToName === 'string' ? m.replyToName : undefined,
+        webSources: Array.isArray(m.webSources)
+          ? (m.webSources as BoardroomMessage['webSources'])
+          : undefined,
+      };
+    });
+
+  return {
+    id: baseId,
+    name,
+    objective,
+    status,
+    participantRoleIds,
+    directorEnabled,
+    tasks,
+    messages,
+    createdAt:
+      typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)
+        ? raw.createdAt
+        : now,
+    updatedAt:
+      typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+        ? raw.updatedAt
+        : now,
+  };
+}
+
+function parseMarkdownBoardroomProjects(
+  markdown: string,
+  fileName: string,
+  roles: AgentRole[],
+): BoardroomProject[] {
+  const normalized = markdown.replace(/\r\n/g, '\n');
+  const sectionRegex = /^##\s+(?:\d+\.\s+)?(.+)$/gm;
+  const matches: Array<{ title: string; start: number; bodyStart: number }> = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = sectionRegex.exec(normalized)) !== null) {
+    const title = match[1].trim();
+    if (/^resumen ejecutivo/i.test(title)) continue;
+    matches.push({
+      title,
+      start: match.index,
+      bodyStart: match.index + match[0].length,
+    });
+  }
+
+  const now = Date.now();
+  const sections =
+    matches.length > 0
+      ? matches.map((m, idx) => ({
+          title: m.title,
+          body: normalized.slice(
+            m.bodyStart,
+            idx + 1 < matches.length ? matches[idx + 1].start : normalized.length,
+          ),
+        }))
+      : [
+          {
+            title: fileName.replace(/\.(md|markdown|txt)$/i, '').trim() || 'Acta importada',
+            body: normalized,
+          },
+        ];
+
+  return sections.map((sec, pIdx) => {
+    const body = sec.body;
+    const idMatch = /- \*\*ID:\*\*\s*`?([^`\n]+)`?/i.exec(body);
+    const statusMatch = /- \*\*Estado:\*\*\s*(.+)/i.exec(body);
+    const objMatch = /- \*\*Objetivo:\*\*\s*(.+)/i.exec(body);
+    const dirMatch = /- \*\*Director General PiAgent:\*\*\s*(.+)/i.exec(body);
+    const createdMatch = /- \*\*Creado:\*\*\s*(.+)/i.exec(body);
+    const updatedMatch = /- \*\*(?:Última actualización|Actualizado):\*\*\s*(.+)/i.exec(body);
+    const teamMatch = /- \*\*Equipo participante:\*\*\s*(.+)/i.exec(body);
+
+    const participantRoleIds: string[] = [];
+    if (teamMatch && !/sin roles asignados/i.test(teamMatch[1])) {
+      teamMatch[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((entry) => {
+          const rid = matchRoleIdByNameOrId(undefined, entry, roles);
+          if (rid && !participantRoleIds.includes(rid)) {
+            participantRoleIds.push(rid);
+          }
+        });
+    }
+    if (participantRoleIds.length === 0 && roles[0]) {
+      participantRoleIds.push(roles[0].id);
+    }
+
+    const tasks: BoardroomProject['tasks'] = [];
+    const tasksSectionMatch = /###\s+Tareas y Entregables[^\n]*\n([\s\S]*?)(?=\n###\s+|\n---|\s*$)/i.exec(
+      body,
+    );
+    if (tasksSectionMatch) {
+      const tableLines = tasksSectionMatch[1]
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('|') && l.endsWith('|'));
+      for (let i = 2; i < tableLines.length; i++) {
+        const cols = tableLines[i]
+          .slice(1, -1)
+          .split(/(?<!\\)\|/)
+          .map((c) => c.replace(/\\\|/g, '|').trim());
+        if (cols.length >= 3 && cols[0]) {
+          const assignedRoleId = matchRoleIdByNameOrId(undefined, cols[1], roles);
+          tasks.push({
+            id: `task_md_${now}_${pIdx}_${i}`,
+            title: cols[0],
+            assignedRoleId,
+            status: normalizeTaskStatus(cols[2]),
+            reviewedByDirector: Boolean(cols[3] && /aprobad/i.test(cols[3])),
+            deliverable: cols[4] && cols[4] !== '—' ? cols[4] : undefined,
+            updatedAt: now,
+          });
+        }
+      }
+    }
+
+    const messages: BoardroomMessage[] = [];
+    const actaMatch = /###\s+Acta Completa[^\n]*\n([\s\S]*)$/i.exec(body);
+    const actaText = actaMatch ? actaMatch[1] : matches.length === 0 ? body : '';
+    const msgHeaderRegex = /^####\s+(.+)$/gm;
+    const msgMatches: Array<{ senderName: string; start: number; bodyStart: number }> = [];
+    let mm: RegExpExecArray | null;
+    while ((mm = msgHeaderRegex.exec(actaText)) !== null) {
+      msgMatches.push({
+        senderName: mm[1].trim(),
+        start: mm.index,
+        bodyStart: mm.index + mm[0].length,
+      });
+    }
+
+    if (msgMatches.length > 0) {
+      msgMatches.forEach((hdr, mIdx) => {
+        const rawChunk = actaText
+          .slice(
+            hdr.bodyStart,
+            mIdx + 1 < msgMatches.length ? msgMatches[mIdx + 1].start : actaText.length,
+          )
+          .replace(/\n---\s*$/, '')
+          .trim();
+        const chunkLines = rawChunk.split('\n');
+        let senderType: BoardroomMessage['senderType'] = 'role';
+        let timestamp = now + mIdx;
+        let replyToName: string | undefined;
+        let modelUsed: string | undefined;
+        let startIdx = 0;
+
+        const firstLine = (chunkLines[0] || '').trim();
+        if (firstLine.startsWith('*') && firstLine.endsWith('*') && firstLine.length > 2) {
+          const metaLine = firstLine.slice(1, -1);
+          const parts = metaLine.split('·').map((p) => p.trim());
+          const typeStr = (parts[0] || '').toLowerCase();
+          if (typeStr.includes('usuario')) senderType = 'user';
+          else if (typeStr.includes('director')) senderType = 'director';
+          else senderType = 'role';
+
+          if (parts[1]) timestamp = parseFlexibleDate(parts[1], now + mIdx);
+          for (const part of parts.slice(2)) {
+            if (/^En respuesta a:/i.test(part)) {
+              replyToName = part.replace(/^En respuesta a:\s*/i, '').trim();
+            } else if (/^Modelo:/i.test(part)) {
+              modelUsed = part.replace(/^Modelo:\s*/i, '').replace(/`/g, '').trim();
+            }
+          }
+          startIdx = 1;
+        }
+
+        const content = chunkLines
+          .slice(startIdx)
+          .join('\n')
+          .trim()
+          .replace(/^\*\(Sin contenido textual\)\*$/, '');
+        const senderId =
+          senderType === 'user'
+            ? 'user'
+            : matchRoleIdByNameOrId(undefined, hdr.senderName, roles);
+
+        if (senderType === 'role' && !participantRoleIds.includes(senderId)) {
+          participantRoleIds.push(senderId);
+        }
+
+        messages.push({
+          id: `msg_md_${now}_${pIdx}_${mIdx}`,
+          senderType,
+          senderId,
+          senderName: hdr.senderName,
+          content,
+          modelUsed,
+          replyToName,
+          timestamp,
+        });
+      });
+    } else if (matches.length === 0 && normalized.trim()) {
+      messages.push({
+        id: `msg_md_${now}_${pIdx}_0`,
+        senderType: 'user',
+        senderId: 'user',
+        senderName: 'Documento Markdown importado',
+        content: normalized.trim(),
+        timestamp: now,
+      });
+    }
+
+    return {
+      id: idMatch?.[1]?.trim() || `br_md_${now}_${pIdx}_${Math.random().toString(36).slice(2, 6)}`,
+      name: sec.title,
+      objective:
+        objMatch?.[1]?.trim() && !/sin objetivo detallado/i.test(objMatch[1])
+          ? objMatch[1].trim()
+          : '',
+      status: normalizeProjectStatus(statusMatch?.[1]),
+      participantRoleIds,
+      directorEnabled: dirMatch ? !/desactivad/i.test(dirMatch[1]) : true,
+      tasks,
+      messages,
+      createdAt: parseFlexibleDate(createdMatch?.[1], now),
+      updatedAt: parseFlexibleDate(updatedMatch?.[1], now),
+    };
+  });
+}
+
+export interface ParsedBoardroomImportResult {
+  projects: BoardroomProject[];
+  sourceFormat: 'json' | 'markdown';
+  isFullSnapshot: boolean;
+  fullSnapshot?: Record<string, unknown>;
+}
+
+export function parseBoardroomImportContent(
+  rawText: string,
+  fileName: string,
+  roles: AgentRole[],
+): ParsedBoardroomImportResult {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) {
+    throw new Error('El archivo seleccionado está vacío.');
+  }
+
+  const lowerName = (fileName || '').toLowerCase();
+  const looksJson =
+    lowerName.endsWith('.json') ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[');
+
+  if (looksJson) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      if (lowerName.endsWith('.json')) {
+        throw new Error('El archivo JSON no tiene una sintaxis válida.');
+      }
+      parsed = null;
+    }
+
+    if (parsed && typeof parsed === 'object') {
+      if (Array.isArray(parsed)) {
+        const projects = parsed
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item, idx) => sanitizeImportedProject(item, roles, idx));
+        if (projects.length === 0) {
+          throw new Error('No se encontraron proyectos de Sala de Juntas en el arreglo JSON.');
+        }
+        return { projects, sourceFormat: 'json', isFullSnapshot: false };
+      }
+
+      const obj = parsed as Record<string, unknown>;
+      const isFullSnapshot = Array.isArray(obj.roles) && Array.isArray(obj.sessions);
+
+      if (Array.isArray(obj.projects)) {
+        const projects = obj.projects
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item, idx) => sanitizeImportedProject(item, roles, idx));
+        if (projects.length === 0) {
+          throw new Error('El JSON de Mesa Redonda no contiene proyectos válidos.');
+        }
+        return {
+          projects,
+          sourceFormat: 'json',
+          isFullSnapshot,
+          ...(isFullSnapshot ? { fullSnapshot: obj } : {}),
+        };
+      }
+
+      if (Array.isArray(obj.boardroomProjects)) {
+        const projects = obj.boardroomProjects
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item, idx) => sanitizeImportedProject(item, roles, idx));
+        if (projects.length === 0 && !isFullSnapshot) {
+          throw new Error('El respaldo no contiene proyectos de Mesa Redonda.');
+        }
+        return {
+          projects,
+          sourceFormat: 'json',
+          isFullSnapshot,
+          ...(isFullSnapshot ? { fullSnapshot: obj } : {}),
+        };
+      }
+
+      if (isFullSnapshot) {
+        return {
+          projects: [],
+          sourceFormat: 'json',
+          isFullSnapshot: true,
+          fullSnapshot: obj,
+        };
+      }
+
+      if (obj.project && typeof obj.project === 'object') {
+        return {
+          projects: [sanitizeImportedProject(obj.project as Record<string, unknown>, roles, 0)],
+          sourceFormat: 'json',
+          isFullSnapshot: false,
+        };
+      }
+
+      if (typeof obj.name === 'string' && (Array.isArray(obj.messages) || Array.isArray(obj.tasks))) {
+        return {
+          projects: [sanitizeImportedProject(obj, roles, 0)],
+          sourceFormat: 'json',
+          isFullSnapshot: false,
+        };
+      }
+
+      throw new Error(
+        'Formato JSON no reconocido. Debe ser un respaldo de PiAgent o una exportación JSON de Mesa Redonda.',
+      );
+    }
+  }
+
+  const mdProjects = parseMarkdownBoardroomProjects(trimmed, fileName, roles);
+  if (mdProjects.length === 0) {
+    throw new Error('No se encontraron proyectos o conversaciones en el archivo Markdown.');
+  }
+  return {
+    projects: mdProjects,
+    sourceFormat: 'markdown',
+    isFullSnapshot: false,
+  };
+}
+
+export function mergeImportedBoardroomProjects(
+  existing: BoardroomProject[],
+  incoming: BoardroomProject[],
+): { merged: BoardroomProject[]; addedCount: number; updatedCount: number; firstImportedId: string | null } {
+  const byId = new Map<string, BoardroomProject>();
+  const orderedIds: string[] = [];
+  for (const p of existing) {
+    byId.set(p.id, p);
+    orderedIds.push(p.id);
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let firstImportedId: string | null = null;
+
+  for (const imp of incoming) {
+    if (!firstImportedId) firstImportedId = imp.id;
+    const prev = byId.get(imp.id);
+    if (prev) {
+      updatedCount++;
+      const seenMsgIds = new Set(prev.messages.map((m) => m.id));
+      const mergedMessages = [
+        ...prev.messages,
+        ...imp.messages.filter((m) => !seenMsgIds.has(m.id)),
+      ].sort((a, b) => a.timestamp - b.timestamp);
+
+      const seenTaskIds = new Set(prev.tasks.map((t) => t.id));
+      const mergedTasks = [
+        ...prev.tasks,
+        ...imp.tasks.filter((t) => !seenTaskIds.has(t.id)),
+      ];
+
+      const mergedParticipants = Array.from(
+        new Set([...prev.participantRoleIds, ...imp.participantRoleIds]),
+      );
+
+      byId.set(imp.id, {
+        ...prev,
+        ...imp,
+        participantRoleIds: mergedParticipants,
+        tasks: mergedTasks.length > 0 ? mergedTasks : imp.tasks,
+        messages: mergedMessages.length > 0 ? mergedMessages : imp.messages,
+        updatedAt: Math.max(prev.updatedAt, imp.updatedAt, Date.now()),
+      });
+    } else {
+      addedCount++;
+      byId.set(imp.id, imp);
+      orderedIds.unshift(imp.id);
+    }
+  }
+
+  const merged = orderedIds
+    .map((id) => byId.get(id))
+    .filter((p): p is BoardroomProject => Boolean(p));
+
+  return { merged, addedCount, updatedCount, firstImportedId };
+}
+

@@ -36,6 +36,7 @@ import {
   classifyMcpToolEndpoint,
   connectMcpServer,
   createMcpServerProfile,
+  extractMcpDiscoveredModels,
   formatMcpResponseOutputs,
   getCachedSpanishText,
   isGoogleFlowMcpTarget,
@@ -47,6 +48,7 @@ import {
   validateMcpInputClient,
   type McpCallResult,
   type McpConnectResult,
+  type McpDiscoveredModelInfo,
   type McpEndpointMediaKind,
   type McpGraphicalEndpointMeta,
   type McpToolDefinition,
@@ -297,6 +299,10 @@ export function MediaStudioView({
   const [studioGenerateViaMcp, setStudioGenerateViaMcp] = useState(false);
   const [mcpConfigExpanded, setMcpConfigExpanded] = useState(false);
   const [mcpShowTechPanel, setMcpShowTechPanel] = useState(false);
+  const [mcpModel, setMcpModel] = useState('');
+  const [mcpResolution, setMcpResolution] = useState('');
+  const [mcpGenerateAudio, setMcpGenerateAudio] = useState(false);
+  const [mcpDiscoveredModels, setMcpDiscoveredModels] = useState<McpDiscoveredModelInfo[]>([]);
 
   const selectedPreset = useMemo(
     () => MEDIA_ENGINE_CATALOG.find((item) => item.engine === engine) || MEDIA_ENGINE_CATALOG[0],
@@ -338,6 +344,39 @@ export function MediaStudioView({
         ep.summary.toLowerCase().includes(q),
     );
   }, [graphicalMcpEndpoints, mcpToolSearch]);
+
+  const mcpModelChoices = useMemo<McpDiscoveredModelInfo[]>(() => {
+    const map = new Map<string, McpDiscoveredModelInfo>();
+    for (const m of mcpDiscoveredModels) {
+      map.set(m.id, m);
+    }
+    for (const id of selectedMcpEndpointMeta?.modelOptions || []) {
+      if (!map.has(id)) {
+        const inferredKind: McpDiscoveredModelInfo['kind'] =
+          /(?:veo|sora|kling|runway|luma|wan|video|t2v|i2v)/i.test(id)
+            ? 'video'
+            : /(?:imagen|flux|nano|dall|sdxl|image)/i.test(id)
+              ? 'image'
+              : 'all';
+        map.set(id, { id, name: id, kind: inferredKind });
+      }
+    }
+    const all = Array.from(map.values());
+    if (targetKind === 'video') {
+      const videoCompatible = all.filter((m) => m.kind === 'video' || m.kind === 'all');
+      return videoCompatible.length > 0 ? videoCompatible : all;
+    }
+    if (targetKind === 'image' || targetKind === 'sticker' || targetKind === 'gif') {
+      const imgCompatible = all.filter((m) => m.kind === 'image' || m.kind === 'all');
+      return imgCompatible.length > 0 ? imgCompatible : all;
+    }
+    return all;
+  }, [mcpDiscoveredModels, selectedMcpEndpointMeta, targetKind]);
+
+  const selectedMcpModelMeta = useMemo<McpDiscoveredModelInfo | null>(
+    () => mcpModelChoices.find((m) => m.id === mcpModel.trim()) || null,
+    [mcpModelChoices, mcpModel],
+  );
 
   const selectedFrameoModel = useMemo<FrameoModelInfo | null>(
     () => frameoModels.find((fm) => fm.id === model.trim()) || null,
@@ -527,6 +566,53 @@ export function MediaStudioView({
   const handleSelectTargetKind = (nextKind: MediaKind) => {
     setTargetKind(nextKind);
     setGenError(null);
+    if (studioGenerateViaMcp && mcpConnectResult?.ok && graphicalMcpEndpoints.length > 0) {
+      const pickEndpointForKind = (): McpGraphicalEndpointMeta | undefined => {
+        if (nextKind === 'video') {
+          return (
+            graphicalMcpEndpoints.find((ep) => ep.kind === 'video') ||
+            graphicalMcpEndpoints.find((ep) =>
+              /generate_and_wait|generate_media/i.test(ep.tool.name),
+            ) ||
+            graphicalMcpEndpoints.find((ep) => ep.isMediaGenerator)
+          );
+        }
+        return (
+          graphicalMcpEndpoints.find((ep) => ep.kind === nextKind) ||
+          graphicalMcpEndpoints.find((ep) => ep.kind === 'image') ||
+          graphicalMcpEndpoints.find((ep) =>
+            /generate_and_wait|generate_media/i.test(ep.tool.name),
+          ) ||
+          graphicalMcpEndpoints.find((ep) => ep.isMediaGenerator)
+        );
+      };
+      const matchedEp = pickEndpointForKind();
+      if (matchedEp) {
+        const meta = matchedEp;
+        setMcpSelectedToolName(matchedEp.tool.name);
+        // Auto-select compatible MCP model for image vs video
+        const candidatePool = [
+          ...mcpDiscoveredModels,
+          ...meta.modelOptions
+            .filter((id) => !mcpDiscoveredModels.some((m) => m.id === id))
+            .map((id) => ({
+              id,
+              name: id,
+              kind: (/(?:veo|sora|kling|runway|luma|wan|video)/i.test(id)
+                ? 'video'
+                : 'image') as McpDiscoveredModelInfo['kind'],
+            })),
+        ];
+        const preferredModel =
+          nextKind === 'video'
+            ? candidatePool.find((m) => m.kind === 'video') || candidatePool[0]
+            : candidatePool.find((m) => m.kind === 'image') || candidatePool[0];
+        if (preferredModel) {
+          setMcpModel(preferredModel.id);
+        }
+      }
+      return;
+    }
     if (engine === 'gradio') {
       const normalizedCur = endpointUrl.trim().replace(/\/+$/, '').toLowerCase();
       const matchedPreset = GRADIO_SPACE_PRESETS.find(
@@ -850,6 +936,10 @@ export function MediaStudioView({
           aspectRatio,
           durationSec,
           referenceImageUrl,
+          model: mcpModel,
+          resolution: mcpResolution,
+          generateAudio: mcpGenerateAudio,
+          baseArgs: mcpToolArgs,
         });
         const ok = await handleCallMcpTool(autoArgs);
         if (!ok) {
@@ -1417,6 +1507,67 @@ export function MediaStudioView({
     }
   };
 
+  const discoverMcpModelsSilently = async (
+    connectRes: McpConnectResult,
+    conn: {
+      target: string;
+      transport: McpTransportType;
+      authMode: MediaAuthMode;
+      secretEnvVar: string;
+      useProxy: boolean;
+    },
+  ) => {
+    const baseDiscovered = extractMcpDiscoveredModels(
+      [],
+      conn.target,
+      connectRes.serverInfo?.name || '',
+    );
+    setMcpDiscoveredModels(baseDiscovered);
+    const listModelsTool = connectRes.tools.find((t) =>
+      /^(?:frameo_list_models|list_models|get_models|models|search_models)$/i.test(t.name.trim()),
+    );
+    if (!listModelsTool) return;
+
+    try {
+      const activeTransport = connectRes.transportUsed || conn.transport;
+      const listRes = await callMcpTool({
+        serverUrl: conn.target,
+        ...(activeTransport === 'stdio' ? { command: conn.target } : {}),
+        transport: activeTransport,
+        sessionId: connectRes.sessionId,
+        toolName: listModelsTool.name,
+        argumentsObj: buildDefaultArgsFromToolSchema(listModelsTool),
+        authMode: activeTransport === 'stdio' ? 'none' : conn.authMode,
+        secretEnvVar: conn.secretEnvVar,
+        ...(activeTransport === 'stdio'
+          ? { proxyEnabled: false }
+          : conn.useProxy
+            ? buildMcpProxyPayload()
+            : { proxyEnabled: false }),
+      });
+      if (listRes.ok && listRes.textOutputs.length > 0) {
+        const extracted = extractMcpDiscoveredModels(
+          listRes.textOutputs,
+          conn.target,
+          connectRes.serverInfo?.name || '',
+        );
+        if (extracted.length > 0) {
+          setMcpDiscoveredModels(extracted);
+          setMcpModel((cur) => {
+            if (cur.trim() && extracted.some((m) => m.id === cur.trim())) return cur;
+            const preferred =
+              targetKind === 'video'
+                ? extracted.find((m) => m.kind === 'video') || extracted[0]
+                : extracted.find((m) => m.kind === 'image') || extracted[0];
+            return preferred?.id || '';
+          });
+        }
+      }
+    } catch {
+      // Optional model discovery failed silently
+    }
+  };
+
   const handleQuickConnectSavedMcp = async (prof: McpServerProfile) => {
     if (!guardAuth(`conectar el servidor MCP ${prof.name}`)) return;
     handleLoadMcpProfile(prof);
@@ -1451,13 +1602,24 @@ export function MediaStudioView({
       }
       setMcpConnectResult(res);
       setMcpConfigExpanded(false);
+      setMcpShowTechPanel(false);
       if (res.tools.length > 0) {
         const sorted = sortMcpToolsForStudio(res.tools);
+        if (sorted.some((ep) => ep.isMediaGenerator)) {
+          setStudioGenerateViaMcp(true);
+        }
         const preferred =
           sorted.find((ep) => ep.kind === targetKind)?.tool ||
           sorted.find((ep) => ep.isMediaGenerator)?.tool ||
           sorted[0].tool;
         handleSelectMcpTool(preferred);
+        void discoverMcpModelsSilently(res, {
+          target,
+          transport,
+          authMode: authModeForSrv,
+          secretEnvVar: secretForSrv,
+          useProxy,
+        });
       } else {
         setMcpSelectedToolName('');
       }
@@ -1496,6 +1658,31 @@ export function MediaStudioView({
     if (meta.aspectRatioOptions.length > 0 && !meta.aspectRatioOptions.includes(aspectRatio)) {
       setAspectRatio(meta.aspectRatioOptions[0]);
     }
+    if (meta.supportsModel) {
+      const preferredDiscovered =
+        meta.kind === 'video'
+          ? mcpDiscoveredModels.find((m) => m.kind === 'video') || mcpDiscoveredModels[0]
+          : mcpDiscoveredModels.find((m) => m.kind === 'image') || mcpDiscoveredModels[0];
+      setMcpModel(
+        meta.defaultModel || preferredDiscovered?.id || meta.modelOptions[0] || mcpModel || '',
+      );
+    } else {
+      setMcpModel('');
+    }
+    if (meta.supportsResolution) {
+      setMcpResolution(meta.defaultResolution || meta.resolutionOptions[0] || '');
+    } else {
+      setMcpResolution('');
+    }
+    if (meta.supportsAudioToggle) {
+      setMcpGenerateAudio(
+        typeof defaults[meta.audioFieldKey || ''] === 'boolean'
+          ? Boolean(defaults[meta.audioFieldKey || ''])
+          : false,
+      );
+    } else {
+      setMcpGenerateAudio(false);
+    }
   };
 
   const handleConnectMcp = async (e?: React.FormEvent) => {
@@ -1508,11 +1695,12 @@ export function MediaStudioView({
     setMcpCallResult(null);
     try {
       const cleanTarget = mcpServerUrl.trim();
+      const authModeToUse = mcpTransport === 'stdio' ? 'none' : mcpAuthMode;
       const res = await connectMcpServer({
         serverUrl: cleanTarget,
         ...(mcpTransport === 'stdio' ? { command: cleanTarget } : {}),
         transport: mcpTransport,
-        authMode: mcpTransport === 'stdio' ? 'none' : mcpAuthMode,
+        authMode: authModeToUse,
         secretEnvVar: mcpSecretEnvVar,
         ...(mcpTransport === 'stdio' ? { proxyEnabled: false } : buildMcpProxyPayload()),
       });
@@ -1527,11 +1715,22 @@ export function MediaStudioView({
       }
       setMcpConnectResult(res);
       setMcpConfigExpanded(false);
+      setMcpShowTechPanel(false);
       if (res.tools.length > 0) {
         const sorted = sortMcpToolsForStudio(res.tools);
+        if (sorted.some((ep) => ep.isMediaGenerator)) {
+          setStudioGenerateViaMcp(true);
+        }
         const preferred =
           sorted.find((ep) => ep.isMediaGenerator)?.tool || sorted[0].tool;
         handleSelectMcpTool(preferred);
+        void discoverMcpModelsSilently(res, {
+          target: cleanTarget,
+          transport: mcpTransport,
+          authMode: authModeToUse,
+          secretEnvVar: mcpSecretEnvVar,
+          useProxy: mcpTransport !== 'stdio' && mcpUseCorporateProxy,
+        });
       } else {
         setMcpSelectedToolName('');
       }
@@ -1625,6 +1824,9 @@ export function MediaStudioView({
           aspectRatio,
           durationSec,
           referenceImageUrl,
+          model: mcpModel,
+          resolution: mcpResolution,
+          generateAudio: mcpGenerateAudio,
           baseArgs: mcpToolArgs,
         });
       }
@@ -1740,18 +1942,33 @@ export function MediaStudioView({
     if (preconnectedResult?.ok) {
       setMcpConnectResult(preconnectedResult);
       setMcpConfigExpanded(false);
+      setMcpShowTechPanel(false);
       if (preselectedTool) {
         handleSelectMcpTool(preselectedTool);
+        if (classifyMcpToolEndpoint(preselectedTool).isMediaGenerator) {
+          setStudioGenerateViaMcp(true);
+        }
       } else if (preconnectedResult.tools.length > 0) {
         const sorted = sortMcpToolsForStudio(preconnectedResult.tools);
+        if (sorted.some((ep) => ep.isMediaGenerator)) {
+          setStudioGenerateViaMcp(true);
+        }
         const preferred =
           sorted.find((ep) => ep.isMediaGenerator)?.tool || sorted[0].tool;
         handleSelectMcpTool(preferred);
       } else {
         setMcpSelectedToolName('');
       }
+      void discoverMcpModelsSilently(preconnectedResult, {
+        target,
+        transport: prof.transport,
+        authMode: prof.authMode || 'none',
+        secretEnvVar: prof.secretEnvVar || 'NONE',
+        useProxy: prof.useCorporateProxy !== false,
+      });
     } else {
       setMcpConnectResult(null);
+      setMcpDiscoveredModels([]);
       setMcpConfigExpanded(true);
     }
   };
@@ -1863,7 +2080,9 @@ export function MediaStudioView({
                   ).map((fmt) => {
                     const Icon = fmt.icon;
                     const active = targetKind === fmt.id;
-                    const mcpHasVideo = graphicalMcpEndpoints.some((ep) => ep.kind === 'video');
+                    const mcpHasVideo =
+                      graphicalMcpEndpoints.some((ep) => ep.kind === 'video') ||
+                      mcpDiscoveredModels.some((m) => m.kind === 'video');
                     const videoBlocked = studioGenerateViaMcp
                       ? Boolean(mcpConnectResult?.ok && fmt.id === 'video' && !mcpHasVideo)
                       : fmt.id === 'video' && !mediaCapability.supportsVideo;
@@ -2073,13 +2292,13 @@ export function MediaStudioView({
                     )}
 
                     {mcpConnectResult?.ok && graphicalMcpEndpoints.length > 0 ? (
-                      <div className="space-y-2">
+                      <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="font-semibold text-slate-800 dark:text-slate-100">
                             Endpoints Gráficos de {mcpConnectResult.serverInfo?.name || 'MCP'} ({graphicalMcpEndpoints.length})
                           </span>
                           <span className="text-slate-500 dark:text-slate-400">
-                            Elige uno y escribe tu prompt abajo
+                            Elige función, modelo y escribe abajo
                           </span>
                         </div>
                         <div className="grid max-h-48 grid-cols-1 sm:grid-cols-2 gap-2 overflow-y-auto pr-1">
@@ -2116,6 +2335,76 @@ export function MediaStudioView({
                             );
                           })}
                         </div>
+
+                        {(selectedMcpEndpointMeta?.supportsModel || mcpModelChoices.length > 0) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                                Modelo MCP disponible
+                              </span>
+                              {mcpModelChoices.length > 0 ? (
+                                <select
+                                  value={mcpModel}
+                                  onChange={(e) => setMcpModel(e.target.value)}
+                                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                                >
+                                  {mcpModelChoices.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                      {m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={mcpModel}
+                                  onChange={(e) => setMcpModel(e.target.value)}
+                                  placeholder="ID del modelo MCP..."
+                                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                                />
+                              )}
+                            </label>
+
+                            {(selectedMcpEndpointMeta?.supportsResolution ||
+                              (selectedMcpModelMeta?.resolutions?.length ?? 0) > 0) && (
+                              <label className="block space-y-1">
+                                <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                                  Resolución / Calidad
+                                </span>
+                                <select
+                                  value={mcpResolution}
+                                  onChange={(e) => setMcpResolution(e.target.value)}
+                                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                                >
+                                  <option value="">Auto (predeterminada)</option>
+                                  {Array.from(
+                                    new Set([
+                                      ...(selectedMcpModelMeta?.resolutions || []),
+                                      ...(selectedMcpEndpointMeta?.resolutionOptions || []),
+                                    ]),
+                                  ).map((resOpt) => (
+                                    <option key={resOpt} value={resOpt}>
+                                      {resOpt}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
+
+                            {(selectedMcpEndpointMeta?.supportsAudioToggle ||
+                              selectedMcpModelMeta?.supportsAudio) && (
+                              <label className="sm:col-span-2 flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer pt-0.5">
+                                <input
+                                  type="checkbox"
+                                  checked={mcpGenerateAudio}
+                                  onChange={(e) => setMcpGenerateAudio(e.target.checked)}
+                                  className="h-3.5 w-3.5 accent-blue-600"
+                                />
+                                <span>Generar audio sincronizado (si el modelo MCP lo soporta)</span>
+                              </label>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 p-3 text-xs dark:border-slate-700">
@@ -2736,10 +3025,17 @@ export function MediaStudioView({
                       onChange={(e) => setAspectRatio(e.target.value)}
                       className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                     >
-                      {engine === 'frameo' && <option value="auto">Auto (según modelo)</option>}
+                      {((!studioGenerateViaMcp && engine === 'frameo') || studioGenerateViaMcp) && (
+                        <option value="auto">Auto (según modelo)</option>
+                      )}
                       {Array.from(
                         new Set([
-                          ...(selectedFrameoModel?.aspect_ratios || []),
+                          ...(studioGenerateViaMcp
+                            ? [
+                                ...(selectedMcpModelMeta?.aspectRatios || []),
+                                ...(selectedMcpEndpointMeta?.aspectRatioOptions || []),
+                              ]
+                            : selectedFrameoModel?.aspect_ratios || []),
                           '1:1',
                           '16:9',
                           '9:16',
@@ -2821,7 +3117,7 @@ export function MediaStudioView({
                   </div>
                 )}
 
-                {engine === 'frameo' && (
+                {!studioGenerateViaMcp && engine === 'frameo' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
                     <label className="block space-y-1">
                       <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
@@ -4822,6 +5118,9 @@ export function MediaStudioView({
                       aspectRatio,
                       durationSec,
                       referenceImageUrl,
+                      model: mcpModel,
+                      resolution: mcpResolution,
+                      generateAudio: mcpGenerateAudio,
                       baseArgs: mcpToolArgs,
                     });
                     void handleCallMcpTool(autoArgs);
@@ -4863,11 +5162,44 @@ export function MediaStudioView({
                     </div>
                   )}
 
-                  {(selectedMcpEndpointMeta.supportsAspectRatio ||
+                  {(selectedMcpEndpointMeta.supportsModel ||
+                    mcpModelChoices.length > 0 ||
+                    selectedMcpEndpointMeta.supportsResolution ||
+                    selectedMcpEndpointMeta.supportsAudioToggle ||
+                    selectedMcpEndpointMeta.supportsAspectRatio ||
                     selectedMcpEndpointMeta.supportsDuration ||
                     selectedMcpEndpointMeta.supportsNegativePrompt ||
                     selectedMcpEndpointMeta.supportsReferenceImage) && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {(selectedMcpEndpointMeta.supportsModel || mcpModelChoices.length > 0) && (
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            Modelo MCP
+                          </span>
+                          {mcpModelChoices.length > 0 ? (
+                            <select
+                              value={mcpModel}
+                              onChange={(e) => setMcpModel(e.target.value)}
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                            >
+                              {mcpModelChoices.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={mcpModel}
+                              onChange={(e) => setMcpModel(e.target.value)}
+                              placeholder="ID del modelo (opcional)..."
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                            />
+                          )}
+                        </label>
+                      )}
+
                       {selectedMcpEndpointMeta.supportsAspectRatio && (
                         <label className="block space-y-1">
                           <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
@@ -4878,9 +5210,40 @@ export function MediaStudioView({
                             onChange={(e) => setAspectRatio(e.target.value)}
                             className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                           >
-                            {selectedMcpEndpointMeta.aspectRatioOptions.map((opt) => (
+                            {Array.from(
+                              new Set([
+                                ...(selectedMcpModelMeta?.aspectRatios || []),
+                                ...selectedMcpEndpointMeta.aspectRatioOptions,
+                              ]),
+                            ).map((opt) => (
                               <option key={opt} value={opt}>
                                 {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+
+                      {(selectedMcpEndpointMeta.supportsResolution ||
+                        (selectedMcpModelMeta?.resolutions?.length ?? 0) > 0) && (
+                        <label className="block space-y-1">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            Resolución / Calidad
+                          </span>
+                          <select
+                            value={mcpResolution}
+                            onChange={(e) => setMcpResolution(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            <option value="">Auto (según modelo)</option>
+                            {Array.from(
+                              new Set([
+                                ...(selectedMcpModelMeta?.resolutions || []),
+                                ...selectedMcpEndpointMeta.resolutionOptions,
+                              ]),
+                            ).map((resOpt) => (
+                              <option key={resOpt} value={resOpt}>
+                                {resOpt}
                               </option>
                             ))}
                           </select>
@@ -4900,6 +5263,19 @@ export function MediaStudioView({
                             onChange={(e) => setDurationSec(Number(e.target.value) || 5)}
                             className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                           />
+                        </label>
+                      )}
+
+                      {(selectedMcpEndpointMeta.supportsAudioToggle ||
+                        selectedMcpModelMeta?.supportsAudio) && (
+                        <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer sm:col-span-2">
+                          <input
+                            type="checkbox"
+                            checked={mcpGenerateAudio}
+                            onChange={(e) => setMcpGenerateAudio(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-blue-600"
+                          />
+                          <span>Generar audio sincronizado (si el modelo lo soporta)</span>
                         </label>
                       )}
 

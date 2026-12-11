@@ -6,8 +6,9 @@ import {
   signInWithRedirect,
   signOut,
 } from 'firebase/auth';
-import { BookOpen, KeyRound, PanelLeftOpen, Plug, Server, ShieldCheck, X } from 'lucide-react';
+import { BookOpen, KeyRound, Plug, Server, ShieldCheck, X } from 'lucide-react';
 import { PIAGENT_DISPLAY_VERSION } from './lib/appVersion';
+import { mergeImportedBoardroomProjects } from './lib/boardroomExport';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
 import { BoardroomView } from './components/BoardroomView';
@@ -929,10 +930,17 @@ export default function App() {
     };
   }, [hydrateVaultForScope, seedCloudTrack]);
 
-  // Sync active visual theme (data-theme + Tailwind dark class)
+  // Sync active visual theme (data-theme + Tailwind dark class) and low-graphics mode
   useEffect(() => {
     applyThemeToDocument(config.theme);
   }, [config.theme]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.lowGraphics = config.lowGraphicsMode
+      ? 'true'
+      : 'false';
+  }, [config.lowGraphicsMode]);
 
   const activeLogoSrc = useMemo(
     () => config.customLogoDataUrl?.trim() || PI_ASSETS.logo,
@@ -3217,13 +3225,23 @@ export default function App() {
   }
 
   return (
-    <div className="pi-app-shell flex h-screen flex-col overflow-hidden bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="pi-app-shell flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <TopBar
         activeView={activeView}
         accentBarClass={roleTheme.accentBar}
         logoSrc={activeLogoSrc}
         controlPanelOpen={config.controlPanelOpen}
+        sessionsSidebarOpen={config.sessionsSidebarOpen !== false}
         onSelectView={setActiveView}
+        onToggleSessions={() => {
+          if (window.innerWidth < 1024) {
+            setMobileSessionsOpen((v) => !v);
+          } else {
+            updateConfig({
+              sessionsSidebarOpen: config.sessionsSidebarOpen === false,
+            });
+          }
+        }}
         onToggleControlPanel={() => {
           if (window.innerWidth < 1024) {
             setMobilePanelOpen((v) => !v);
@@ -3330,19 +3348,6 @@ export default function App() {
         )}
 
         <main className="relative flex min-w-0 flex-1 overflow-hidden">
-          {config.sessionsSidebarOpen === false && activeView !== 'chat' && (
-            <button
-              type="button"
-              onClick={() => updateConfig({ sessionsSidebarOpen: true })}
-              title="Mostrar columna de chats y sesiones"
-              aria-label="Mostrar columna de sesiones"
-              className="hidden lg:inline-flex items-center gap-1.5 fixed left-3 bottom-9 z-30 rounded-lg border border-slate-300/90 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-md hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <PanelLeftOpen className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
-              <span>Sesiones</span>
-            </button>
-          )}
-
           {activeView === 'chat' && (
             <>
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -3621,6 +3626,7 @@ export default function App() {
             <MemoryView
               memories={memories}
               activeRoleTitle={activeRole.title}
+              lowGraphicsMode={Boolean(config.lowGraphicsMode)}
               onAddMemory={addManualMemory}
               onTogglePin={(id) =>
                 setMemories((prev) =>
@@ -3669,6 +3675,7 @@ export default function App() {
               sessionsCount={sessions.length}
               memoriesCount={memories.length}
               rolesCount={roles.length}
+              roles={roles}
               memories={memories}
               cloudMemoryCategories={
                 config.cloudMemoryCategories ?? DEFAULT_CLOUD_MEMORY_CATEGORIES
@@ -3686,6 +3693,18 @@ export default function App() {
               onUpdateProfile={handleUpdateProfile}
               onLogout={handleLogout}
               onExportSnapshot={buildSnapshot}
+              onImportBoardroomProjects={async (incomingProjects) => {
+                const res = mergeImportedBoardroomProjects(
+                  boardroomProjects,
+                  incomingProjects,
+                );
+                setBoardroomProjects(res.merged);
+                saveLocalBoardroomProjects(scopeId, res.merged);
+                return {
+                  addedCount: res.addedCount,
+                  updatedCount: res.updatedCount,
+                };
+              }}
               onImportSnapshot={async (snapshot) => {
                 isSwitchingScopeRef.current = true;
                 setIsSwitchingScope(true);
@@ -3772,7 +3791,7 @@ export default function App() {
             />
           )}
           {config.controlPanelOpen && (
-            <div className="hidden lg:block w-80 xl:w-[340px] shrink-0 border-l border-slate-200 dark:border-slate-800">
+            <div className="hidden lg:block w-72 xl:w-[340px] shrink-0 border-l border-slate-200 dark:border-slate-800">
               <ControlPanel
                 config={config}
                 activeRole={activeRole}

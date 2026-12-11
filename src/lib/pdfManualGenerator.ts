@@ -223,7 +223,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'La barra superior reemplaza el antiguo botón de Nueva sesión por un botón con Logo 3D del Panel de Control accesible desde cualquier vista (Conversación, Mesa Redonda, Estudio, Roles, Memoria, Manual o Perfil). Puedes crear nuevas sesiones directamente dentro del chat y cerrar la columna izquierda de Chats y Sesiones para aprovechar el 100% del ancho de pantalla.',
+    'La barra superior incluye iconos homogéneos para cada sección (Conversación, Mesa Redonda, Estudio, Roles, Memoria, Manual y Perfil), el acceso directo a Sesiones y el engranaje 3D del Panel de Control. Desde el Panel de Control también puedes activar «Modo fluido» para desactivar animaciones neón y renderizado 3D continuo en PCs con pocos recursos.',
     14,
     33,
     182,
@@ -406,8 +406,8 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   }
 
   const mcpItems = [
+    'Autoconfiguración MCP sin JSON: Al conectar un servidor MCP (Frameo, gflow-cli, Hugging Face o local), PiAgent detecta endpoints de Imagen/Video, descubre modelos disponibles y presenta selectores gráficos simples de Modelo, Proporción, Resolución y Prompt.',
     'Validación Imagen vs Video: Si el modelo activo (Ollama/Webservice/Gradio) no soporta video, el sistema te avisa y selecciona motores compatibles con video MP4 (LTX-Video, Wan 2.1, Sora-2, Frameo).',
-    'Servidores MCP privados en español: Conecta Frameo, gflow-cli o cualquier servidor HTTP/SSE/Streamable HTTP/STDIO. Los formularios y descripciones se muestran en español.',
     'Copiar o Descargar JSON: Toda respuesta MCP puede copiarse o descargarse en .json e importarse directamente a la Galería o enviarse al chat.',
   ];
   for (const item of mcpItems) {
@@ -516,7 +516,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     'Super Rol Director General PiAgent: Actívalo en 1 clic como tu mano derecha ejecutiva para auditar tareas, detectar riesgos, aprobar entregables (VºBº Director) y emitir veredictos consolidados.',
     'Chat multimodal de junta: Adjunta, arrastra o pega imágenes, fotos, PDF, TXT y CSV; crea imágenes, stickers, GIFs o videos MP4 directamente dentro de la reunión; investiga en Internet en vivo (o modo Auto-Web) y dicta por voz.',
     'Código descargable y voces por agente: Todo bloque de código entregado por los roles incluye botones de Copiar y Descargar archivo, y cada agente habla con su propia voz natural realista.',
-    'Exportación completa (.MD y .JSON): Desde la cabecera de la Sala de Juntas elige «Proyecto activo» o «Todos» y descarga informes completos en Markdown (resumen ejecutivo, tabla de tareas, veredicto del Director y acta íntegra) o datos estructurados en JSON.',
+    'Exportación e Importación completa (.MD y .JSON): Desde la cabecera de la Sala de Juntas o desde Perfil → Respaldo, exporta e importa proyectos completos de Mesa Redonda (resumen ejecutivo, tabla de tareas y acta íntegra) en Markdown o JSON.',
   ];
   for (const feat of boardroomFeatures) {
     y = writeBullet(doc, feat, 14, y, 182, 5.0);

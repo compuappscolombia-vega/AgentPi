@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Download, Lock, ShieldCheck, Trash2, Upload } from 'lucide-react';
-import type { PiLocalSnapshot } from '../types/pi';
+import { parseBoardroomImportContent } from '../lib/boardroomExport';
+import type { AgentRole, BoardroomProject, PiLocalSnapshot } from '../types/pi';
 
 interface PrivacyViewProps {
   embedded?: boolean;
@@ -8,8 +9,12 @@ interface PrivacyViewProps {
   sessionsCount: number;
   memoriesCount: number;
   rolesCount: number;
+  roles?: AgentRole[];
   onExportSnapshot: () => PiLocalSnapshot;
   onImportSnapshot: (snapshot: PiLocalSnapshot) => Promise<void>;
+  onImportBoardroomProjects?: (
+    projects: BoardroomProject[],
+  ) => Promise<{ addedCount: number; updatedCount: number } | void>;
   onLockWithPassphrase: (passphrase: string) => Promise<void>;
   onWipeAllData: () => Promise<void>;
 }
@@ -20,8 +25,10 @@ export function PrivacyView({
   sessionsCount,
   memoriesCount,
   rolesCount,
+  roles = [],
   onExportSnapshot,
   onImportSnapshot,
+  onImportBoardroomProjects,
   onLockWithPassphrase,
   onWipeAllData,
 }: PrivacyViewProps) {
@@ -55,16 +62,27 @@ export function PrivacyView({
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as PiLocalSnapshot;
-      if (!parsed || !Array.isArray(parsed.roles) || !Array.isArray(parsed.sessions)) {
+      const parsed = parseBoardroomImportContent(text, file.name, roles);
+      if (parsed.isFullSnapshot && parsed.fullSnapshot) {
+        const snap = parsed.fullSnapshot as unknown as PiLocalSnapshot;
+        await onImportSnapshot(snap);
+        setStatusMsg(
+          snap.exportedProfile
+            ? `Respaldo restaurado completo junto con tu perfil de usuario (${snap.exportedProfile.name}).`
+            : 'Respaldo completo restaurado en tu bóveda local.',
+        );
+      } else if (parsed.projects.length > 0 && onImportBoardroomProjects) {
+        const summary = await onImportBoardroomProjects(parsed.projects);
+        const detail =
+          summary && typeof summary.addedCount === 'number'
+            ? `${summary.addedCount} proyecto(s) nuevo(s), ${summary.updatedCount} fusionado(s)`
+            : `${parsed.projects.length} proyecto(s)`;
+        setStatusMsg(
+          `Mesa Redonda importada (${parsed.sourceFormat.toUpperCase()}): ${detail}. Ya están disponibles en la Sala de Juntas.`,
+        );
+      } else {
         throw new Error('Formato de respaldo no válido.');
       }
-      await onImportSnapshot(parsed);
-      setStatusMsg(
-        parsed.exportedProfile
-          ? `Respaldo restaurado completo junto con tu perfil de usuario (${parsed.exportedProfile.name}).`
-          : 'Respaldo restaurado en tu bóveda local.',
-      );
       setErrorMsg(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'No se pudo importar el archivo.');
@@ -185,7 +203,7 @@ export function PrivacyView({
                 Portabilidad y borrado seguro
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Exporta tus datos en un archivo JSON para llevar a Pi contigo o elimina por completo cualquier rastro en este navegador.
+                Exporta tus datos en JSON, importa respaldos completos o archivos de Mesa Redonda (.json / .md), o elimina cualquier rastro local.
               </p>
             </div>
 
@@ -205,12 +223,12 @@ export function PrivacyView({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 <Upload className="h-3.5 w-3.5" />
-                <span>Importar respaldo</span>
+                <span>Importar (.JSON / .MD)</span>
               </button>
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="application/json"
+                accept=".json,.md,.markdown,application/json,text/markdown,text/plain"
                 onChange={handleImportFile}
                 className="hidden"
               />

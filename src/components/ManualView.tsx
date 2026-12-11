@@ -143,10 +143,10 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
             />
             <div className="mt-4">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Interfaz optimizada, Logo 3D del Panel de Control, columna cerrable y 13 temas
+                Interfaz adaptable, iconos por sección, Modo fluido y 13 temas
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Abre el <strong>Panel de Control</strong> desde su nuevo botón con <strong>Logo 3D</strong> en la barra superior (en cualquier vista), crea nuevas sesiones directamente en el chat y cierra la columna de chats cuando necesites más espacio. Alterna entre 13 temas visuales (incluidos <em>Titanio Ejecutivo</em>, <em>Obsidiana Filo</em>, <em>Cobalto Técnico</em>, <em>Cristal Esmeralda</em> y <em>Plata Mate</em>) con estilo de botones propio y bordes gradient neón vivos.
+                Navega con iconos dedicados en la barra superior (incluido el botón de <strong>Sesiones</strong> y el engranaje 3D del <strong>Panel de Control</strong>), cierra la columna de chats para aprovechar el 100% del ancho o activa el <strong>Modo fluido</strong> en el Panel de Control si usas un equipo con pocos recursos. Alterna entre 13 temas visuales con bordes neón palpitantes.
               </p>
             </div>
           </div>
@@ -198,7 +198,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
                 <span>Paso 4 · Conecta Frameo y tus servidores MCP privados</span>
               </div>
               <p>
-                En <strong>Estudio → Servidores MCP</strong> añade Frameo, <span className="font-mono">gflow-cli</span> o cualquier servidor HTTP/SSE/STDIO. Tus servidores MCP y tokens OAuth son privados de tu sesión, con formularios traducidos al español y botones para copiar o descargar el JSON de respuesta.
+                En <strong>Estudio → Gestión MCP</strong> añade Frameo, <span className="font-mono">gflow-cli</span> o cualquier servidor HTTP/SSE/STDIO. Al conectar, PiAgent descubre los modelos automáticamente y habilita una interfaz gráfica simple (formato, modelo y prompt) sin necesidad de editar JSON manualmente.
               </p>
             </div>
           </div>
@@ -421,7 +421,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               Lectura de imágenes, PDF, TXT y CSV + Exportación Markdown
             </h3>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Adjunta o arrastra imágenes, documentos PDF, archivos de texto (.txt) y tablas CSV al compositor para inspeccionarlos en detalle. Exporta cualquier sesión completa a <span className="font-mono">.md</span> desde la barra lateral.
+              Adjunta o arrastra imágenes, documentos PDF, archivos de texto (.txt) y tablas CSV al compositor para inspeccionarlos en detalle. Exporta chats a <span className="font-mono">.md</span> desde la barra lateral e importa o exporta proyectos de <strong>Mesa Redonda</strong> en <span className="font-mono">.json</span> y <span className="font-mono">.md</span> (desde Sala de Juntas o Perfil).
             </p>
           </div>
 

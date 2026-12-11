@@ -12,13 +12,11 @@ import {
   FileText,
   Globe,
   HeartHandshake,
-  History,
   Image as ImageIcon,
   MessagesSquare,
   Mic,
   MicOff,
   Minus,
-  PanelLeftOpen,
   PanelRight,
   Paperclip,
   Plus,
@@ -478,29 +476,9 @@ export function ChatWorkspace({
   return (
     <div className={`flex h-full min-w-0 flex-1 flex-col transition-colors ${roleTheme.canvasBg}`}>
       {/* Workspace Multi-Role Assignment Bar (Max 5 Independent Roles per Session) */}
-      <div className={`border-b border-slate-200 px-4 py-2.5 sm:px-6 dark:border-slate-800 space-y-2 transition-colors ${roleTheme.headerTint}`}>
+      <div className={`border-b border-slate-200 px-3 sm:px-5 py-2.5 dark:border-slate-800 space-y-2 transition-colors ${roleTheme.headerTint}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined' && window.innerWidth >= 1024 && onOpenSessionsSidebar) {
-                  onOpenSessionsSidebar();
-                } else {
-                  onOpenMobileSessions();
-                }
-              }}
-              title="Mostrar columna de chats y sesiones"
-              className={`${sessionsSidebarOpen ? 'lg:hidden ' : ''}inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0`}
-            >
-              {sessionsSidebarOpen ? (
-                <History className="h-3.5 w-3.5" />
-              ) : (
-                <PanelLeftOpen className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
-              )}
-              <span>Sesiones</span>
-            </button>
-
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums mr-1">
               Roles en sesión ({sessionRoles.length}/5):
             </span>

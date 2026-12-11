@@ -3203,6 +3203,24 @@ export function ControlPanel({
                   className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                 />
               </label>
+              <label className="flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 cursor-pointer dark:border-slate-800/80">
+                <div>
+                  <span className="block text-xs font-medium text-slate-800 dark:text-slate-200">
+                    Modo fluido (bajos recursos)
+                  </span>
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                    Desactiva animaciones neón, brillos, desenfoques y 3D continuo
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.lowGraphicsMode)}
+                  onChange={(e) =>
+                    onUpdateConfig({ lowGraphicsMode: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+              </label>
             </div>
 
             {config.widgetOrder.map((id) => {

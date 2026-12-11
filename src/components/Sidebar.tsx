@@ -61,7 +61,7 @@ export function Sidebar({
   };
 
   return (
-    <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950">
+    <aside className="hidden lg:flex w-60 xl:w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950">
       {/* Collapsible Sidebar Header */}
       <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2 dark:border-slate-800">
         <span className="text-[11px] font-semibold tracking-wide text-slate-600 dark:text-slate-300">

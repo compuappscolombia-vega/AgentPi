@@ -746,6 +746,17 @@ export type McpEndpointMediaKind =
   | 'search'
   | 'utility';
 
+export interface McpDiscoveredModelInfo {
+  id: string;
+  name?: string;
+  kind?: 'image' | 'video' | 'audio' | 'all';
+  description?: string;
+  resolutions?: string[];
+  durations?: number[];
+  aspectRatios?: string[];
+  supportsAudio?: boolean;
+}
+
 export interface McpGraphicalEndpointMeta {
   tool: McpToolDefinition;
   kind: McpEndpointMediaKind;
@@ -759,6 +770,13 @@ export interface McpGraphicalEndpointMeta {
   aspectRatioOptions: string[];
   supportsDuration: boolean;
   supportsReferenceImage: boolean;
+  supportsModel: boolean;
+  modelOptions: string[];
+  defaultModel?: string;
+  supportsResolution: boolean;
+  resolutionOptions: string[];
+  defaultResolution?: string;
+  supportsAudioToggle: boolean;
   promptFieldKey?: string;
   negativePromptFieldKey?: string;
   aspectRatioFieldKey?: string;
@@ -766,6 +784,9 @@ export interface McpGraphicalEndpointMeta {
   heightFieldKey?: string;
   durationFieldKey?: string;
   referenceImageFieldKey?: string;
+  modelFieldKey?: string;
+  resolutionFieldKey?: string;
+  audioFieldKey?: string;
   paramCount: number;
 }
 
@@ -804,6 +825,9 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
   let heightFieldKey: string | undefined;
   let durationFieldKey: string | undefined;
   let referenceImageFieldKey: string | undefined;
+  let modelFieldKey: string | undefined;
+  let resolutionFieldKey: string | undefined;
+  let audioFieldKey: string | undefined;
 
   for (const [key, prop] of entries) {
     const k = `${key} ${prop.description || ''}`.toLowerCase();
@@ -811,6 +835,30 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
 
     if (!negativePromptFieldKey && /negative|avoid|exclude|neg_prompt/i.test(key)) {
       negativePromptFieldKey = key;
+      continue;
+    }
+    if (
+      !modelFieldKey &&
+      (pType === 'string' || !prop.type) &&
+      /^(?:model|model_id|model_name|engine|checkpoint|model_slug|generator)$/i.test(key)
+    ) {
+      modelFieldKey = key;
+      continue;
+    }
+    if (
+      !resolutionFieldKey &&
+      (pType === 'string' || !prop.type) &&
+      /^(?:resolution|res|quality|output_quality)$/i.test(key)
+    ) {
+      resolutionFieldKey = key;
+      continue;
+    }
+    if (
+      !audioFieldKey &&
+      pType === 'boolean' &&
+      /^(?:generate_audio|with_audio|audio|enable_audio|include_audio)$/i.test(key)
+    ) {
+      audioFieldKey = key;
       continue;
     }
     if (
@@ -831,7 +879,7 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
       promptFieldKey = key;
       continue;
     }
-    if (!aspectRatioFieldKey && /(?:aspect_ratio|aspect|ratio|\bsize\b|resolution|dimensions)/i.test(key)) {
+    if (!aspectRatioFieldKey && /(?:aspect_ratio|aspect|ratio|\bsize\b|dimensions)/i.test(key)) {
       aspectRatioFieldKey = key;
       continue;
     }
@@ -864,14 +912,25 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
     const required = tool.inputSchema?.required || [];
     const fallbackReq = entries.find(([key, prop]) => {
       const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
-      return required.includes(key) && pType === 'string' && !Array.isArray(prop.enum);
+      return (
+        key !== modelFieldKey &&
+        key !== resolutionFieldKey &&
+        required.includes(key) &&
+        pType === 'string' &&
+        !Array.isArray(prop.enum)
+      );
     });
     if (fallbackReq) {
       promptFieldKey = fallbackReq[0];
     } else {
-      const firstStr = entries.find(([, prop]) => {
+      const firstStr = entries.find(([key, prop]) => {
         const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
-        return pType === 'string' && !Array.isArray(prop.enum);
+        return (
+          key !== modelFieldKey &&
+          key !== resolutionFieldKey &&
+          pType === 'string' &&
+          !Array.isArray(prop.enum)
+        );
       });
       if (firstStr) promptFieldKey = firstStr[0];
     }
@@ -919,6 +978,24 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
     if (enums.length > 0) aspectRatioOptions = enums;
   }
 
+  const modelProp = modelFieldKey ? props[modelFieldKey] : undefined;
+  const modelOptions = Array.isArray(modelProp?.enum)
+    ? Array.from(new Set(modelProp.enum.map((v) => String(v).trim()).filter(Boolean)))
+    : [];
+  const defaultModel =
+    modelProp?.default !== undefined && String(modelProp.default).trim()
+      ? String(modelProp.default).trim()
+      : modelOptions[0];
+
+  const resProp = resolutionFieldKey ? props[resolutionFieldKey] : undefined;
+  const resolutionOptions = Array.isArray(resProp?.enum)
+    ? Array.from(new Set(resProp.enum.map((v) => String(v).trim()).filter(Boolean)))
+    : [];
+  const defaultResolution =
+    resProp?.default !== undefined && String(resProp.default).trim()
+      ? String(resProp.default).trim()
+      : resolutionOptions[0];
+
   const isMediaGenerator =
     kind === 'image' || kind === 'video' || kind === 'sticker' || kind === 'gif' || kind === 'audio';
 
@@ -935,6 +1012,13 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
     aspectRatioOptions,
     supportsDuration: Boolean(durationFieldKey),
     supportsReferenceImage: Boolean(referenceImageFieldKey),
+    supportsModel: Boolean(modelFieldKey),
+    modelOptions,
+    defaultModel,
+    supportsResolution: Boolean(resolutionFieldKey),
+    resolutionOptions,
+    defaultResolution,
+    supportsAudioToggle: Boolean(audioFieldKey),
     promptFieldKey,
     negativePromptFieldKey,
     aspectRatioFieldKey,
@@ -942,8 +1026,106 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
     heightFieldKey,
     durationFieldKey,
     referenceImageFieldKey,
+    modelFieldKey,
+    resolutionFieldKey,
+    audioFieldKey,
     paramCount: entries.length,
   };
+}
+
+export function extractMcpDiscoveredModels(
+  outputs: string[],
+  serverUrl = '',
+  serverName = '',
+): McpDiscoveredModelInfo[] {
+  const discovered: McpDiscoveredModelInfo[] = [];
+  const seen = new Set<string>();
+
+  const pushModel = (raw: unknown) => {
+    if (typeof raw === 'string') {
+      const id = raw.trim();
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const lower = id.toLowerCase();
+      const kind: McpDiscoveredModelInfo['kind'] =
+        /(?:veo|sora|kling|runway|luma|wan|video|t2v|i2v|movie)/i.test(lower)
+          ? 'video'
+          : /(?:audio|tts|music|speech)/i.test(lower)
+            ? 'audio'
+            : /(?:imagen|flux|nano|dall|sdxl|image|photo)/i.test(lower)
+              ? 'image'
+              : 'all';
+      discovered.push({ id, name: id, kind });
+      return;
+    }
+
+    if (!raw || typeof raw !== 'object') return;
+    const obj = raw as Record<string, unknown>;
+    const id = String(obj.id || obj.model || obj.slug || obj.name || '').trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+
+    const rawType = String(obj.type || obj.kind || obj.modality || obj.output_type || '').toLowerCase();
+    const idLower = id.toLowerCase();
+    let kind: McpDiscoveredModelInfo['kind'] = 'all';
+    if (/video|t2v|i2v/.test(rawType) || /(?:veo|sora|kling|runway|luma|wan|video)/i.test(idLower)) {
+      kind = 'video';
+    } else if (/audio|speech|music/.test(rawType)) {
+      kind = 'audio';
+    } else if (/image|t2i|i2i/.test(rawType) || /(?:imagen|flux|nano|dall|sdxl|image)/i.test(idLower)) {
+      kind = 'image';
+    }
+
+    const resolutions = Array.isArray(obj.resolutions)
+      ? obj.resolutions.map((v) => String(v).trim()).filter(Boolean)
+      : undefined;
+    const aspectRatios = Array.isArray(obj.aspect_ratios)
+      ? obj.aspect_ratios.map((v) => String(v).trim()).filter(Boolean)
+      : undefined;
+    const durations = Array.isArray(obj.durations)
+      ? obj.durations.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)
+      : undefined;
+
+    discovered.push({
+      id,
+      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : id,
+      kind,
+      description: typeof obj.description === 'string' ? obj.description : undefined,
+      resolutions: resolutions && resolutions.length > 0 ? resolutions : undefined,
+      aspectRatios: aspectRatios && aspectRatios.length > 0 ? aspectRatios : undefined,
+      durations: durations && durations.length > 0 ? durations : undefined,
+      supportsAudio: typeof obj.supports_audio === 'boolean' ? obj.supports_audio : undefined,
+    });
+  };
+
+  for (const text of outputs) {
+    const clean = text.trim();
+    if (!clean) continue;
+    try {
+      const parsed = JSON.parse(clean) as unknown;
+      if (Array.isArray(parsed)) {
+        parsed.forEach(pushModel);
+      } else if (parsed && typeof parsed === 'object') {
+        const record = parsed as Record<string, unknown>;
+        if (Array.isArray(record.models)) record.models.forEach(pushModel);
+        if (Array.isArray(record.data)) record.data.forEach(pushModel);
+        if (Array.isArray(record.items)) record.items.forEach(pushModel);
+      }
+    } catch {
+      // Non-JSON text output
+    }
+  }
+
+  if (discovered.length === 0 && isGoogleFlowMcpTarget(serverUrl, serverName)) {
+    return [
+      { id: 'veo-3.1-fast', name: 'Veo 3.1 Fast (Video)', kind: 'video' },
+      { id: 'veo-3.1-quality', name: 'Veo 3.1 Quality (Video)', kind: 'video' },
+      { id: 'imagen-4', name: 'Imagen 4 (Imagen)', kind: 'image' },
+      { id: 'nano-banana-pro', name: 'Nano Banana Pro (Imagen)', kind: 'image' },
+    ];
+  }
+
+  return discovered;
 }
 
 export function sortMcpToolsForStudio(tools: McpToolDefinition[]): McpGraphicalEndpointMeta[] {
@@ -987,10 +1169,23 @@ export function buildMcpArgsFromPromptStudio(params: {
   aspectRatio?: string;
   durationSec?: number;
   referenceImageUrl?: string;
+  model?: string;
+  resolution?: string;
+  generateAudio?: boolean;
   baseArgs?: Record<string, unknown>;
 }): Record<string, unknown> {
-  const { tool, prompt, negativePrompt, aspectRatio, durationSec, referenceImageUrl, baseArgs } =
-    params;
+  const {
+    tool,
+    prompt,
+    negativePrompt,
+    aspectRatio,
+    durationSec,
+    referenceImageUrl,
+    model,
+    resolution,
+    generateAudio,
+    baseArgs,
+  } = params;
   const meta = classifyMcpToolEndpoint(tool);
   const props = tool.inputSchema?.properties || {};
   const defaults = buildDefaultArgsFromToolSchema(tool);
@@ -999,6 +1194,28 @@ export function buildMcpArgsFromPromptStudio(params: {
   const cleanPrompt = prompt.trim();
   if (meta.promptFieldKey && cleanPrompt) {
     merged[meta.promptFieldKey] = cleanPrompt;
+  }
+
+  if (meta.modelFieldKey) {
+    const cleanModel = (model || '').trim();
+    if (cleanModel) {
+      merged[meta.modelFieldKey] = cleanModel;
+    } else if (!merged[meta.modelFieldKey] && meta.defaultModel) {
+      merged[meta.modelFieldKey] = meta.defaultModel;
+    }
+  }
+
+  if (meta.resolutionFieldKey) {
+    const cleanRes = (resolution || '').trim();
+    if (cleanRes) {
+      merged[meta.resolutionFieldKey] = cleanRes;
+    } else if (!merged[meta.resolutionFieldKey] && meta.defaultResolution) {
+      merged[meta.resolutionFieldKey] = meta.defaultResolution;
+    }
+  }
+
+  if (meta.audioFieldKey && typeof generateAudio === 'boolean') {
+    merged[meta.audioFieldKey] = generateAudio;
   }
 
   if (meta.negativePromptFieldKey && negativePrompt?.trim()) {
@@ -1057,8 +1274,21 @@ export function buildMcpArgsFromPromptStudio(params: {
     merged[meta.referenceImageFieldKey] = referenceImageUrl.trim();
   }
 
-  // Omit blank optional values that are not required
+  // Ensure any required enum/scalar parameter has a non-empty fallback value
   const requiredSet = new Set(tool.inputSchema?.required || []);
+  for (const reqKey of requiredSet) {
+    const cur = merged[reqKey];
+    if (cur === undefined || cur === null || cur === '') {
+      const p = props[reqKey];
+      if (p?.default !== undefined) {
+        merged[reqKey] = p.default;
+      } else if (Array.isArray(p?.enum) && p.enum.length > 0) {
+        merged[reqKey] = p.enum[0];
+      }
+    }
+  }
+
+  // Omit blank optional values that are not required
   const cleaned: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(merged)) {
     if ((v === '' || v === null) && !requiredSet.has(k)) continue;

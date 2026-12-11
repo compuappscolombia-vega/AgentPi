@@ -317,6 +317,7 @@ export interface PiControlConfig {
   theme: AppThemeId;
   customLogoDataUrl?: string;
   webAgentEnabled?: boolean;
+  lowGraphicsMode?: boolean;
   controlPanelOpen: boolean;
   sessionsSidebarOpen?: boolean;
   widgetOrder: PanelWidgetId[];

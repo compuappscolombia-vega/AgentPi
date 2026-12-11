@@ -18,6 +18,7 @@ import type { MemoryCategory, MemoryItem } from '../types/pi';
 
 interface MemoryNetworkGraphProps {
   memories: MemoryItem[];
+  lowGraphicsMode?: boolean;
   onTogglePin: (id: string) => void;
   onDeleteMemory: (id: string) => void;
 }
@@ -399,6 +400,7 @@ function buildNeuralSpiderwebTopology(
 
 export function MemoryNetworkGraph({
   memories,
+  lowGraphicsMode = false,
   onTogglePin,
   onDeleteMemory,
 }: MemoryNetworkGraphProps) {
@@ -425,6 +427,7 @@ export function MemoryNetworkGraph({
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const resetViewRef = useRef<(() => void) | null>(null);
+  const renderOnceRef = useRef<(() => void) | null>(null);
 
   const graphData = useMemo(
     () => buildNeuralSpiderwebTopology(memories, denseWeb),
@@ -452,9 +455,9 @@ export function MemoryNetworkGraph({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: !lowGraphicsMode,
         alpha: false,
-        powerPreference: 'high-performance',
+        powerPreference: lowGraphicsMode ? 'low-power' : 'high-performance',
       });
     } catch (err) {
       setWebglError(
@@ -467,8 +470,9 @@ export function MemoryNetworkGraph({
 
     const gl = renderer.getContext();
     const software = isSoftwareGlContext(gl);
+    const liteMode = software || lowGraphicsMode;
     renderer.setSize(width, height);
-    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(liteMode ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -483,13 +487,13 @@ export function MemoryNetworkGraph({
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = !software;
+    controls.enableDamping = !liteMode;
     controls.dampingFactor = 0.06;
     controls.rotateSpeed = 0.72;
     controls.zoomSpeed = 0.9;
     controls.minDistance = 9;
     controls.maxDistance = 95;
-    controls.autoRotate = !software && autoOrbitRef.current;
+    controls.autoRotate = !liteMode && autoOrbitRef.current;
     controls.autoRotateSpeed = 0.45;
     controls.target.set(0, 0, 0);
     controlsRef.current = controls;
@@ -498,6 +502,7 @@ export function MemoryNetworkGraph({
       camera.position.set(0, 18, 44);
       controls.target.set(0, 0, 0);
       controls.update();
+      renderOnceRef.current?.();
     };
 
     // 3-point neural lighting
@@ -876,6 +881,20 @@ export function MemoryNetworkGraph({
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
 
+    const renderStaticFrame = () => {
+      if (disposed) return;
+      renderer.render(scene, camera);
+      updateProjectedTags();
+    };
+    renderOnceRef.current = renderStaticFrame;
+
+    const handleControlsChange = () => {
+      if (lowGraphicsMode) {
+        renderStaticFrame();
+      }
+    };
+    controls.addEventListener('change', handleControlsChange);
+
     const resizeObserver = new ResizeObserver(() => {
       if (disposed || !mountEl) return;
       const nextW = Math.max(320, mountEl.clientWidth || width);
@@ -883,12 +902,16 @@ export function MemoryNetworkGraph({
       camera.aspect = nextW / nextH;
       camera.updateProjectionMatrix();
       renderer.setSize(nextW, nextH);
-      updateProjectedTags();
+      if (lowGraphicsMode) {
+        renderStaticFrame();
+      } else {
+        updateProjectedTags();
+      }
     });
     resizeObserver.observe(mountEl);
 
     const scheduleNext = () => {
-      if (disposed) return;
+      if (disposed || lowGraphicsMode) return;
       if (software) {
         afterDraw(gl, tick);
       } else {
@@ -902,38 +925,40 @@ export function MemoryNetworkGraph({
       const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
       prevTime = now;
 
-      // Animate core & orbital rings
-      cageMesh.rotation.y += dt * 0.25;
-      ringA.rotation.z += dt * 0.36;
-      ringB.rotation.x -= dt * 0.28;
-      ringC.rotation.y += dt * 0.22;
-      dustPoints.rotation.y += dt * 0.03;
+      if (!lowGraphicsMode) {
+        // Animate core & orbital rings
+        cageMesh.rotation.y += dt * 0.25;
+        ringA.rotation.z += dt * 0.36;
+        ringB.rotation.x -= dt * 0.28;
+        ringC.rotation.y += dt * 0.22;
+        dustPoints.rotation.y += dt * 0.03;
 
-      // Advance synaptic impulses along cobweb threads
-      if (edges.length > 0) {
-        for (let i = 0; i < impulseCount; i++) {
-          let t = impulseProgress[i] + dt * impulseSpeeds[i];
-          if (t >= 1) {
-            t = t % 1;
-            impulseEdgeIndices[i] = (impulseEdgeIndices[i] + 13) % edges.length;
+        // Advance synaptic impulses along cobweb threads
+        if (edges.length > 0) {
+          for (let i = 0; i < impulseCount; i++) {
+            let t = impulseProgress[i] + dt * impulseSpeeds[i];
+            if (t >= 1) {
+              t = t % 1;
+              impulseEdgeIndices[i] = (impulseEdgeIndices[i] + 13) % edges.length;
+            }
+            impulseProgress[i] = t;
+            const e = edges[impulseEdgeIndices[i]];
+            const a = nodes[e.sourceIdx].position;
+            const b = nodes[e.targetIdx].position;
+            lerpVec.lerpVectors(a, b, t);
+            impulsePositions[i * 3] = lerpVec.x;
+            impulsePositions[i * 3 + 1] = lerpVec.y;
+            impulsePositions[i * 3 + 2] = lerpVec.z;
           }
-          impulseProgress[i] = t;
-          const e = edges[impulseEdgeIndices[i]];
-          const a = nodes[e.sourceIdx].position;
-          const b = nodes[e.targetIdx].position;
-          lerpVec.lerpVectors(a, b, t);
-          impulsePositions[i * 3] = lerpVec.x;
-          impulsePositions[i * 3 + 1] = lerpVec.y;
-          impulsePositions[i * 3 + 2] = lerpVec.z;
+          impulseAttr.needsUpdate = true;
         }
-        impulseAttr.needsUpdate = true;
       }
 
-      controls.autoRotate = !software && autoOrbitRef.current;
+      controls.autoRotate = !liteMode && autoOrbitRef.current;
       controls.update();
       renderer.render(scene, camera);
 
-      if (now - lastTagUpdate > 110) {
+      if (lowGraphicsMode || now - lastTagUpdate > 110) {
         lastTagUpdate = now;
         updateProjectedTags();
       }
@@ -948,6 +973,7 @@ export function MemoryNetworkGraph({
       disposed = true;
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      controls.removeEventListener('change', handleControlsChange);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
@@ -963,8 +989,9 @@ export function MemoryNetworkGraph({
       controlsRef.current = null;
       cameraRef.current = null;
       resetViewRef.current = null;
+      renderOnceRef.current = null;
     };
-  }, [graphData]);
+  }, [graphData, lowGraphicsMode]);
 
   const zoomStep = (factor: number) => {
     const cam = cameraRef.current;

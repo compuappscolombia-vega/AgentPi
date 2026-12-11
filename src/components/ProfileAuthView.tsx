@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import { listSavedProfileSummaries } from '../lib/localAuth';
 import type {
+  AgentRole,
   AppThemeId,
+  BoardroomProject,
   MemoryCategory,
   MemoryItem,
   PiLocalSnapshot,
@@ -61,6 +63,7 @@ interface ProfileAuthViewProps {
   sessionsCount: number;
   memoriesCount: number;
   rolesCount: number;
+  roles: AgentRole[];
   memories: MemoryItem[];
   cloudMemoryCategories: MemoryCategory[];
   onChangeCloudMemoryCategories: (categories: MemoryCategory[]) => void;
@@ -84,6 +87,9 @@ interface ProfileAuthViewProps {
   onLogout: () => Promise<void>;
   onExportSnapshot: () => PiLocalSnapshot;
   onImportSnapshot: (snapshot: PiLocalSnapshot) => Promise<void>;
+  onImportBoardroomProjects: (
+    projects: BoardroomProject[],
+  ) => Promise<{ addedCount: number; updatedCount: number }>;
   onLockWithPassphrase: (passphrase: string) => Promise<void>;
   onWipeAllData: () => Promise<void>;
 }
@@ -95,6 +101,7 @@ export function ProfileAuthView({
   sessionsCount,
   memoriesCount,
   rolesCount,
+  roles,
   memories,
   cloudMemoryCategories,
   onChangeCloudMemoryCategories,
@@ -109,6 +116,7 @@ export function ProfileAuthView({
   onLogout,
   onExportSnapshot,
   onImportSnapshot,
+  onImportBoardroomProjects,
   onLockWithPassphrase,
   onWipeAllData,
 }: ProfileAuthViewProps) {
@@ -855,8 +863,10 @@ export function ProfileAuthView({
           sessionsCount={sessionsCount}
           memoriesCount={memoriesCount}
           rolesCount={rolesCount}
+          roles={roles}
           onExportSnapshot={onExportSnapshot}
           onImportSnapshot={onImportSnapshot}
+          onImportBoardroomProjects={onImportBoardroomProjects}
           onLockWithPassphrase={onLockWithPassphrase}
           onWipeAllData={onWipeAllData}
         />

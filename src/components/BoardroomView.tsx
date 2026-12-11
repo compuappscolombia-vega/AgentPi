@@ -30,6 +30,7 @@ import {
   Square,
   Sticker,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   Video,
@@ -67,6 +68,8 @@ import {
 import {
   downloadBoardroomJson,
   downloadBoardroomMarkdown,
+  mergeImportedBoardroomProjects,
+  parseBoardroomImportContent,
 } from '../lib/boardroomExport';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
@@ -389,11 +392,49 @@ export function BoardroomView({
   const [webSearching, setWebSearching] = useState(false);
   const [exportScope, setExportScope] = useState<'active' | 'all'>('active');
   const [exportedFormat, setExportedFormat] = useState<'md' | 'json' | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const boardroomImportInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const chatFeedEndRef = useRef<HTMLDivElement | null>(null);
   const lastVoiceDraftIdRef = useRef<number | null>(null);
+
+  const handleImportBoardroomFile = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBoardError(null);
+    setImportNotice(null);
+    try {
+      const text = await file.text();
+      const parsed = parseBoardroomImportContent(text, file.name, roles);
+      if (parsed.projects.length === 0) {
+        throw new Error(
+          'El archivo seleccionado no contiene proyectos de Mesa Redonda.',
+        );
+      }
+      const { merged, addedCount, updatedCount, firstImportedId } =
+        mergeImportedBoardroomProjects(effectiveProjects, parsed.projects);
+      onUpdateProjects(merged);
+      if (firstImportedId) {
+        setSelectedProjectId(firstImportedId);
+      }
+      setImportNotice(
+        `Importado (${parsed.sourceFormat.toUpperCase()}): ${addedCount} nuevo(s), ${updatedCount} fusionado(s).`,
+      );
+      window.setTimeout(() => setImportNotice(null), 3500);
+    } catch (err) {
+      setBoardError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo importar el archivo JSON o Markdown.',
+      );
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   useEffect(() => {
     if (!voiceDraft || lastVoiceDraftIdRef.current === voiceDraft.id) return;
@@ -1348,6 +1389,22 @@ export function BoardroomView({
                 )}
                 <span>{exportedFormat === 'json' ? 'JSON listo' : 'Exportar .JSON'}</span>
               </button>
+              <button
+                type="button"
+                onClick={() => boardroomImportInputRef.current?.click()}
+                title="Importar proyectos y actas de Mesa Redonda desde archivos .JSON o .MD"
+                className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <Upload className="h-3.5 w-3.5 text-fuchsia-600 dark:text-fuchsia-400" />
+                <span>{importNotice ? 'Importado' : 'Importar .JSON/.MD'}</span>
+              </button>
+              <input
+                ref={boardroomImportInputRef}
+                type="file"
+                accept=".json,.md,.markdown,application/json,text/markdown,text/plain"
+                onChange={handleImportBoardroomFile}
+                className="hidden"
+              />
             </div>
 
             <button
@@ -1360,6 +1417,11 @@ export function BoardroomView({
             </button>
           </div>
         </div>
+        {importNotice && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+            {importNotice}
+          </div>
+        )}
 
         {/* New Project Panel */}
         {showNewProject && (
