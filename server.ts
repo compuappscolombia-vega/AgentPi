@@ -7392,6 +7392,7 @@ async function startServer() {
 
     try {
       let rpcResult: McpJsonRpcResponse | null = null;
+      let latestSessionId = body.sessionId;
       const runStreamableCall = async () => {
         let activeSession = body.sessionId;
         try {
@@ -7406,6 +7407,7 @@ async function startServer() {
             rpcParams: { name: toolName, arguments: toolArgs },
             signal: controller.signal,
           });
+          if (callRes.sessionId) latestSessionId = callRes.sessionId;
           return callRes.payload;
         } catch (err) {
           const st = (err as { status?: number }).status;
@@ -7426,6 +7428,7 @@ async function startServer() {
               signal: controller.signal,
             });
             activeSession = initRes.sessionId;
+            latestSessionId = activeSession;
             await mcpStreamableRpc({
               url: target.url,
               headers,
@@ -7447,6 +7450,7 @@ async function startServer() {
               rpcParams: { name: toolName, arguments: toolArgs },
               signal: controller.signal,
             });
+            if (retryRes.sessionId) latestSessionId = retryRes.sessionId;
             return retryRes.payload;
           }
           throw err;
@@ -7739,6 +7743,7 @@ async function startServer() {
       res.json({
         ok: true,
         toolName,
+        ...(latestSessionId ? { sessionId: latestSessionId } : {}),
         isError: Boolean(resultObj.isError),
         textOutputs,
         assets,
@@ -7778,6 +7783,314 @@ async function startServer() {
         error:
           msg === 'AbortError' || (err as Error).name === 'AbortError'
             ? `Tiempo de espera agotado ejecutando tool MCP "${toolName}".`
+            : msg,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/mcp/resource', async (req, res) => {
+    const body = (req.body || {}) as {
+      serverUrl?: string;
+      command?: string;
+      transport?: 'auto' | 'streamable-http' | 'sse' | 'stdio';
+      sessionId?: string;
+      uri?: string;
+      authMode?: string;
+      secretEnvVar?: string;
+      proxyEnabled?: boolean;
+      proxyUrl?: string;
+      customHeaderName?: string;
+      customHeaderValue?: string;
+      customHeaders?: DynamicHeaderInput[];
+    };
+
+    const uri = (body.uri || '').trim();
+    if (!uri) {
+      res.status(400).json({ ok: false, uri: '', contents: [], textOutputs: [], assets: [], error: 'Falta la URI del recurso MCP a consultar.' });
+      return;
+    }
+
+    const allowLocal = isRequestLocal(req);
+    const transportPref = body.transport || 'auto';
+    const isBuiltinFrameo = isBuiltinFrameoMcpUrl(body.serverUrl);
+
+    if (isBuiltinFrameo) {
+      const startedAt = Date.now();
+      try {
+        if (uri.includes('models')) {
+          const live = await resolveLiveFrameoMcpCatalog({
+            secretEnvVar: body.secretEnvVar || 'FRAMEO_API_KEY',
+            allowLocal,
+            proxyEnabled: Boolean(body.proxyEnabled),
+            proxyUrl: body.proxyUrl,
+          });
+          const txt = JSON.stringify(live.discovered?.models || [], null, 2);
+          res.json({
+            ok: true,
+            uri,
+            contents: [{ uri, mimeType: 'application/json', text: txt }],
+            textOutputs: [txt],
+            assets: [],
+            latencyMs: Math.max(1, Date.now() - startedAt),
+          });
+          return;
+        }
+        res.status(400).json({
+          ok: false,
+          uri,
+          contents: [],
+          textOutputs: [],
+          assets: [],
+          error: `El recurso "${uri}" es informativo en el puente directo de Frameo.`,
+        });
+      } catch (err) {
+        res.status(400).json({
+          ok: false,
+          uri,
+          contents: [],
+          textOutputs: [],
+          assets: [],
+          error: err instanceof Error ? err.message : 'Error leyendo recurso Frameo.',
+        });
+      }
+      return;
+    }
+
+    let target: { ok: true; url: string; parsed: URL } | { ok: false; error: string };
+    let proxyResolved: { ok: true; url: string | null } | { ok: false; error: string };
+    let headers: Record<string, string> = {};
+    let proxyAuthHeader: string | undefined;
+
+    if (transportPref === 'stdio') {
+      target = { ok: true, url: (body.command || body.serverUrl || '').trim(), parsed: new URL('http://localhost') };
+      proxyResolved = { ok: true, url: null };
+    } else {
+      target = validateOutboundUrl(body.serverUrl, '', allowLocal);
+      if (!target.ok) {
+        res.status(400).json({ ok: false, uri, contents: [], textOutputs: [], assets: [], error: target.error });
+        return;
+      }
+      proxyResolved = resolveProxyUrl(body.proxyUrl, allowLocal, {
+        targetUrl: target.url,
+        proxyEnabled: Boolean(body.proxyEnabled),
+      });
+      if (!proxyResolved.ok) {
+        res.status(400).json({ ok: false, uri, contents: [], textOutputs: [], assets: [], error: proxyResolved.error });
+        return;
+      }
+      const built = buildMcpAuthAndHeaders(body);
+      headers = built.headers;
+      proxyAuthHeader = built.proxyAuthHeader;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    const startedAt = Date.now();
+
+    if (transportPref !== 'stdio') {
+      const oauthToken = await getValidMcpOAuthToken({
+        serverUrl: target.url,
+        allowLocal,
+        proxyUrl: proxyResolved.url,
+        proxyAuthHeader,
+        signal: controller.signal,
+      });
+      if (oauthToken) {
+        headers.Authorization = `Bearer ${oauthToken}`;
+      }
+    }
+
+    try {
+      let rpcResult: McpJsonRpcResponse | null = null;
+      let latestSessionId = body.sessionId;
+
+      if (transportPref === 'stdio') {
+        rpcResult = await mcpStdioSession({
+          command: target.url,
+          allowLocal,
+          secretEnvVar: body.secretEnvVar,
+          signal: controller.signal,
+          run: async (sendRpc) => {
+            await sendRpc('initialize', {
+              protocolVersion: '2025-03-26',
+              capabilities: {},
+              clientInfo: { name: 'PiAgent Studio', version: '1.0.0' },
+            });
+            await sendRpc('notifications/initialized', undefined, true).catch(() => {});
+            return await sendRpc('resources/read', { uri });
+          },
+        });
+      } else if (
+        transportPref === 'sse' ||
+        (transportPref === 'auto' && target.parsed.pathname.toLowerCase().endsWith('/sse'))
+      ) {
+        const baseOrigin = `${target.parsed.protocol}//${target.parsed.host}`;
+        rpcResult = await mcpLegacySseSession({
+          sseUrl: target.url,
+          baseOrigin,
+          allowLocal,
+          headers,
+          proxyUrl: proxyResolved.url,
+          proxyAuthHeader,
+          signal: controller.signal,
+          run: async (sendRpc) => {
+            await sendRpc('initialize', {
+              protocolVersion: '2024-11-05',
+              capabilities: {},
+              clientInfo: { name: 'PiAgent Studio', version: '1.0.0' },
+            });
+            await sendRpc('notifications/initialized', undefined, true).catch(() => {});
+            return await sendRpc('resources/read', { uri });
+          },
+        });
+      } else {
+        try {
+          const readRes = await mcpStreamableRpc({
+            url: target.url,
+            headers,
+            proxyUrl: proxyResolved.url,
+            proxyAuthHeader,
+            sessionId: body.sessionId,
+            method: 'resources/read',
+            rpcId: 20,
+            rpcParams: { uri },
+            signal: controller.signal,
+          });
+          if (readRes.sessionId) latestSessionId = readRes.sessionId;
+          rpcResult = readRes.payload;
+        } catch (err) {
+          const st = (err as { status?: number }).status;
+          if (st === 400 || st === 404) {
+            const initRes = await mcpStreamableRpc({
+              url: target.url,
+              headers,
+              proxyUrl: proxyResolved.url,
+              proxyAuthHeader,
+              method: 'initialize',
+              rpcId: 19,
+              rpcParams: {
+                protocolVersion: '2025-03-26',
+                capabilities: {},
+                clientInfo: { name: 'PiAgent Studio', version: '1.0.0' },
+              },
+              signal: controller.signal,
+            });
+            latestSessionId = initRes.sessionId;
+            await mcpStreamableRpc({
+              url: target.url,
+              headers,
+              proxyUrl: proxyResolved.url,
+              proxyAuthHeader,
+              sessionId: latestSessionId,
+              method: 'notifications/initialized',
+              isNotification: true,
+              signal: controller.signal,
+            }).catch(() => {});
+            const retryRes = await mcpStreamableRpc({
+              url: target.url,
+              headers,
+              proxyUrl: proxyResolved.url,
+              proxyAuthHeader,
+              sessionId: latestSessionId,
+              method: 'resources/read',
+              rpcId: 21,
+              rpcParams: { uri },
+              signal: controller.signal,
+            });
+            if (retryRes.sessionId) latestSessionId = retryRes.sessionId;
+            rpcResult = retryRes.payload;
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (rpcResult?.error) {
+        throw new Error(rpcResult.error.message || `El servidor MCP no pudo leer el recurso "${uri}".`);
+      }
+
+      const resultObj = (rpcResult?.result || {}) as {
+        contents?: Array<{
+          uri?: string;
+          mimeType?: string;
+          text?: string;
+          blob?: string;
+        }>;
+      };
+      const contents = Array.isArray(resultObj.contents) ? resultObj.contents : [];
+      const textOutputs: string[] = [];
+      const assets: Array<{
+        kind: 'image' | 'video' | 'gif' | 'audio';
+        mimeType: string;
+        dataUrl: string;
+        sourceUrl?: string;
+        name?: string;
+      }> = [];
+
+      for (const item of contents) {
+        if (typeof item.text === 'string' && item.text.trim()) {
+          textOutputs.push(item.text);
+        }
+        const mime = (item.mimeType || '').toLowerCase();
+        if (
+          item.blob &&
+          (mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/'))
+        ) {
+          assets.push({
+            kind: mime.startsWith('video/')
+              ? 'video'
+              : mime.startsWith('audio/')
+                ? 'audio'
+                : mime === 'image/gif'
+                  ? 'gif'
+                  : 'image',
+            mimeType: mime,
+            dataUrl: `data:${mime};base64,${item.blob}`,
+            sourceUrl: item.uri || uri,
+            name: item.uri || uri,
+          });
+        }
+      }
+
+      res.json({
+        ok: true,
+        uri,
+        ...(latestSessionId ? { sessionId: latestSessionId } : {}),
+        contents,
+        textOutputs,
+        assets,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+      });
+    } catch (err) {
+      const statusErr = err as Error & { status?: number; wwwAuthenticate?: string };
+      const msg = err instanceof Error ? err.message : String(err);
+      if (statusErr.status === 401) {
+        const resourceMetadataUrl = parseWwwAuthenticateResourceMetadata(
+          statusErr.wwwAuthenticate,
+        );
+        res.status(401).json({
+          ok: false,
+          requiresOAuth: true,
+          ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
+          uri,
+          contents: [],
+          textOutputs: [],
+          assets: [],
+          error: `Tu sesión OAuth expiró al consultar el recurso "${uri}".`,
+        });
+        return;
+      }
+      res.status(400).json({
+        ok: false,
+        uri,
+        contents: [],
+        textOutputs: [],
+        assets: [],
+        error:
+          msg === 'AbortError' || (err as Error).name === 'AbortError'
+            ? `Tiempo de espera agotado consultando recurso "${uri}".`
             : msg,
       });
     } finally {

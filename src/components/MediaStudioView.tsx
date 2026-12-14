@@ -42,6 +42,7 @@ import {
   isGoogleFlowMcpTarget,
   logoutMcpOAuth,
   parseMcpCliCommand,
+  readMcpResource,
   sortMcpToolsForStudio,
   startMcpOAuth,
   translateMcpTextsToSpanish,
@@ -51,8 +52,14 @@ import {
   type McpDiscoveredModelInfo,
   type McpEndpointMediaKind,
   type McpGraphicalEndpointMeta,
+  type McpResourceDefinition,
+  type McpResourceReadResult,
   type McpToolDefinition,
 } from '../lib/mcpClient';
+import {
+  buildMcpMentionAlias,
+  executeMcpChatMentions,
+} from '../lib/mcpChatOrchestrator';
 import { McpServerRegistryView } from './McpServerRegistryView';
 import {
   GRADIO_SPACE_PRESETS,
@@ -84,6 +91,7 @@ import {
   type ModelMediaCapabilityResult,
 } from '../lib/webAgentEngine';
 import type {
+  AgentRole,
   ChatAttachment,
   GeneratedMediaItem,
   McpServerProfile,
@@ -303,6 +311,9 @@ export function MediaStudioView({
   const [mcpResolution, setMcpResolution] = useState('');
   const [mcpGenerateAudio, setMcpGenerateAudio] = useState(false);
   const [mcpDiscoveredModels, setMcpDiscoveredModels] = useState<McpDiscoveredModelInfo[]>([]);
+  const [mcpReadingResourceUri, setMcpReadingResourceUri] = useState<string | null>(null);
+  const [mcpResourceResult, setMcpResourceResult] = useState<McpResourceReadResult | null>(null);
+  const [mcpOrchestratingStatus, setMcpOrchestratingStatus] = useState<string | null>(null);
 
   const selectedPreset = useMemo(
     () => MEDIA_ENGINE_CATALOG.find((item) => item.engine === engine) || MEDIA_ENGINE_CATALOG[0],
@@ -1504,6 +1515,8 @@ export function MediaStudioView({
         return <Search className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
       case 'image':
         return <ImageIcon className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
+      case 'utility':
+        return <SlidersHorizontal className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />;
       default:
         return <Sparkles className="h-4 w-4 text-blue-600 dark:text-cyan-400 shrink-0" />;
     }
@@ -1858,6 +1871,7 @@ export function MediaStudioView({
       }
 
       setMcpCallResult(res);
+      setMcpResourceResult(null);
       if (mcpAutoAddToGallery && res.assets.length > 0) {
         const serverTitle = mcpConnectResult?.serverInfo?.name || 'MCP';
         const usedPromptText =
@@ -1890,6 +1904,155 @@ export function MediaStudioView({
       return false;
     } finally {
       setMcpCalling(false);
+    }
+  };
+
+  const handleReadMcpResource = async (resource: McpResourceDefinition) => {
+    if (!guardAuth(`consultar el recurso MCP ${resource.name || resource.uri}`)) return;
+    if (!mcpConnectResult?.ok || mcpReadingResourceUri) return;
+    setMcpReadingResourceUri(resource.uri);
+    setMcpError(null);
+    try {
+      const cleanTarget = mcpServerUrl.trim();
+      const activeTransport = mcpConnectResult.transportUsed || mcpTransport;
+      const res = await readMcpResource({
+        serverUrl: cleanTarget,
+        ...(activeTransport === 'stdio' ? { command: cleanTarget } : {}),
+        transport: activeTransport,
+        sessionId: mcpConnectResult.sessionId,
+        uri: resource.uri,
+        authMode: activeTransport === 'stdio' ? 'none' : mcpAuthMode,
+        secretEnvVar: mcpSecretEnvVar,
+        ...(activeTransport === 'stdio' ? { proxyEnabled: false } : buildMcpProxyPayload()),
+      });
+      if (!res.ok) {
+        if (res.requiresOAuth) {
+          setMcpOAuthChallenge({
+            serverUrl: cleanTarget,
+            resourceMetadataUrl: res.resourceMetadataUrl,
+          });
+        }
+        throw new Error(res.error || `No se pudo leer el recurso "${resource.uri}".`);
+      }
+      setMcpResourceResult(res);
+      if (mcpAutoAddToGallery && res.assets.length > 0) {
+        const serverTitle = mcpConnectResult.serverInfo?.name || 'MCP';
+        for (const asset of res.assets) {
+          if (asset.kind === 'audio') continue;
+          onAddToGallery(
+            createMediaGalleryItem({
+              kind: asset.kind,
+              title: asset.name || resource.name || resource.uri,
+              prompt: `Recurso MCP · ${resource.uri}`,
+              engineLabel: `MCP (${serverTitle})`,
+              mimeType: asset.mimeType,
+              dataUrl: asset.dataUrl,
+              sourceUrl: asset.sourceUrl,
+            }),
+          );
+        }
+      }
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : 'Error leyendo recurso MCP.');
+    } finally {
+      setMcpReadingResourceUri(null);
+    }
+  };
+
+  const handleRunMcpMultiStepOrchestrator = async () => {
+    if (!guardAuth('orquestar flujo completo MCP')) return;
+    if (!mcpConnectResult?.ok || mcpCalling) return;
+    const cleanPrompt = prompt.trim();
+    if (!cleanPrompt) {
+      setMcpError('Describe primero qué quieres generar o hacer para que el orquestador MCP ejecute los pasos.');
+      return;
+    }
+
+    setMcpCalling(true);
+    setMcpError(null);
+    setMcpOrchestratingStatus('Iniciando orquestación inteligente multi-paso MCP...');
+
+    try {
+      const cleanTarget = mcpServerUrl.trim();
+      const matchingSaved = savedMcpServers.find(
+        (s) => (s.command || s.serverUrl).trim() === cleanTarget,
+      );
+      const activeServer: McpServerProfile = matchingSaved || {
+        id: `studio_ephemeral_${Date.now()}`,
+        name: mcpConnectResult.serverInfo?.name || cleanTarget,
+        serverUrl: cleanTarget,
+        ...(mcpTransport === 'stdio' ? { command: cleanTarget } : {}),
+        transport: mcpConnectResult.transportUsed || mcpTransport,
+        authMode: mcpAuthMode,
+        secretEnvVar: mcpSecretEnvVar,
+        useCorporateProxy: mcpUseCorporateProxy,
+        lastServerInfo: mcpConnectResult.serverInfo?.name,
+        createdAt: Date.now(),
+      };
+      const alias = buildMcpMentionAlias(activeServer);
+      const studioRole: AgentRole = {
+        id: 'studio-mcp-orchestrator',
+        title: 'Orquestador Estudio MCP',
+        domain: 'Multimedia y Automatización MCP',
+        instructions: 'Orquesta herramientas MCP respetando el orden previo necesario.',
+        tone: 'Preciso y técnico',
+        starterPrompts: [],
+        updatedAt: Date.now(),
+      };
+
+      const extras: string[] = [];
+      if (mcpModel.trim()) extras.push(`Modelo preferido: ${mcpModel.trim()}`);
+      if (aspectRatio && aspectRatio !== 'auto') extras.push(`Proporción: ${aspectRatio}`);
+      if (selectedMcpEndpointMeta?.supportsDuration && durationSec) {
+        extras.push(`Duración: ${durationSec} segundos`);
+      }
+      if (mcpResolution.trim()) extras.push(`Resolución: ${mcpResolution.trim()}`);
+
+      const fullPrompt = `@${alias} ${cleanPrompt}${extras.length > 0 ? ` (${extras.join(', ')})` : ''}`;
+
+      const outcome = await executeMcpChatMentions({
+        prompt: fullPrompt,
+        config,
+        activeRole: studioRole,
+        savedServers: [activeServer],
+        onStepUpdate: (step) => {
+          setMcpOrchestratingStatus(
+            `${step.title}${step.detail ? ` — ${step.detail}` : ''}`,
+          );
+        },
+      });
+
+      if (outcome.galleryItems.length > 0 && mcpAutoAddToGallery) {
+        outcome.galleryItems.forEach((g) => onAddToGallery(g));
+      }
+
+      const lastExec = outcome.executions[outcome.executions.length - 1];
+      const allAssets = outcome.executions.flatMap((e) => e.callResult.assets || []);
+      const combinedText = outcome.executions.map((e, idx) =>
+        `=== Paso ${idx + 1}: ${e.toolName} (${e.latencyMs} ms) ===\n${e.callResult.textOutputs.join('\n') || e.callResult.error || '(sin texto)'}`,
+      );
+      const totalLatency = outcome.executions.reduce((acc, e) => acc + e.latencyMs, 0);
+
+      setMcpCallResult({
+        ok: outcome.errors.length === 0 || outcome.executions.some((e) => e.callResult.ok),
+        toolName:
+          outcome.executions.length > 1
+            ? `Flujo (${outcome.executions.map((e) => e.toolName).join(' → ')})`
+            : lastExec?.toolName || selectedMcpTool?.name || 'orquestador',
+        textOutputs: combinedText,
+        assets: allAssets,
+        latencyMs: totalLatency,
+        error: outcome.errors[0],
+      });
+      setMcpResourceResult(null);
+      if (outcome.errors.length > 0 && allAssets.length === 0 && !lastExec?.callResult.ok) {
+        setMcpError(outcome.errors.join(' · '));
+      }
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : 'Error en orquestador MCP.');
+    } finally {
+      setMcpCalling(false);
+      setMcpOrchestratingStatus(null);
     }
   };
 
@@ -4862,20 +5025,53 @@ export function MediaStudioView({
                   )}
 
                   {mcpConnectResult.resources.length > 0 && (
-                    <div className="space-y-1 border-t border-slate-200/70 pt-2 dark:border-slate-800">
-                      <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Recursos expuestos ({mcpConnectResult.resources.length})
-                      </span>
-                      <div className="max-h-24 overflow-y-auto space-y-1">
-                        {mcpConnectResult.resources.slice(0, 8).map((r) => (
-                          <div
-                            key={r.uri}
-                            className="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-700 truncate dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-                            title={r.uri}
-                          >
-                            {r.name || r.uri}
-                          </div>
-                        ))}
+                    <div className="space-y-1.5 border-t border-slate-200/70 pt-2.5 dark:border-slate-800">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                          Recursos expuestos ({mcpConnectResult.resources.length})
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Clic para inspeccionar
+                        </span>
+                      </div>
+                      <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                        Datos de solo lectura del servidor (historial de generaciones, selecciones o catálogos). Pulsa cualquiera para leer su contenido o deja que el orquestador @MCP los consulte automáticamente.
+                      </p>
+                      <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                        {mcpConnectResult.resources.map((r) => {
+                          const isReading = mcpReadingResourceUri === r.uri;
+                          const isSelectedRes = mcpResourceResult?.uri === r.uri;
+                          return (
+                            <button
+                              key={r.uri}
+                              type="button"
+                              disabled={Boolean(mcpReadingResourceUri)}
+                              onClick={() => void handleReadMcpResource(r)}
+                              title={`${r.name || r.uri}${r.description ? ` — ${r.description}` : ''}`}
+                              className={`w-full flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left transition-colors ${
+                                isSelectedRes
+                                  ? 'border-blue-500 bg-blue-50/70 text-blue-900 dark:border-cyan-400 dark:bg-cyan-950/40 dark:text-cyan-100'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span className="block font-mono text-[10px] font-medium truncate">
+                                  {r.name || r.uri}
+                                </span>
+                                {r.name && r.name !== r.uri && (
+                                  <span className="block font-mono text-[9px] text-slate-400 truncate">
+                                    {r.uri}
+                                  </span>
+                                )}
+                              </div>
+                              {isReading ? (
+                                <Loader2 className="h-3 w-3 animate-spin text-blue-600 dark:text-cyan-400 shrink-0" />
+                              ) : (
+                                <ExternalLink className="h-3 w-3 text-slate-400 shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -5190,9 +5386,55 @@ export function MediaStudioView({
                         className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                       />
                     </div>
-                  ) : (
+                  ) : selectedMcpEndpointMeta.requiredExtraFields.length === 0 ? (
                     <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
                       Este endpoint funciona directamente con un clic, sin necesidad de escribir parámetros manuales.
+                    </div>
+                  ) : null}
+
+                  {selectedMcpEndpointMeta.requiredExtraFields.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {selectedMcpEndpointMeta.requiredExtraFields.map((ef) => (
+                        <label key={ef.key} className="block space-y-1">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                            {ef.key.replace(/_/g, ' ')}
+                            {ef.required && <span className="ml-1 text-rose-500">*</span>}
+                          </span>
+                          {Array.isArray(ef.enum) && ef.enum.length > 0 ? (
+                            <select
+                              value={String(mcpToolArgs[ef.key] ?? ef.enum[0])}
+                              onChange={(e) =>
+                                setMcpToolArgs((prev) => ({ ...prev, [ef.key]: e.target.value }))
+                              }
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                            >
+                              {ef.enum.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type={ef.type === 'number' || ef.type === 'integer' ? 'number' : 'text'}
+                              value={String(mcpToolArgs[ef.key] ?? '')}
+                              onChange={(e) =>
+                                setMcpToolArgs((prev) => ({
+                                  ...prev,
+                                  [ef.key]:
+                                    ef.type === 'number' || ef.type === 'integer'
+                                      ? e.target.value === ''
+                                        ? ''
+                                        : Number(e.target.value)
+                                      : e.target.value,
+                                }))
+                              }
+                              placeholder={mcpTr(ef.description) || `Opcional o auto vía orquestador...`}
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                            />
+                          )}
+                        </label>
+                      ))}
                     </div>
                   )}
 
@@ -5355,30 +5597,55 @@ export function MediaStudioView({
                     <span>Guardar automáticamente imágenes/videos devueltos en la Galería de Sesión</span>
                   </label>
 
-                  <button
-                    type="submit"
-                    disabled={
-                      mcpCalling ||
-                      (selectedMcpEndpointMeta.supportsPrompt && !prompt.trim())
-                    }
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500"
-                  >
-                    {mcpCalling ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>Generando con {selectedMcpEndpointMeta.displayTitle}...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>
-                          {selectedMcpEndpointMeta.isMediaGenerator
-                            ? `Generar ${selectedMcpEndpointMeta.badgeLabel} con MCP`
-                            : `Enviar a ${selectedMcpEndpointMeta.displayTitle}`}
-                        </span>
-                      </>
+                  {mcpOrchestratingStatus && (
+                    <div className="rounded-lg border border-cyan-500/40 bg-cyan-50/60 px-3 py-2 text-[11px] font-medium text-cyan-900 dark:bg-cyan-950/35 dark:text-cyan-200">
+                      {mcpOrchestratingStatus}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="submit"
+                      disabled={
+                        mcpCalling ||
+                        (selectedMcpEndpointMeta.supportsPrompt && !prompt.trim())
+                      }
+                      className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500"
+                    >
+                      {mcpCalling && !mcpOrchestratingStatus ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Generando con {selectedMcpEndpointMeta.displayTitle}...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>
+                            {selectedMcpEndpointMeta.isMediaGenerator
+                              ? `Generar ${selectedMcpEndpointMeta.badgeLabel} con MCP`
+                              : `Enviar a ${selectedMcpEndpointMeta.displayTitle}`}
+                          </span>
+                        </>
+                      )}
+                    </button>
+
+                    {(mcpConnectResult?.tools.length || 0) > 2 && selectedMcpEndpointMeta.supportsPrompt && (
+                      <button
+                        type="button"
+                        disabled={mcpCalling || !prompt.trim()}
+                        onClick={() => void handleRunMcpMultiStepOrchestrator()}
+                        title="Ejecuta automáticamente pasos previos (show_home, proyectos, modelos) en orden antes de generar"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-50/80 px-3.5 py-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-45 dark:border-cyan-400/40 dark:bg-cyan-950/40 dark:text-cyan-200 dark:hover:bg-cyan-900/50 whitespace-nowrap"
+                      >
+                        {mcpOrchestratingStatus ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Wand2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>Orquestar Flujo @MCP</span>
+                      </button>
                     )}
-                  </button>
+                  </div>
                 </form>
                 )
               ) : (
@@ -5651,6 +5918,35 @@ export function MediaStudioView({
 
                     return responseBlock;
                   })()}
+                </div>
+              )}
+
+              {/* Exposed Resource Read Result Viewer */}
+              {mcpResourceResult && (
+                <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      Recurso MCP · {mcpResourceResult.uri}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                      {mcpResourceResult.contents.length} bloque(s) · {mcpResourceResult.latencyMs || 0} ms
+                    </span>
+                  </div>
+                  {mcpResourceResult.assets.map((asset, idx) =>
+                    isSafeDisplayMediaUrl(asset.dataUrl) ? (
+                      <div key={`res-asset-${idx}`} className="overflow-hidden rounded-lg bg-slate-950 p-2">
+                        {asset.mimeType.startsWith('video/') ? (
+                          <video src={asset.dataUrl} controls className="max-h-60 w-full object-contain" />
+                        ) : (
+                          <img src={asset.dataUrl} alt={asset.name || mcpResourceResult.uri} className="max-h-60 w-full object-contain" />
+                        )}
+                      </div>
+                    ) : null,
+                  )}
+                  <pre className="max-h-64 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-slate-100 whitespace-pre-wrap">
+                    {formatMcpResponseOutputs(mcpResourceResult.textOutputs).formattedText ||
+                      JSON.stringify(mcpResourceResult.contents, null, 2)}
+                  </pre>
                 </div>
               )}
             </div>

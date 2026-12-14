@@ -4,9 +4,12 @@ import {
   callMcpTool,
   classifyMcpToolEndpoint,
   connectMcpServer,
+  readMcpResource,
   type McpCallResult,
   type McpConnectResult,
   type McpExtractedAsset,
+  type McpJsonSchemaProperty,
+  type McpResourceReadResult,
   type McpToolDefinition,
 } from './mcpClient';
 import { runSingleModelCompletion } from './webAgentEngine';
@@ -47,8 +50,28 @@ const GENERIC_ALIAS_WORDS = new Set([
   'serve',
 ]);
 
-export function buildMcpMentionAlias(srv: Pick<McpServerProfile, 'name' | 'serverUrl' | 'command'>): string {
+function normalizeToken(value: string): string {
+  return stripDiacritics(value).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function isMantoOrFrameoServer(
+  srv: Pick<McpServerProfile, 'name' | 'serverUrl' | 'command' | 'lastServerInfo'>,
+): boolean {
+  const hay = `${srv.name || ''} ${srv.serverUrl || ''} ${srv.command || ''} ${srv.lastServerInfo || ''}`.toLowerCase();
+  return hay.includes('manto') || hay.includes('frameo');
+}
+
+export function buildMcpMentionAlias(
+  srv: Pick<McpServerProfile, 'name' | 'serverUrl' | 'command' | 'lastServerInfo'>,
+): string {
+  const infoLower = stripDiacritics((srv.lastServerInfo || '').trim()).toLowerCase();
   const rawName = stripDiacritics((srv.name || '').trim());
+
+  // Manto (formerly Frameo): prefer @Manto when serverInfo identifies Manto or user named it Manto
+  if (infoLower === 'manto' || /\bmanto\b/.test(infoLower) || /\bmanto\b/i.test(rawName)) {
+    return 'Manto';
+  }
+
   const words = rawName
     .split(/[\s·\-_/(),:[\]]+/)
     .map((w) => w.replace(/[^A-Za-z0-9]/g, ''))
@@ -81,14 +104,11 @@ export function buildMcpMentionAlias(srv: Pick<McpServerProfile, 'name' | 'serve
   return 'MCPServer';
 }
 
-function normalizeToken(value: string): string {
-  return stripDiacritics(value).toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
 export interface McpMentionCandidate {
   server: McpServerProfile;
   alias: string;
   normalizedAlias: string;
+  altNormalizedAliases: string[];
 }
 
 export function getMcpMentionCandidates(
@@ -102,10 +122,22 @@ export function getMcpMentionCandidates(
     const count = (usedAliases.get(key) || 0) + 1;
     usedAliases.set(key, count);
     const alias = count > 1 ? `${baseAlias}${count}` : baseAlias;
+
+    const altSet = new Set<string>([normalizeToken(alias)]);
+    if (server.lastServerInfo) {
+      const infoTok = normalizeToken(server.lastServerInfo);
+      if (infoTok.length >= 2) altSet.add(infoTok);
+    }
+    if (isMantoOrFrameoServer(server)) {
+      altSet.add('manto');
+      altSet.add('frameo');
+    }
+
     return {
       server,
       alias,
       normalizedAlias: normalizeToken(alias),
+      altNormalizedAliases: Array.from(altSet),
     };
   });
 
@@ -115,10 +147,13 @@ export function getMcpMentionCandidates(
   return all.filter((item) => {
     const normName = normalizeToken(item.server.name);
     const normTarget = normalizeToken(item.server.command || item.server.serverUrl);
+    const normInfo = normalizeToken(item.server.lastServerInfo || '');
     return (
       item.normalizedAlias.includes(cleanQuery) ||
+      item.altNormalizedAliases.some((a) => a.includes(cleanQuery)) ||
       normName.includes(cleanQuery) ||
-      normTarget.includes(cleanQuery)
+      normTarget.includes(cleanQuery) ||
+      normInfo.includes(cleanQuery)
     );
   });
 }
@@ -165,17 +200,24 @@ export function resolveMcpMentionsInText(
     const norm = normalizeToken(rawToken);
     if (!norm) continue;
 
-    // 1. Exact alias or exact server normalized name
+    // 1. Exact alias (including Manto <-> Frameo dual alias) or exact normalized name
     let found =
-      candidates.find((c) => c.normalizedAlias === norm) ||
+      candidates.find(
+        (c) => c.normalizedAlias === norm || c.altNormalizedAliases.includes(norm),
+      ) ||
       candidates.find((c) => normalizeToken(c.server.name) === norm);
 
-    // 2. Prefix match on alias or words inside server name
+    // 2. Prefix match on alias, alt aliases, or words inside server name
     if (!found) {
       found =
-        candidates.find((c) => c.normalizedAlias.startsWith(norm) || norm.startsWith(c.normalizedAlias)) ||
+        candidates.find(
+          (c) =>
+            c.normalizedAlias.startsWith(norm) ||
+            norm.startsWith(c.normalizedAlias) ||
+            c.altNormalizedAliases.some((a) => a.startsWith(norm) || norm.startsWith(a)),
+        ) ||
         candidates.find((c) =>
-          stripDiacritics(c.server.name)
+          stripDiacritics(`${c.server.name} ${c.server.lastServerInfo || ''}`)
             .toLowerCase()
             .split(/[\s·\-_/(),:[\]]+/)
             .some((w) => {
@@ -185,10 +227,10 @@ export function resolveMcpMentionsInText(
         );
     }
 
-    // 3. Substring match against server name or URL/command
+    // 3. Substring match against server name, lastServerInfo, or URL/command
     if (!found && norm.length >= 3) {
       found = candidates.find((c) => {
-        const hay = `${normalizeToken(c.server.name)} ${normalizeToken(c.server.serverUrl)} ${normalizeToken(c.server.command || '')}`;
+        const hay = `${normalizeToken(c.server.name)} ${normalizeToken(c.server.lastServerInfo || '')} ${normalizeToken(c.server.serverUrl)} ${normalizeToken(c.server.command || '')}`;
         return hay.includes(norm);
       });
     }
@@ -199,15 +241,17 @@ export function resolveMcpMentionsInText(
         matchedIds.add(found.server.id);
         matched.push({
           server: found.server,
-          alias: found.alias,
+          alias: norm === 'manto' ? 'Manto' : found.alias,
           rawMention: `@${rawToken}`,
         });
       }
     } else {
-      // Only treat as potential unmatched MCP if user has saved servers or it matches a known catalog word
-      const looksCatalog = MCP_SERVER_CATALOG.some((cat) =>
-        normalizeToken(cat.name + cat.id + cat.serverUrl).includes(norm),
-      );
+      const looksCatalog =
+        norm === 'manto' ||
+        norm === 'frameo' ||
+        MCP_SERVER_CATALOG.some((cat) =>
+          normalizeToken(cat.name + cat.id + cat.serverUrl).includes(norm),
+        );
       if (savedServers.length > 0 || looksCatalog) {
         unmatched.push(`@${rawToken}`);
       }
@@ -230,12 +274,19 @@ export function resolveMcpMentionsInText(
 function pickFallbackMcpTool(
   tools: McpToolDefinition[],
   prompt: string,
+  extraContextArgs: Record<string, unknown> = {},
 ): { tool: McpToolDefinition; args: Record<string, unknown> } {
   const lower = stripDiacritics(prompt).toLowerCase();
-  const wantsVideo = /\b(video|animacion|clip|pelicula|veo|kling|sora|runway|luma|mp4)\b/.test(lower);
-  const wantsImage = /\b(imagen|foto|ilustracion|dibujo|dise[nñ]a|genera|crea|poster|logo|avatar|render)\b/.test(lower);
+  const wantsVideo = /\b(video|animacion|clip|pelicula|veo|kling|sora|runway|luma|mp4|second|seconds|seg)\b/.test(
+    lower,
+  );
+  const wantsImage = /\b(imagen|image|foto|photo|ilustracion|dibujo|dise[nñ]a|genera|crea|poster|logo|avatar|render|picture)\b/.test(
+    lower,
+  );
   const wantsAudio = /\b(audio|voz|musica|sonido|song|tts)\b/.test(lower);
-  const wantsSearch = /\b(busca|search|lista|models|modelos|whoami|info|estado|status|explore)\b/.test(lower);
+  const wantsSearch = /\b(busca|search|lista|models|modelos|whoami|info|estado|status|explore|skills|proyectos)\b/.test(
+    lower,
+  );
 
   const promptWords = lower
     .split(/[^a-z0-9]+/)
@@ -258,6 +309,10 @@ function pickFallbackMcpTool(
       score += 18;
     }
 
+    if (meta.isMediaGenerator && /^(?:generate|create|make|render)/i.test(tool.name)) {
+      score += 12;
+    }
+
     for (const w of promptWords) {
       if (hay.includes(w)) score += 10;
     }
@@ -269,19 +324,27 @@ function pickFallbackMcpTool(
   }
 
   const aspectMatch = /\b(16:9|9:16|4:3|3:4|1:1)\b/.exec(prompt)?.[1];
+  const durMatch = /\b(\d{1,2})[- ]?(?:second|seconds|sec|secs|segundo|segundos|s)\b/i.exec(prompt);
   const args = buildMcpArgsFromPromptStudio({
     tool: bestTool,
     prompt: prompt || 'Ejecutar herramienta solicitada',
     aspectRatio: aspectMatch,
+    durationSec: durMatch ? Number(durMatch[1]) : undefined,
+    baseArgs: extraContextArgs,
   });
 
   return { tool: bestTool, args };
 }
 
-function tryParseToolPlanJson(
+type OrchestratorPlannedAction =
+  | { action: 'call_tool'; tool: McpToolDefinition; args: Record<string, unknown>; reason?: string }
+  | { action: 'read_resource'; uri: string; reason?: string }
+  | { action: 'done'; summary?: string };
+
+function tryParseOrchestratorStepJson(
   raw: string,
   tools: McpToolDefinition[],
-): { tool: McpToolDefinition; args: Record<string, unknown>; reason?: string } | null {
+): OrchestratorPlannedAction | null {
   const cleaned = raw
     .replace(/^[\s\S]*?```(?:json)?/i, '')
     .replace(/```[\s\S]*$/i, '')
@@ -293,13 +356,33 @@ function tryParseToolPlanJson(
 
   try {
     const parsed = JSON.parse(jsonSlice) as {
+      action?: string;
       toolName?: string;
       tool?: string;
       name?: string;
       arguments?: Record<string, unknown>;
       args?: Record<string, unknown>;
+      uri?: string;
+      summary?: string;
       reason?: string;
     };
+
+    const actionType = String(parsed.action || '').trim().toLowerCase();
+    if (actionType === 'done' || actionType === 'finish' || actionType === 'complete') {
+      return {
+        action: 'done',
+        summary: typeof parsed.summary === 'string' ? parsed.summary : parsed.reason,
+      };
+    }
+
+    if (actionType === 'read_resource' && typeof parsed.uri === 'string' && parsed.uri.trim()) {
+      return {
+        action: 'read_resource',
+        uri: parsed.uri.trim(),
+        reason: typeof parsed.reason === 'string' ? parsed.reason : undefined,
+      };
+    }
+
     const requestedName = String(parsed.toolName || parsed.tool || parsed.name || '').trim();
     if (!requestedName) return null;
     const matchedTool =
@@ -314,6 +397,7 @@ function tryParseToolPlanJson(
           ? parsed.args
           : {};
     return {
+      action: 'call_tool',
       tool: matchedTool,
       args: rawArgs,
       reason: typeof parsed.reason === 'string' ? parsed.reason : undefined,
@@ -321,6 +405,131 @@ function tryParseToolPlanJson(
   } catch {
     return null;
   }
+}
+
+function summarizeSchemaPropCompact(prop: McpJsonSchemaProperty, depth = 0): Record<string, unknown> {
+  const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
+  const out: Record<string, unknown> = {
+    type: pType,
+    ...(prop.description ? { desc: prop.description.slice(0, 80) } : {}),
+    ...(Array.isArray(prop.enum) && prop.enum.length > 0 ? { enum: prop.enum.slice(0, 10) } : {}),
+    ...(prop.default !== undefined ? { default: prop.default } : {}),
+  };
+
+  if (depth < 2) {
+    if (pType === 'array' && prop.items) {
+      if (prop.items.properties) {
+        const nested: Record<string, unknown> = {};
+        for (const [nk, np] of Object.entries(prop.items.properties).slice(0, 12)) {
+          nested[nk] = summarizeSchemaPropCompact(np, depth + 1);
+        }
+        out.items = {
+          type: 'object',
+          ...(prop.items.required ? { required: prop.items.required } : {}),
+          properties: nested,
+        };
+      } else {
+        out.itemsType = Array.isArray(prop.items.type) ? prop.items.type[0] : prop.items.type || 'any';
+      }
+    } else if (pType === 'object' && prop.properties) {
+      const nested: Record<string, unknown> = {};
+      for (const [nk, np] of Object.entries(prop.properties).slice(0, 12)) {
+        nested[nk] = summarizeSchemaPropCompact(np, depth + 1);
+      }
+      if (prop.required) out.required = prop.required;
+      out.properties = nested;
+    }
+  }
+  return out;
+}
+
+function prioritizeToolsForPlanner(tools: McpToolDefinition[]): McpToolDefinition[] {
+  const scoreTool = (t: McpToolDefinition) => {
+    const n = t.name.toLowerCase();
+    if (/^(?:show_home|poll_home|list_models|list_skills|open_project|create_project|list_projects|whoami)/.test(n)) {
+      return 3;
+    }
+    if (/^(?:generate|create|make|render|frameo_generate)/.test(n)) {
+      return 2;
+    }
+    if (/^(?:poll|get_|fetch_|edit|upscale|animate)/.test(n)) {
+      return 1;
+    }
+    return 0;
+  };
+  return [...tools].sort((a, b) => scoreTool(b) - scoreTool(a));
+}
+
+function buildCompactPlannerManifest(tools: McpToolDefinition[]): string {
+  const prioritized = prioritizeToolsForPlanner(tools).slice(0, 80);
+  const manifest = prioritized.map((t) => {
+    const params: Record<string, unknown> = {};
+    for (const [k, p] of Object.entries(t.inputSchema?.properties || {}).slice(0, 14)) {
+      params[k] = summarizeSchemaPropCompact(p, 0);
+    }
+    return {
+      name: t.name,
+      desc: (t.description || '').slice(0, 160),
+      required: t.inputSchema?.required || [],
+      params,
+    };
+  });
+  return JSON.stringify(manifest, null, 1).slice(0, 22000);
+}
+
+interface OrchestratorStepHistoryItem {
+  step: number;
+  action: 'call_tool' | 'read_resource';
+  target: string;
+  args?: Record<string, unknown>;
+  ok: boolean;
+  output: string;
+  assetsCount: number;
+  error?: string;
+}
+
+function extractContextIdsFromHistory(history: OrchestratorStepHistoryItem[]): Record<string, unknown> {
+  const discovered: Record<string, unknown> = {};
+  for (const h of history) {
+    if (!h.ok || !h.output) continue;
+    try {
+      const parsed = JSON.parse(h.output) as unknown;
+      const walk = (node: unknown, depth = 0) => {
+        if (!node || typeof node !== 'object' || depth > 4) return;
+        if (Array.isArray(node)) {
+          if (node.length > 0) walk(node[0], depth + 1);
+          return;
+        }
+        const rec = node as Record<string, unknown>;
+        if (!discovered.project_id && typeof rec.project_id === 'string' && rec.project_id.trim()) {
+          discovered.project_id = rec.project_id.trim();
+        }
+        if (
+          !discovered.project_id &&
+          Array.isArray(rec.projects) &&
+          rec.projects[0] &&
+          typeof rec.projects[0] === 'object'
+        ) {
+          const p0 = rec.projects[0] as Record<string, unknown>;
+          const pid = p0.project_id || p0.id;
+          if (typeof pid === 'string' && pid.trim()) discovered.project_id = pid.trim();
+        }
+        if (!discovered.model && typeof rec.model_id === 'string' && rec.model_id.trim()) {
+          discovered.model = rec.model_id.trim();
+        }
+        for (const v of Object.values(rec)) {
+          if (v && typeof v === 'object') walk(v, depth + 1);
+        }
+      };
+      walk(parsed);
+    } catch {
+      const projMatch = /"project_id"\s*:\s*"([^"]+)"/.exec(h.output);
+      if (projMatch?.[1] && !discovered.project_id) {
+        discovered.project_id = projMatch[1];
+      }
+    }
+  }
+  return discovered;
 }
 
 function buildProxyPayloadForServer(config: PiControlConfig, srv: McpServerProfile) {
@@ -445,6 +654,7 @@ export async function executeMcpChatMentions(params: {
   const attachments: ChatAttachment[] = [];
   const galleryItems: GeneratedMediaItem[] = [];
   const errors: string[] = [];
+  const resourceReadsLog: Array<{ alias: string; serverName: string; result: McpResourceReadResult }> = [];
 
   for (const item of resolved.matched) {
     const { server, alias } = item;
@@ -514,160 +724,326 @@ export async function executeMcpChatMentions(params: {
       continue;
     }
 
-    onStepUpdate?.({
-      id: stepId,
-      phase: 'execute',
-      title: `Planificando herramienta en @${alias}`,
-      status: 'running',
-      detail: `${connRes.tools.length} herramientas disponibles`,
-    });
-
-    // Plan optimal MCP tool + arguments using LLM with deterministic fallback
-    const manifest = connRes.tools.slice(0, 35).map((t) => ({
-      name: t.name,
-      description: (t.description || '').slice(0, 180),
-      required: t.inputSchema?.required || [],
-      parameters: Object.entries(t.inputSchema?.properties || {}).map(([k, p]) => ({
-        key: k,
-        type: Array.isArray(p.type) ? p.type[0] : p.type || 'string',
-        description: (p.description || '').slice(0, 90),
-        ...(Array.isArray(p.enum) && p.enum.length > 0 ? { enum: p.enum.slice(0, 8) } : {}),
-        ...(p.default !== undefined ? { default: p.default } : {}),
-      })),
-    }));
-
     const effectiveTask = resolved.cleanPrompt || prompt;
-    let selectedPlan: { tool: McpToolDefinition; args: Record<string, unknown> } | null = null;
+    const manifestJson = buildCompactPlannerManifest(connRes.tools);
+    const resourcesSummary =
+      connRes.resources.length > 0
+        ? JSON.stringify(
+            connRes.resources.slice(0, 20).map((r) => ({
+              uri: r.uri,
+              name: r.name,
+              description: (r.description || '').slice(0, 100),
+            })),
+          )
+        : '[]';
 
-    if (connRes.tools.length === 1) {
-      const onlyTool = connRes.tools[0];
-      const propKeys = Object.keys(onlyTool.inputSchema?.properties || {});
-      if (propKeys.length === 0) {
-        selectedPlan = { tool: onlyTool, args: {} };
+    let activeSessionId = connRes.sessionId;
+    const activeTransport = connRes.transportUsed || server.transport;
+    const stepHistory: OrchestratorStepHistoryItem[] = [];
+    const seenSignatures = new Set<string>();
+    const MAX_STEPS = 6;
+
+    for (let stepIdx = 1; stepIdx <= MAX_STEPS; stepIdx++) {
+      if (signal?.aborted) break;
+
+      onStepUpdate?.({
+        id: stepId,
+        phase: 'execute',
+        title: `Orquestando @${alias} (paso ${stepIdx}/${MAX_STEPS})`,
+        status: 'running',
+        detail:
+          stepHistory.length > 0
+            ? `Último paso: ${stepHistory[stepHistory.length - 1].target}`
+            : `${connRes.tools.length} herramientas · ${connRes.resources.length} recursos`,
+      });
+
+      let planned: OrchestratorPlannedAction | null = null;
+
+      if (connRes.tools.length === 1 && stepIdx === 1) {
+        const onlyTool = connRes.tools[0];
+        const propKeys = Object.keys(onlyTool.inputSchema?.properties || {});
+        if (propKeys.length === 0) {
+          planned = { action: 'call_tool', tool: onlyTool, args: {} };
+        }
       }
-    }
 
-    if (!selectedPlan) {
-      try {
-        const plannerPrompt = [
-          `El usuario invocó al conector MCP "@${alias}" (${server.name}).`,
-          `Solicitud del usuario: ${effectiveTask}`,
-          '',
-          'Herramientas MCP disponibles y sus parámetros:',
-          JSON.stringify(manifest, null, 2).slice(0, 12000),
-          '',
-          'Elige la herramienta MÁS adecuada y construye los argumentos JSON exactos respetando required y enum.',
-          'Responde ÚNICAMENTE con JSON válido sin markdown:',
-          '{"toolName":"nombre_exacto","arguments":{},"reason":"breve motivo"}',
-        ].join('\n');
+      if (!planned) {
+        try {
+          const historyText =
+            stepHistory.length === 0
+              ? 'Ningún paso ejecutado todavía.'
+              : stepHistory
+                  .map(
+                    (h) =>
+                      `Paso ${h.step} [${h.action}: ${h.target}] -> ${h.ok ? 'OK' : 'ERROR'} (${h.assetsCount} multimedia)${h.args ? ` | args=${JSON.stringify(h.args)}` : ''}\nResultado: ${(h.error || h.output || '(vacío)').slice(0, 1400)}`,
+                  )
+                  .join('\n---\n');
 
-        const rawPlan = await runSingleModelCompletion({
-          config,
-          activeRole,
-          systemPromptOverride:
-            'Eres un orquestador exacto de herramientas Model Context Protocol (MCP). Devuelve solo un objeto JSON válido con toolName y arguments.',
-          userPrompt: plannerPrompt,
-          signal,
+          const plannerPrompt = [
+            `Conector MCP activo: "@${alias}" (${server.name}${connRes.serverInfo?.name ? ` · serverInfo: ${connRes.serverInfo.name}` : ''}).`,
+            `Solicitud original del usuario: ${effectiveTask}`,
+            '',
+            'HISTORIAL DE PASOS YA EJECUTADOS EN ESTA SESIÓN:',
+            historyText,
+            '',
+            'RECURSOS EXPUESTOS (resources/list):',
+            resourcesSummary,
+            '',
+            'HERRAMIENTAS MCP DISPONIBLES (tools/list con parámetros y esquemas anidados):',
+            manifestJson,
+            '',
+            'REGLAS OBLIGATORIAS DE ORDEN Y EJECUCIÓN:',
+            '1. Muchos servidores MCP (especialmente Manto / Frameo) requieren pasos previos en orden ANTES de generar imágenes o videos (por ejemplo: ejecutar primero `show_home`, `list_models`, `list_skills`, `open_project` o `create_project` para obtener un `project_id`, `model` o `skill` real). NO inventes IDs falsos.',
+            '2. Si ya tienes todos los datos requeridos por el esquema de generación en el historial, llama a la herramienta de generación respetando exactamente `required`, tipos y objetos/arreglos anidados (ej. `images: [{ prompt, ... }]`).',
+            '3. Si una generación quedó pendiente/en cola o devolvió ID de trabajo, usa `poll_home` / `get_*` / `poll_*` o `read_resource` si aplica.',
+            '4. Si un paso anterior dio error de parámetros o falta de contexto, corrige usando herramientas de consulta o ajustando los argumentos.',
+            '5. Si la solicitud ya se completó satisfactoriamente (especialmente si ya obtuviste la respuesta final o los archivos multimedia generados), responde {"action":"done","summary":"resumen breve"}.',
+            '',
+            'Responde ÚNICAMENTE con ONE JSON válido sin markdown:',
+            '{"action":"call_tool","toolName":"nombre_exacto","arguments":{},"reason":"motivo"}',
+            'O bien {"action":"read_resource","uri":"uri_exacta","reason":"motivo"}',
+            'O bien {"action":"done","summary":"completado"}',
+          ].join('\n');
+
+          const rawPlan = await runSingleModelCompletion({
+            config,
+            activeRole,
+            systemPromptOverride:
+              'Eres un orquestador autónomo paso a paso para servidores Model Context Protocol (MCP). Respetas estrictamente las dependencias previas entre herramientas y respondes siempre con un único objeto JSON válido.',
+            userPrompt: plannerPrompt,
+            signal,
+          });
+
+          planned = tryParseOrchestratorStepJson(rawPlan, connRes.tools);
+        } catch {
+          // Deterministic multi-step fallback below
+        }
+      }
+
+      // Deterministic multi-step fallback if LLM didn't return a valid plan
+      if (!planned) {
+        if (stepHistory.length > 0 && stepHistory[stepHistory.length - 1].ok) {
+          const prev = stepHistory[stepHistory.length - 1];
+          const prevMeta = connRes.tools.find((t) => t.name === prev.target);
+          if (prevMeta && classifyMcpToolEndpoint(prevMeta).isMediaGenerator) {
+            planned = { action: 'done', summary: 'Ejecución MCP completada.' };
+          }
+        }
+
+        if (!planned) {
+          const extractedIds = extractContextIdsFromHistory(stepHistory);
+          const candidateGen = pickFallbackMcpTool(connRes.tools, effectiveTask, extractedIds);
+          const needsProjectId =
+            (candidateGen.tool.inputSchema?.required?.includes('project_id') ||
+              Boolean(candidateGen.tool.inputSchema?.properties?.project_id)) &&
+            !extractedIds.project_id;
+          const showHomeTool = connRes.tools.find((t) => /^show_home$/i.test(t.name));
+          const alreadyRanHome = stepHistory.some((h) => /^show_home$/i.test(h.target));
+
+          if (stepIdx === 1 && needsProjectId && showHomeTool && !alreadyRanHome) {
+            planned = {
+              action: 'call_tool',
+              tool: showHomeTool,
+              args: {},
+              reason: 'Obtener proyecto activo y modelos antes de generar.',
+            };
+          } else {
+            planned = {
+              action: 'call_tool',
+              tool: candidateGen.tool,
+              args: candidateGen.args,
+            };
+          }
+        }
+      }
+
+      if (planned.action === 'done') {
+        break;
+      }
+
+      if (planned.action === 'read_resource') {
+        const sig = `res:${planned.uri}`;
+        if (seenSignatures.has(sig)) break;
+        seenSignatures.add(sig);
+
+        onStepUpdate?.({
+          id: stepId,
+          phase: 'execute',
+          title: `Leyendo recurso · @${alias}`,
+          status: 'running',
+          detail: planned.uri,
         });
 
-        const parsed = tryParseToolPlanJson(rawPlan, connRes.tools);
-        if (parsed) {
-          // Ensure schema defaults / prompt fill if planner left prompt empty
-          const filledArgs = buildMcpArgsFromPromptStudio({
-            tool: parsed.tool,
-            prompt: effectiveTask,
-            baseArgs: parsed.args,
-          });
-          selectedPlan = {
-            tool: parsed.tool,
-            args: Object.keys(parsed.args).length > 0 ? { ...filledArgs, ...parsed.args } : filledArgs,
-          };
+        const resRead = await readMcpResource({
+          serverUrl: target,
+          ...(server.transport === 'stdio' ? { command: target } : {}),
+          transport: activeTransport,
+          sessionId: activeSessionId,
+          uri: planned.uri,
+          authMode: server.transport === 'stdio' ? 'none' : server.authMode || 'none',
+          secretEnvVar: server.secretEnvVar || 'NONE',
+          ...proxyPayload,
+        });
+        if (resRead.sessionId) activeSessionId = resRead.sessionId;
+        resourceReadsLog.push({ alias, serverName: server.name, result: resRead });
+
+        const outStr = resRead.textOutputs.join('\n');
+        stepHistory.push({
+          step: stepIdx,
+          action: 'read_resource',
+          target: planned.uri,
+          ok: resRead.ok,
+          output: outStr,
+          assetsCount: resRead.assets.length,
+          error: resRead.error,
+        });
+
+        resRead.assets.forEach((asset, idx) => {
+          const att = assetToAttachment(asset, alias, planned.uri, idx);
+          if (att) attachments.push(att);
+          galleryItems.push(
+            assetToGalleryItem(asset, server, planned.uri, effectiveTask, resRead.latencyMs || 0, idx),
+          );
+        });
+
+        if (resRead.requiresOAuth) {
+          errors.push(resRead.error || `@${alias} requiere autorización OAuth.`);
+          break;
         }
-      } catch {
-        // Fallback to deterministic schema mapper below
+        continue;
+      }
+
+      // action === 'call_tool'
+      const plannedTool = planned.tool;
+      const meta = classifyMcpToolEndpoint(plannedTool);
+      let finalArgs = planned.args;
+      if (meta.isMediaGenerator || Object.keys(finalArgs).length === 0) {
+        const filled = buildMcpArgsFromPromptStudio({
+          tool: plannedTool,
+          prompt: effectiveTask,
+          baseArgs: finalArgs,
+        });
+        finalArgs =
+          Object.keys(finalArgs).length > 0 ? { ...filled, ...finalArgs } : filled;
+      }
+
+      const sig = `tool:${plannedTool.name}:${JSON.stringify(finalArgs)}`;
+      if (seenSignatures.has(sig)) break;
+      seenSignatures.add(sig);
+
+      onStepUpdate?.({
+        id: stepId,
+        phase: 'execute',
+        title: `Paso ${stepIdx} · @${alias} · ${plannedTool.name}`,
+        status: 'running',
+        detail: `${Object.keys(finalArgs).length} parámetro(s)`,
+      });
+
+      const t0 = performance.now();
+      const callRes = await callMcpTool({
+        serverUrl: target,
+        ...(server.transport === 'stdio' ? { command: target } : {}),
+        transport: activeTransport,
+        sessionId: activeSessionId,
+        authMode: server.transport === 'stdio' ? 'none' : server.authMode || 'none',
+        secretEnvVar: server.secretEnvVar || 'NONE',
+        toolName: plannedTool.name,
+        argumentsObj: finalArgs,
+        ...proxyPayload,
+      });
+      if (callRes.sessionId) activeSessionId = callRes.sessionId;
+      const execLatency = callRes.latencyMs ?? Math.round(performance.now() - t0);
+
+      executions.push({
+        server,
+        alias,
+        toolName: plannedTool.name,
+        argumentsUsed: finalArgs,
+        latencyMs: execLatency,
+        callResult: callRes,
+        connectResult: connRes,
+      });
+
+      const outputText = callRes.textOutputs.join('\n');
+      stepHistory.push({
+        step: stepIdx,
+        action: 'call_tool',
+        target: plannedTool.name,
+        args: finalArgs,
+        ok: callRes.ok && !callRes.isError,
+        output: outputText,
+        assetsCount: callRes.assets.length,
+        error: callRes.error,
+      });
+
+      if (callRes.ok) {
+        callRes.assets.forEach((asset, idx) => {
+          const att = assetToAttachment(asset, alias, plannedTool.name, idx);
+          if (att) attachments.push(att);
+          galleryItems.push(
+            assetToGalleryItem(asset, server, plannedTool.name, effectiveTask, execLatency, idx),
+          );
+        });
+      } else {
+        const callErr = callRes.error || `Error ejecutando ${plannedTool.name} en @${alias}.`;
+        errors.push(callErr);
+        if (callRes.requiresOAuth) break;
+      }
+
+      // If this step already returned media assets directly and is clearly terminal, pause a beat or let next turn summarize cleanly
+      if (
+        callRes.ok &&
+        !callRes.isError &&
+        callRes.assets.length > 0 &&
+        meta.isMediaGenerator &&
+        !/pending|queued|processing|running/i.test(outputText)
+      ) {
+        break;
+      }
+
+      // Small backoff if server asked to poll async status
+      if (
+        callRes.ok &&
+        /pending|queued|processing|running/i.test(outputText) &&
+        stepIdx < MAX_STEPS
+      ) {
+        await new Promise((r) => setTimeout(r, 2500));
       }
     }
 
-    if (!selectedPlan) {
-      selectedPlan = pickFallbackMcpTool(connRes.tools, effectiveTask);
-    }
+    const totalAssetsForServer = stepHistory.reduce((acc, s) => acc + s.assetsCount, 0);
+    const anyOk = stepHistory.some((s) => s.ok);
+    const totalLatency = executions
+      .filter((ex) => ex.server.id === server.id)
+      .reduce((acc, ex) => acc + ex.latencyMs, 0);
 
     onStepUpdate?.({
       id: stepId,
       phase: 'execute',
-      title: `Ejecutando @${alias} · ${selectedPlan.tool.name}`,
-      status: 'running',
-      detail: `${Object.keys(selectedPlan.args).length} parámetro(s)`,
+      title: anyOk
+        ? `@${alias} completado (${stepHistory.length} paso${stepHistory.length === 1 ? '' : 's'})`
+        : `Fallo en @${alias}`,
+      status: anyOk ? 'done' : 'error',
+      detail: `${totalLatency} ms · ${totalAssetsForServer} multimedia`,
     });
-
-    const t0 = performance.now();
-    const callRes = await callMcpTool({
-      serverUrl: target,
-      ...(server.transport === 'stdio' ? { command: target } : {}),
-      transport: connRes.transportUsed || server.transport,
-      sessionId: connRes.sessionId,
-      authMode: server.transport === 'stdio' ? 'none' : server.authMode || 'none',
-      secretEnvVar: server.secretEnvVar || 'NONE',
-      toolName: selectedPlan.tool.name,
-      argumentsObj: selectedPlan.args,
-      ...proxyPayload,
-    });
-    const execLatency = callRes.latencyMs ?? Math.round(performance.now() - t0);
-
-    executions.push({
-      server,
-      alias,
-      toolName: selectedPlan.tool.name,
-      argumentsUsed: selectedPlan.args,
-      latencyMs: execLatency,
-      callResult: callRes,
-      connectResult: connRes,
-    });
-
-    if (callRes.ok) {
-      onStepUpdate?.({
-        id: stepId,
-        phase: 'execute',
-        title: `@${alias} · ${selectedPlan.tool.name}`,
-        status: 'done',
-        detail: `${execLatency} ms · ${callRes.assets.length} multimedia`,
-      });
-      callRes.assets.forEach((asset, idx) => {
-        const att = assetToAttachment(asset, alias, selectedPlan!.tool.name, idx);
-        if (att) attachments.push(att);
-        galleryItems.push(
-          assetToGalleryItem(asset, server, selectedPlan!.tool.name, effectiveTask, execLatency, idx),
-        );
-      });
-    } else {
-      const callErr = callRes.error || `Error ejecutando ${selectedPlan.tool.name} en @${alias}.`;
-      errors.push(callErr);
-      onStepUpdate?.({
-        id: stepId,
-        phase: 'execute',
-        title: `Fallo en @${alias}`,
-        status: 'error',
-        detail: callErr,
-      });
-    }
   }
 
   const contextLines: string[] = [];
-  if (executions.length > 0) {
+  if (executions.length > 0 || resourceReadsLog.length > 0) {
     contextLines.push('[RESULTADOS REALES EJECUTADOS POR CONECTORES MCP INVOCADOS CON @]');
-    for (const ex of executions) {
+    executions.forEach((ex, idx) => {
       contextLines.push(
-        `### Conector @${ex.alias} (${ex.server.name}) · Herramienta: \`${ex.toolName}\` · Latencia: ${ex.latencyMs} ms · Estado: ${ex.callResult.ok ? 'ÉXITO' : 'ERROR'}`,
+        `### Paso ${idx + 1} · Conector @${ex.alias} (${ex.server.name}) · Herramienta: \`${ex.toolName}\` · Latencia: ${ex.latencyMs} ms · Estado: ${ex.callResult.ok && !ex.callResult.isError ? 'ÉXITO' : 'ERROR'}`,
       );
       contextLines.push(`Argumentos enviados: ${JSON.stringify(ex.argumentsUsed)}`);
       if (ex.callResult.ok) {
         if (ex.callResult.textOutputs.length > 0) {
-          contextLines.push(`Salida MCP:\n${ex.callResult.textOutputs.join('\n').slice(0, 6500)}`);
+          contextLines.push(`Salida MCP:\n${ex.callResult.textOutputs.join('\n').slice(0, 5000)}`);
         }
         if (ex.callResult.assets.length > 0) {
           contextLines.push(
             `Recursos multimedia generados (${ex.callResult.assets.length}): ${ex.callResult.assets
-              .map((a, idx) => `${a.kind.toUpperCase()} #${idx + 1}${a.sourceUrl ? ` (${a.sourceUrl})` : ''}`)
+              .map((a, aIdx) => `${a.kind.toUpperCase()} #${aIdx + 1}${a.sourceUrl ? ` (${a.sourceUrl})` : ''}`)
               .join(', ')} (ya guardados en la Galería / adjuntados en pantalla).`,
           );
         }
@@ -675,7 +1051,19 @@ export async function executeMcpChatMentions(params: {
         contextLines.push(`Error devuelto por MCP: ${ex.callResult.error}`);
       }
       contextLines.push('');
-    }
+    });
+
+    resourceReadsLog.forEach((rr, idx) => {
+      contextLines.push(
+        `### Recurso MCP #${idx + 1} · @${rr.alias} (${rr.serverName}) · URI: \`${rr.result.uri}\` · Estado: ${rr.result.ok ? 'ÉXITO' : 'ERROR'}`,
+      );
+      if (rr.result.textOutputs.length > 0) {
+        contextLines.push(`Contenido del recurso:\n${rr.result.textOutputs.join('\n').slice(0, 4000)}`);
+      } else if (rr.result.error) {
+        contextLines.push(`Error leyendo recurso: ${rr.result.error}`);
+      }
+      contextLines.push('');
+    });
   }
 
   if (resolved.unmatched.length > 0) {

@@ -112,11 +112,47 @@ export function TopBar({
           )}
         </button>
 
-        {/* Zone 2: Section navigation (all 3D platinum or all flat stroke) */}
+        {/* Zone 2: Sessions Toggle (first on left) + Section navigation */}
         <nav
           aria-label="Navegación principal"
           className="hidden md:flex flex-1 items-center justify-center gap-1 lg:gap-1.5 xl:gap-2.5 min-w-0 overflow-x-auto no-scrollbar"
         >
+          {onToggleSessions && (
+            <button
+              type="button"
+              data-no-neon-hover="true"
+              onClick={onToggleSessions}
+              aria-pressed={sessionsSidebarOpen}
+              aria-label={
+                sessionsSidebarOpen
+                  ? 'Ocultar columna de chats y sesiones'
+                  : 'Mostrar columna de chats y sesiones'
+              }
+              title={
+                sessionsSidebarOpen
+                  ? 'Ocultar columna de sesiones'
+                  : 'Abrir columna de sesiones'
+              }
+              className={`group inline-flex h-9 w-9 items-center justify-center rounded-lg bg-transparent border-0 p-1 transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 shrink-0 ${
+                sessionsSidebarOpen
+                  ? 'text-blue-600 dark:text-cyan-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              {is3d ? (
+                <SessionsIcon3D
+                  open={sessionsSidebarOpen}
+                  active={sessionsSidebarOpen}
+                  className="h-7 w-7 shrink-0"
+                />
+              ) : sessionsSidebarOpen ? (
+                <PanelLeft className="h-[22px] w-[22px] shrink-0 stroke-[1.85]" />
+              ) : (
+                <PanelLeftOpen className="h-[22px] w-[22px] shrink-0 stroke-[1.85]" />
+              )}
+            </button>
+          )}
+
           {NAV_ITEMS.map((item) => {
             const active = activeView === item.id;
             const Icon = item.icon;
@@ -172,44 +208,8 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Sessions Toggle + Control Panel Icon (synchronized 3D or Flat) */}
+        {/* Zone 3: Control Panel Icon (synchronized 3D or Flat) */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {onToggleSessions && (
-            <button
-              type="button"
-              data-no-neon-hover="true"
-              onClick={onToggleSessions}
-              aria-pressed={sessionsSidebarOpen}
-              aria-label={
-                sessionsSidebarOpen
-                  ? 'Ocultar columna de chats y sesiones'
-                  : 'Mostrar columna de chats y sesiones'
-              }
-              title={
-                sessionsSidebarOpen
-                  ? 'Ocultar columna de sesiones'
-                  : 'Abrir columna de sesiones'
-              }
-              className={`group inline-flex h-9 w-9 items-center justify-center rounded-full bg-transparent border-0 p-1 transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                sessionsSidebarOpen
-                  ? 'text-blue-600 dark:text-cyan-300'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-              }`}
-            >
-              {is3d ? (
-                <SessionsIcon3D
-                  open={sessionsSidebarOpen}
-                  active={sessionsSidebarOpen}
-                  className="h-7 w-7 shrink-0"
-                />
-              ) : sessionsSidebarOpen ? (
-                <PanelLeft className="h-[22px] w-[22px] shrink-0 stroke-[1.85]" />
-              ) : (
-                <PanelLeftOpen className="h-[22px] w-[22px] shrink-0 stroke-[1.85]" />
-              )}
-            </button>
-          )}
-
           <button
             type="button"
             data-no-neon-hover="true"
@@ -245,11 +245,43 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Mobile navigation strip with synchronized 3D or Flat icons */}
+      {/* Mobile navigation strip with Sessions Toggle first + synchronized 3D or Flat icons */}
       <nav
         aria-label="Navegación móvil"
         className="flex md:hidden items-center justify-start sm:justify-between border-t border-slate-200 bg-white -mx-2 sm:-mx-4 px-2 py-1 overflow-x-auto no-scrollbar gap-1 dark:border-slate-800 dark:bg-slate-900"
       >
+        {onToggleSessions && (
+          <button
+            type="button"
+            data-no-neon-hover="true"
+            onClick={onToggleSessions}
+            aria-pressed={sessionsSidebarOpen}
+            aria-label={
+              sessionsSidebarOpen
+                ? 'Ocultar columna de sesiones'
+                : 'Abrir columna de sesiones'
+            }
+            title={sessionsSidebarOpen ? 'Ocultar sesiones' : 'Abrir sesiones'}
+            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md ${
+              sessionsSidebarOpen
+                ? 'text-blue-700 bg-blue-50 dark:text-cyan-300 dark:bg-cyan-950/50'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {is3d ? (
+              <SessionsIcon3D
+                open={sessionsSidebarOpen}
+                active={sessionsSidebarOpen}
+                className="h-5 w-5 shrink-0"
+              />
+            ) : sessionsSidebarOpen ? (
+              <PanelLeft className="h-5 w-5 shrink-0 stroke-[1.75]" />
+            ) : (
+              <PanelLeftOpen className="h-5 w-5 shrink-0 stroke-[1.75]" />
+            )}
+          </button>
+        )}
+
         {NAV_ITEMS.map((item) => {
           const active = activeView === item.id;
           const Icon = item.icon;

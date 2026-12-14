@@ -13,6 +13,9 @@ export interface McpJsonSchemaProperty {
   enum?: unknown[];
   minimum?: number;
   maximum?: number;
+  items?: McpJsonSchemaProperty;
+  properties?: Record<string, McpJsonSchemaProperty>;
+  required?: string[];
 }
 
 export interface McpToolDefinition {
@@ -47,14 +50,14 @@ export interface McpServerPreset {
 export const MCP_SERVER_CATALOG: McpServerPreset[] = [
   {
     id: 'frameo-mcp-official',
-    name: 'Frameo AI MCP Oficial (HTTP · OAuth)',
+    name: 'Manto · Frameo AI MCP Oficial (HTTP · OAuth)',
     serverUrl: 'https://mcp.frameo.ai/mcp',
     transport: 'streamable-http',
     authMode: 'bearer',
     secretEnvVar: 'FRAMEO_API_KEY',
     category: 'remote',
     description:
-      'Servidor MCP oficial de Frameo AI (gemini mcp add --transport http frameo https://mcp.frameo.ai/mcp). Soporta OAuth 2.1 PKCE o token Bearer.',
+      'Servidor MCP oficial de Manto / Frameo AI (https://mcp.frameo.ai/mcp). Soporta OAuth 2.1 PKCE y menciones @Manto o @Frameo con orquestación automática.',
   },
   {
     id: 'frameo-mcp',
@@ -187,10 +190,29 @@ export interface McpExtractedAsset {
 export interface McpCallResult {
   ok: boolean;
   toolName: string;
+  sessionId?: string;
   isError?: boolean;
   textOutputs: string[];
   assets: McpExtractedAsset[];
   rawContent?: unknown[];
+  latencyMs?: number;
+  requiresOAuth?: boolean;
+  resourceMetadataUrl?: string;
+  error?: string;
+}
+
+export interface McpResourceReadResult {
+  ok: boolean;
+  uri: string;
+  sessionId?: string;
+  contents: Array<{
+    uri?: string;
+    mimeType?: string;
+    text?: string;
+    blob?: string;
+  }>;
+  textOutputs: string[];
+  assets: McpExtractedAsset[];
   latencyMs?: number;
   requiresOAuth?: boolean;
   resourceMetadataUrl?: string;
@@ -495,6 +517,28 @@ export async function callMcpTool(params: {
   return (await res.json()) as McpCallResult;
 }
 
+export async function readMcpResource(params: {
+  serverUrl: string;
+  command?: string;
+  transport: McpTransportType;
+  sessionId?: string;
+  uri: string;
+  authMode?: MediaAuthMode;
+  secretEnvVar?: string;
+  proxyEnabled?: boolean;
+  proxyUrl?: string;
+  customHeaderName?: string;
+  customHeaderValue?: string;
+  customHeaders?: ProxyAuthHeader[];
+}): Promise<McpResourceReadResult> {
+  const res = await apiFetch('/api/mcp/resource', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return (await res.json()) as McpResourceReadResult;
+}
+
 export async function startMcpOAuth(params: {
   serverUrl: string;
   resourceMetadataUrl?: string;
@@ -757,6 +801,15 @@ export interface McpDiscoveredModelInfo {
   supportsAudio?: boolean;
 }
 
+export interface McpStudioExtraField {
+  key: string;
+  description?: string;
+  type: string;
+  required: boolean;
+  enum?: string[];
+  defaultVal?: unknown;
+}
+
 export interface McpGraphicalEndpointMeta {
   tool: McpToolDefinition;
   kind: McpEndpointMediaKind;
@@ -787,15 +840,25 @@ export interface McpGraphicalEndpointMeta {
   modelFieldKey?: string;
   resolutionFieldKey?: string;
   audioFieldKey?: string;
+  nestedArrayFieldKey?: string;
+  nestedObjectFieldKey?: string;
+  requiredExtraFields: McpStudioExtraField[];
   paramCount: number;
 }
 
 const FRIENDLY_MCP_TOOL_TITLES: Array<[RegExp, string]> = [
   [/^(?:t2v|text[_-]?to[_-]?video|generate[_-]?video|create[_-]?video|make[_-]?video)$/i, 'Texto a Video'],
   [/^(?:i2v|img2vid|image[_-]?to[_-]?video)$/i, 'Imagen a Video'],
-  [/^(?:t2i|text[_-]?to[_-]?image|generate[_-]?image|create[_-]?image|make[_-]?image|draw|paint)$/i, 'Texto a Imagen'],
+  [/^(?:t2i|text[_-]?to[_-]?image|generate[_-]?image|generate[_-]?images|create[_-]?image|make[_-]?image|draw|paint)$/i, 'Generar Imágenes'],
   [/^(?:i2i|img2img|image[_-]?to[_-]?image|edit[_-]?image)$/i, 'Editar / Transformar Imagen'],
   [/whoami/i, 'Estado de Cuenta / Sesión'],
+  [/show[_-]?home/i, 'Inicio y Contexto (Manto)'],
+  [/poll[_-]?home/i, 'Actualizar Estado (Manto)'],
+  [/open[_-]?project/i, 'Abrir Proyecto'],
+  [/create[_-]?project/i, 'Crear Proyecto'],
+  [/list[_-]?skills/i, 'Listar Habilidades (Skills)'],
+  [/delete[_-]?skill/i, 'Eliminar Habilidad (Skill)'],
+  [/save[_-]?skill/i, 'Guardar Habilidad (Skill)'],
   [/space[_-]?search|search[_-]?spaces/i, 'Buscar Spaces Multimedia'],
   [/model[_-]?search|list[_-]?models|get[_-]?models/i, 'Explorar Modelos'],
   [/sticker/i, 'Generar Sticker'],
@@ -813,11 +876,11 @@ function formatMcpFriendlyName(tool: McpToolDefinition): string {
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEndpointMeta {
-  const props = tool.inputSchema?.properties || {};
-  const entries = Object.entries(props);
-  const haystack = `${tool.name} ${tool.title || ''} ${tool.description || ''}`.toLowerCase();
-
+function scanPropertiesForStudioFields(
+  propsMap: Record<string, McpJsonSchemaProperty>,
+  requiredList: string[] = [],
+) {
+  const entries = Object.entries(propsMap);
   let promptFieldKey: string | undefined;
   let negativePromptFieldKey: string | undefined;
   let aspectRatioFieldKey: string | undefined;
@@ -830,7 +893,6 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
   let audioFieldKey: string | undefined;
 
   for (const [key, prop] of entries) {
-    const k = `${key} ${prop.description || ''}`.toLowerCase();
     const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
 
     if (!negativePromptFieldKey && /negative|avoid|exclude|neg_prompt/i.test(key)) {
@@ -904,61 +966,138 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
       referenceImageFieldKey = key;
       continue;
     }
-    void k;
   }
 
-  // Fallback prompt field: first required string parameter without enum
+  // Fallback prompt field ONLY for explicit text-like keys (never swallow project_id, skill_name, path, id, etc.)
   if (!promptFieldKey) {
-    const required = tool.inputSchema?.required || [];
+    const isTechnicalIdOrPath = (k: string) =>
+      /(?:^|_)(?:id|ids|path|dir|url|uri|uri_template|token|key|slug|skill|project|workspace|version|mode|format|name|status|type|kind)$/i.test(
+        k,
+      );
     const fallbackReq = entries.find(([key, prop]) => {
       const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
       return (
+        !isTechnicalIdOrPath(key) &&
         key !== modelFieldKey &&
         key !== resolutionFieldKey &&
-        required.includes(key) &&
+        requiredList.includes(key) &&
         pType === 'string' &&
         !Array.isArray(prop.enum)
       );
     });
     if (fallbackReq) {
       promptFieldKey = fallbackReq[0];
-    } else {
-      const firstStr = entries.find(([key, prop]) => {
-        const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
-        return (
-          key !== modelFieldKey &&
-          key !== resolutionFieldKey &&
-          pType === 'string' &&
-          !Array.isArray(prop.enum)
-        );
-      });
-      if (firstStr) promptFieldKey = firstStr[0];
     }
   }
 
+  return {
+    promptFieldKey,
+    negativePromptFieldKey,
+    aspectRatioFieldKey,
+    widthFieldKey,
+    heightFieldKey,
+    durationFieldKey,
+    referenceImageFieldKey,
+    modelFieldKey,
+    resolutionFieldKey,
+    audioFieldKey,
+  };
+}
+
+export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEndpointMeta {
+  const props = tool.inputSchema?.properties || {};
+  const entries = Object.entries(props);
+  const topRequired = tool.inputSchema?.required || [];
+  const toolNameLower = tool.name.trim().toLowerCase();
+  const titleAndName = `${tool.name} ${tool.title || ''}`.toLowerCase();
+  const haystack = `${tool.name} ${tool.title || ''} ${tool.description || ''}`.toLowerCase();
+
+  const topScan = scanPropertiesForStudioFields(props, topRequired);
+
+  // Inspect nested array/object schemas (e.g., Manto generate_images({ project_id, images: [{ prompt, model, aspect_ratio }] }))
+  let nestedArrayFieldKey: string | undefined;
+  let nestedObjectFieldKey: string | undefined;
+  let nestedProps: Record<string, McpJsonSchemaProperty> | undefined;
+  let nestedScan: ReturnType<typeof scanPropertiesForStudioFields> | null = null;
+
+  for (const [key, prop] of entries) {
+    const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type;
+    if (pType === 'array' && prop.items?.properties && Object.keys(prop.items.properties).length > 0) {
+      const candidateScan = scanPropertiesForStudioFields(prop.items.properties, prop.items.required || []);
+      if (candidateScan.promptFieldKey || candidateScan.modelFieldKey) {
+        nestedArrayFieldKey = key;
+        nestedProps = prop.items.properties;
+        nestedScan = candidateScan;
+        break;
+      }
+    } else if (pType === 'object' && prop.properties && Object.keys(prop.properties).length > 0) {
+      const candidateScan = scanPropertiesForStudioFields(prop.properties, prop.required || []);
+      if (candidateScan.promptFieldKey || candidateScan.modelFieldKey) {
+        nestedObjectFieldKey = key;
+        nestedProps = prop.properties;
+        nestedScan = candidateScan;
+        break;
+      }
+    }
+  }
+
+  const promptFieldKey = topScan.promptFieldKey || nestedScan?.promptFieldKey;
+  const negativePromptFieldKey = topScan.negativePromptFieldKey || nestedScan?.negativePromptFieldKey;
+  const aspectRatioFieldKey = topScan.aspectRatioFieldKey || nestedScan?.aspectRatioFieldKey;
+  const widthFieldKey = topScan.widthFieldKey || nestedScan?.widthFieldKey;
+  const heightFieldKey = topScan.heightFieldKey || nestedScan?.heightFieldKey;
+  const durationFieldKey = topScan.durationFieldKey || nestedScan?.durationFieldKey;
+  const referenceImageFieldKey = topScan.referenceImageFieldKey || nestedScan?.referenceImageFieldKey;
+  const modelFieldKey = topScan.modelFieldKey || nestedScan?.modelFieldKey;
+  const resolutionFieldKey = topScan.resolutionFieldKey || nestedScan?.resolutionFieldKey;
+  const audioFieldKey = topScan.audioFieldKey || nestedScan?.audioFieldKey;
+
+  const mergedPropsForOptions: Record<string, McpJsonSchemaProperty> = {
+    ...(nestedProps || {}),
+    ...props,
+  };
+
+  // Strict non-generator guard by tool name so CRUD / project / home / polling endpoints never pose as Imagen/Video
+  const isCrudOrUtilityByName =
+    /^(?:delete|remove|open|show|poll|list|get|fetch|read|save|create_project|update|cancel|switch|set|add|rename|archive|share|export|import|whoami|status|auth|health|check)/i.test(
+      toolNameLower,
+    );
+  const isLookupLikeByName =
+    /^(?:search|find|list|get|fetch|read|show|poll|open|whoami|status|auth|health|lookup|inspect|describe)/i.test(
+      toolNameLower,
+    );
+
   let kind: McpEndpointMediaKind = 'utility';
-  if (/sticker|die.?cut|cutout/i.test(haystack)) {
+  if (isCrudOrUtilityByName) {
+    kind = isLookupLikeByName ? 'search' : 'utility';
+  } else if (/sticker|die.?cut|cutout/i.test(titleAndName) || /sticker|die.?cut|cutout/i.test(haystack)) {
     kind = 'sticker';
-  } else if (/\bgif\b|animated.?gif/i.test(haystack)) {
+  } else if (/\bgif\b|animated.?gif/i.test(titleAndName) || /\bgif\b|animated.?gif/i.test(haystack)) {
     kind = 'gif';
   } else if (
-    /(?:video|veo|sora|kling|runway|luma|wan|animate|movie|clip|t2v|i2v|mp4)/i.test(haystack)
+    /(?:video|veo|sora|kling|runway|luma|wan|animate|movie|clip|t2v|i2v|mp4)/i.test(titleAndName) ||
+    /(?:generat|creat|mak|render).*(?:video|movie|clip|animation)/i.test(haystack)
   ) {
     kind = 'video';
   } else if (
-    /(?:audio|speech|tts|music|voice|sound|song|narration)/i.test(haystack) &&
-    !/generate_audio|supports_audio/.test(haystack)
+    /(?:audio|speech|tts|music|voice|sound|song|narration)/i.test(titleAndName) ||
+    (/(?:generat|creat|synthes).*(?:audio|speech|music|voice|song)/i.test(haystack) &&
+      !/generate_audio|supports_audio/.test(haystack))
   ) {
     kind = 'audio';
   } else if (
     /(?:image|img|photo|flux|imagen|nano.?banana|draw|paint|render|picture|sdxl|dalle|t2i|i2i|art|portrait|illustration)/i.test(
-      haystack,
-    )
+      titleAndName,
+    ) ||
+    /(?:generat|creat|mak|draw|paint|render|edit).*(?:image|photo|picture|illustration)/i.test(haystack)
   ) {
     kind = 'image';
   } else if (/(?:search|find|list|whoami|info|status|health|auth|get_|fetch|lookup)/i.test(haystack)) {
     kind = 'search';
-  } else if (promptFieldKey) {
+  } else if (
+    /(?:generat|creat|render|produc|make)/i.test(toolNameLower) &&
+    promptFieldKey
+  ) {
     kind = 'image';
   }
 
@@ -969,16 +1108,16 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
     gif: 'GIF',
     audio: 'Audio',
     search: 'Consulta',
-    utility: 'Endpoint',
+    utility: 'Utilidad',
   };
 
   let aspectRatioOptions = ['1:1', '16:9', '9:16', '4:3', '3:4'];
-  if (aspectRatioFieldKey && Array.isArray(props[aspectRatioFieldKey]?.enum)) {
-    const enums = (props[aspectRatioFieldKey]?.enum || []).map((v) => String(v));
+  if (aspectRatioFieldKey && Array.isArray(mergedPropsForOptions[aspectRatioFieldKey]?.enum)) {
+    const enums = (mergedPropsForOptions[aspectRatioFieldKey]?.enum || []).map((v) => String(v));
     if (enums.length > 0) aspectRatioOptions = enums;
   }
 
-  const modelProp = modelFieldKey ? props[modelFieldKey] : undefined;
+  const modelProp = modelFieldKey ? mergedPropsForOptions[modelFieldKey] : undefined;
   const modelOptions = Array.isArray(modelProp?.enum)
     ? Array.from(new Set(modelProp.enum.map((v) => String(v).trim()).filter(Boolean)))
     : [];
@@ -987,7 +1126,7 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
       ? String(modelProp.default).trim()
       : modelOptions[0];
 
-  const resProp = resolutionFieldKey ? props[resolutionFieldKey] : undefined;
+  const resProp = resolutionFieldKey ? mergedPropsForOptions[resolutionFieldKey] : undefined;
   const resolutionOptions = Array.isArray(resProp?.enum)
     ? Array.from(new Set(resProp.enum.map((v) => String(v).trim()).filter(Boolean)))
     : [];
@@ -995,6 +1134,41 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
     resProp?.default !== undefined && String(resProp.default).trim()
       ? String(resProp.default).trim()
       : resolutionOptions[0];
+
+  const handledTopKeys = new Set(
+    [
+      topScan.promptFieldKey,
+      topScan.negativePromptFieldKey,
+      topScan.aspectRatioFieldKey,
+      topScan.widthFieldKey,
+      topScan.heightFieldKey,
+      topScan.durationFieldKey,
+      topScan.referenceImageFieldKey,
+      topScan.modelFieldKey,
+      topScan.resolutionFieldKey,
+      topScan.audioFieldKey,
+      nestedArrayFieldKey,
+      nestedObjectFieldKey,
+    ].filter(Boolean) as string[],
+  );
+
+  const requiredExtraFields: McpStudioExtraField[] = entries
+    .filter(([key, prop]) => {
+      if (handledTopKeys.has(key)) return false;
+      const pType = Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string';
+      if (pType === 'object' || pType === 'array') return false;
+      const isReq = topRequired.includes(key);
+      // Include required scalars plus project_id / skill / path so simple mode always has clean fields
+      return isReq || /(?:project_id|workspace|skill|path|generation_id)/i.test(key);
+    })
+    .map(([key, prop]) => ({
+      key,
+      description: prop.description,
+      type: Array.isArray(prop.type) ? prop.type[0] : prop.type || 'string',
+      required: topRequired.includes(key),
+      enum: Array.isArray(prop.enum) ? prop.enum.map(String) : undefined,
+      defaultVal: prop.default,
+    }));
 
   const isMediaGenerator =
     kind === 'image' || kind === 'video' || kind === 'sticker' || kind === 'gif' || kind === 'audio';
@@ -1029,6 +1203,9 @@ export function classifyMcpToolEndpoint(tool: McpToolDefinition): McpGraphicalEn
     modelFieldKey,
     resolutionFieldKey,
     audioFieldKey,
+    nestedArrayFieldKey,
+    nestedObjectFieldKey,
+    requiredExtraFields,
     paramCount: entries.length,
   };
 }
@@ -1143,6 +1320,9 @@ export function sortMcpToolsForStudio(tools: McpToolDefinition[]): McpGraphicalE
     .sort((a, b) => {
       const diff = rank[a.kind] - rank[b.kind];
       if (diff !== 0) return diff;
+      const aGenBoost = /^(?:generate|create|make|render|text_to|t2i|t2v|i2i|i2v)/i.test(a.tool.name) ? 0 : 1;
+      const bGenBoost = /^(?:generate|create|make|render|text_to|t2i|t2v|i2i|i2v)/i.test(b.tool.name) ? 0 : 1;
+      if (aGenBoost !== bGenBoost) return aGenBoost - bGenBoost;
       return a.displayTitle.localeCompare(b.displayTitle);
     });
 }
@@ -1187,45 +1367,82 @@ export function buildMcpArgsFromPromptStudio(params: {
     baseArgs,
   } = params;
   const meta = classifyMcpToolEndpoint(tool);
-  const props = tool.inputSchema?.properties || {};
+  const topProps = tool.inputSchema?.properties || {};
   const defaults = buildDefaultArgsFromToolSchema(tool);
   const merged: Record<string, unknown> = { ...defaults, ...(baseArgs || {}) };
 
+  const containerKey = meta.nestedArrayFieldKey || meta.nestedObjectFieldKey;
+  const nestedSchema = meta.nestedArrayFieldKey
+    ? topProps[meta.nestedArrayFieldKey]?.items
+    : meta.nestedObjectFieldKey
+      ? topProps[meta.nestedObjectFieldKey]
+      : undefined;
+  const nestedProps = nestedSchema?.properties || {};
+
+  const targetContainerObj: Record<string, unknown> =
+    meta.nestedArrayFieldKey && Array.isArray(merged[meta.nestedArrayFieldKey]) && (merged[meta.nestedArrayFieldKey] as unknown[]).length > 0 && typeof (merged[meta.nestedArrayFieldKey] as unknown[])[0] === 'object'
+      ? { ...((merged[meta.nestedArrayFieldKey] as Record<string, unknown>[])[0]) }
+      : meta.nestedObjectFieldKey && merged[meta.nestedObjectFieldKey] && typeof merged[meta.nestedObjectFieldKey] === 'object' && !Array.isArray(merged[meta.nestedObjectFieldKey])
+        ? { ...(merged[meta.nestedObjectFieldKey] as Record<string, unknown>) }
+        : {};
+
+  const assignStudioField = (key: string | undefined, value: unknown) => {
+    if (!key) return;
+    if (key in topProps) {
+      merged[key] = value;
+    } else if (containerKey && key in nestedProps) {
+      targetContainerObj[key] = value;
+    } else {
+      merged[key] = value;
+    }
+  };
+
+  const getFieldProp = (key: string | undefined): McpJsonSchemaProperty | undefined => {
+    if (!key) return undefined;
+    return topProps[key] || nestedProps[key];
+  };
+
+  const getCurrentFieldVal = (key: string | undefined): unknown => {
+    if (!key) return undefined;
+    if (key in topProps) return merged[key];
+    return targetContainerObj[key];
+  };
+
   const cleanPrompt = prompt.trim();
   if (meta.promptFieldKey && cleanPrompt) {
-    merged[meta.promptFieldKey] = cleanPrompt;
+    assignStudioField(meta.promptFieldKey, cleanPrompt);
   }
 
   if (meta.modelFieldKey) {
     const cleanModel = (model || '').trim();
     if (cleanModel) {
-      merged[meta.modelFieldKey] = cleanModel;
-    } else if (!merged[meta.modelFieldKey] && meta.defaultModel) {
-      merged[meta.modelFieldKey] = meta.defaultModel;
+      assignStudioField(meta.modelFieldKey, cleanModel);
+    } else if (!getCurrentFieldVal(meta.modelFieldKey) && meta.defaultModel) {
+      assignStudioField(meta.modelFieldKey, meta.defaultModel);
     }
   }
 
   if (meta.resolutionFieldKey) {
     const cleanRes = (resolution || '').trim();
     if (cleanRes) {
-      merged[meta.resolutionFieldKey] = cleanRes;
-    } else if (!merged[meta.resolutionFieldKey] && meta.defaultResolution) {
-      merged[meta.resolutionFieldKey] = meta.defaultResolution;
+      assignStudioField(meta.resolutionFieldKey, cleanRes);
+    } else if (!getCurrentFieldVal(meta.resolutionFieldKey) && meta.defaultResolution) {
+      assignStudioField(meta.resolutionFieldKey, meta.defaultResolution);
     }
   }
 
   if (meta.audioFieldKey && typeof generateAudio === 'boolean') {
-    merged[meta.audioFieldKey] = generateAudio;
+    assignStudioField(meta.audioFieldKey, generateAudio);
   }
 
   if (meta.negativePromptFieldKey && negativePrompt?.trim()) {
-    merged[meta.negativePromptFieldKey] = negativePrompt.trim();
+    assignStudioField(meta.negativePromptFieldKey, negativePrompt.trim());
   }
 
   if (aspectRatio && aspectRatio !== 'auto') {
     const dims = ratioToDimensions(aspectRatio);
     if (meta.aspectRatioFieldKey) {
-      const prop = props[meta.aspectRatioFieldKey];
+      const prop = getFieldProp(meta.aspectRatioFieldKey);
       const expectsPixelSize =
         /size|dimension/i.test(meta.aspectRatioFieldKey) ||
         (Array.isArray(prop?.enum) && prop.enum.some((v) => /^\d+x\d+$/i.test(String(v))));
@@ -1233,45 +1450,55 @@ export function buildMcpArgsFromPromptStudio(params: {
         const targetStr = `${dims.width}x${dims.height}`;
         if (Array.isArray(prop?.enum) && prop.enum.length > 0) {
           const enumStrs = prop.enum.map(String);
-          merged[meta.aspectRatioFieldKey] = enumStrs.includes(targetStr)
-            ? targetStr
-            : aspectRatio === '16:9'
-              ? enumStrs.find((s) => {
-                  const [w, h] = s.split('x').map(Number);
-                  return w > h;
-                }) || enumStrs[0]
-              : aspectRatio === '9:16'
+          assignStudioField(
+            meta.aspectRatioFieldKey,
+            enumStrs.includes(targetStr)
+              ? targetStr
+              : aspectRatio === '16:9'
                 ? enumStrs.find((s) => {
                     const [w, h] = s.split('x').map(Number);
-                    return h > w;
+                    return w > h;
                   }) || enumStrs[0]
-                : enumStrs[0];
+                : aspectRatio === '9:16'
+                  ? enumStrs.find((s) => {
+                      const [w, h] = s.split('x').map(Number);
+                      return h > w;
+                    }) || enumStrs[0]
+                  : enumStrs[0],
+          );
         } else {
-          merged[meta.aspectRatioFieldKey] = targetStr;
+          assignStudioField(meta.aspectRatioFieldKey, targetStr);
         }
       } else if (Array.isArray(prop?.enum) && prop.enum.length > 0) {
         const enumStrs = prop.enum.map(String);
-        merged[meta.aspectRatioFieldKey] = enumStrs.includes(aspectRatio)
-          ? aspectRatio
-          : enumStrs[0];
+        assignStudioField(
+          meta.aspectRatioFieldKey,
+          enumStrs.includes(aspectRatio) ? aspectRatio : enumStrs[0],
+        );
       } else {
-        merged[meta.aspectRatioFieldKey] = aspectRatio;
+        assignStudioField(meta.aspectRatioFieldKey, aspectRatio);
       }
     }
-    if (meta.widthFieldKey) merged[meta.widthFieldKey] = dims.width;
-    if (meta.heightFieldKey) merged[meta.heightFieldKey] = dims.height;
+    if (meta.widthFieldKey) assignStudioField(meta.widthFieldKey, dims.width);
+    if (meta.heightFieldKey) assignStudioField(meta.heightFieldKey, dims.height);
   }
 
   if (meta.durationFieldKey && typeof durationSec === 'number' && Number.isFinite(durationSec)) {
-    const prop = props[meta.durationFieldKey];
+    const prop = getFieldProp(meta.durationFieldKey);
     let val = durationSec;
     if (typeof prop?.minimum === 'number') val = Math.max(prop.minimum, val);
     if (typeof prop?.maximum === 'number') val = Math.min(prop.maximum, val);
-    merged[meta.durationFieldKey] = val;
+    assignStudioField(meta.durationFieldKey, val);
   }
 
   if (meta.referenceImageFieldKey && referenceImageUrl?.trim()) {
-    merged[meta.referenceImageFieldKey] = referenceImageUrl.trim();
+    assignStudioField(meta.referenceImageFieldKey, referenceImageUrl.trim());
+  }
+
+  if (meta.nestedArrayFieldKey && Object.keys(targetContainerObj).length > 0) {
+    merged[meta.nestedArrayFieldKey] = [targetContainerObj];
+  } else if (meta.nestedObjectFieldKey && Object.keys(targetContainerObj).length > 0) {
+    merged[meta.nestedObjectFieldKey] = targetContainerObj;
   }
 
   // Ensure any required enum/scalar parameter has a non-empty fallback value
@@ -1279,7 +1506,7 @@ export function buildMcpArgsFromPromptStudio(params: {
   for (const reqKey of requiredSet) {
     const cur = merged[reqKey];
     if (cur === undefined || cur === null || cur === '') {
-      const p = props[reqKey];
+      const p = topProps[reqKey];
       if (p?.default !== undefined) {
         merged[reqKey] = p.default;
       } else if (Array.isArray(p?.enum) && p.enum.length > 0) {
