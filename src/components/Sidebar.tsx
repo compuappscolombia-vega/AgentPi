@@ -23,6 +23,8 @@ interface SidebarProps {
   onSelectTheme: (theme: AppThemeId) => void;
   onNavigateView: (view: WorkspaceView) => void;
   onCloseSidebar?: () => void;
+  mobileMode?: boolean;
+  onAfterSelectSession?: () => void;
 }
 
 export function Sidebar({
@@ -39,6 +41,8 @@ export function Sidebar({
   onSelectTheme,
   onNavigateView,
   onCloseSidebar,
+  mobileMode = false,
+  onAfterSelectSession,
 }: SidebarProps) {
   const [query, setQuery] = useState('');
   const [exportedMd, setExportedMd] = useState(false);
@@ -61,7 +65,13 @@ export function Sidebar({
   };
 
   return (
-    <aside className="hidden lg:flex w-60 xl:w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950">
+    <aside
+      className={
+        mobileMode
+          ? 'flex h-full w-full flex-col bg-slate-50/70 dark:bg-slate-950'
+          : 'hidden lg:flex w-60 xl:w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950'
+      }
+    >
       {/* Collapsible Sidebar Header */}
       <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2 dark:border-slate-800">
         <span className="text-[11px] font-semibold tracking-wide text-slate-600 dark:text-slate-300">
@@ -90,7 +100,10 @@ export function Sidebar({
             </span>
             <button
               type="button"
-              onClick={() => onNavigateView('roles')}
+              onClick={() => {
+                onNavigateView('roles');
+                onAfterSelectSession?.();
+              }}
               className="text-xs font-medium text-blue-700 hover:text-blue-800 dark:text-cyan-400 dark:hover:text-cyan-300 whitespace-nowrap shrink-0"
             >
               Cambiar
@@ -159,6 +172,7 @@ export function Sidebar({
                   onClick={() => {
                     onSelectSession(session.id);
                     onNavigateView('chat');
+                    onAfterSelectSession?.();
                   }}
                   className="min-w-0 flex-1 text-left"
                 >
@@ -187,7 +201,10 @@ export function Sidebar({
       <div className="border-t border-slate-200 p-3.5 dark:border-slate-800 space-y-2.5">
         <button
           type="button"
-          onClick={() => onNavigateView('profile')}
+          onClick={() => {
+            onNavigateView('profile');
+            onAfterSelectSession?.();
+          }}
           className="pi-neon-subtle flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors"
         >
           <UserCircle2 className="h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-400" />
@@ -208,7 +225,10 @@ export function Sidebar({
         <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
           <button
             type="button"
-            onClick={() => onNavigateView('memory')}
+            onClick={() => {
+              onNavigateView('memory');
+              onAfterSelectSession?.();
+            }}
             className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
           >
             {memoryCount} recuerdos
@@ -216,7 +236,10 @@ export function Sidebar({
           <span aria-hidden="true">·</span>
           <button
             type="button"
-            onClick={() => onNavigateView('profile')}
+            onClick={() => {
+              onNavigateView('profile');
+              onAfterSelectSession?.();
+            }}
             className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
           >
             {storageKB} KB local

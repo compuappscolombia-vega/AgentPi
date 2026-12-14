@@ -318,6 +318,7 @@ export interface PiControlConfig {
   customLogoDataUrl?: string;
   webAgentEnabled?: boolean;
   lowGraphicsMode?: boolean;
+  iconStyle?: '3d' | 'flat';
   controlPanelOpen: boolean;
   sessionsSidebarOpen?: boolean;
   widgetOrder: PanelWidgetId[];

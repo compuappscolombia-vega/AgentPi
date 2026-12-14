@@ -91,7 +91,7 @@ export function RolesView({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50/50 p-4 sm:p-8 dark:bg-slate-950">
+    <div className="flex-1 overflow-y-auto bg-slate-50/50 p-3 sm:p-6 lg:p-8 dark:bg-slate-950">
       <div className="mx-auto max-w-5xl space-y-8">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-800">
           <div>

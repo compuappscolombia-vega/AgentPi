@@ -6,6 +6,7 @@ import {
   MessageSquare,
   PanelLeft,
   PanelLeftOpen,
+  Settings,
   UserCircle2,
   UserCog,
   Users,
@@ -13,6 +14,11 @@ import {
 } from 'lucide-react';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import { ControlPanelLogo3D } from './ControlPanelLogo3D';
+import {
+  BrandPiIcon3D,
+  NavViewIcon3D,
+  SessionsIcon3D,
+} from './TopBarIcons3D';
 import type { WorkspaceView } from '../types/pi';
 
 interface TopBarProps {
@@ -21,6 +27,7 @@ interface TopBarProps {
   logoSrc?: string;
   controlPanelOpen: boolean;
   sessionsSidebarOpen?: boolean;
+  iconStyle?: '3d' | 'flat';
   onSelectView: (view: WorkspaceView) => void;
   onToggleControlPanel: () => void;
   onToggleSessions?: () => void;
@@ -52,21 +59,24 @@ export function TopBar({
   logoSrc,
   controlPanelOpen,
   sessionsSidebarOpen = true,
+  iconStyle = '3d',
   onSelectView,
   onToggleControlPanel,
   onToggleSessions,
 }: TopBarProps) {
   const [logoError, setLogoError] = useState(false);
+  const customLogo = logoSrc?.trim() && logoSrc.trim() !== PI_ASSETS.logo ? logoSrc.trim() : '';
   const resolvedLogo = logoSrc?.trim() || PI_ASSETS.logo;
+  const is3d = iconStyle !== 'flat';
 
   useEffect(() => {
     setLogoError(false);
   }, [resolvedLogo]);
 
   return (
-    <header className="shrink-0 border-b border-slate-200 bg-white px-2.5 sm:px-4 lg:px-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex h-14 items-center justify-between gap-2 sm:gap-4 lg:gap-6">
-        {/* Zone 1: Single logo mark */}
+    <header className="shrink-0 border-b border-slate-200 bg-white px-2 sm:px-4 lg:px-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex h-13 sm:h-14 items-center justify-between gap-1.5 sm:gap-4 lg:gap-6 min-w-0">
+        {/* Zone 1: Brand mark (3D Platinum or Flat according to iconStyle) */}
         <button
           type="button"
           aria-label="Inicio"
@@ -74,7 +84,17 @@ export function TopBar({
           onClick={() => onSelectView('chat')}
           className="flex items-center text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
         >
-          {logoError ? (
+          {customLogo && !logoError ? (
+            <img
+              src={customLogo}
+              alt="Pi Agent"
+              referrerPolicy="no-referrer"
+              onError={() => setLogoError(true)}
+              className="h-9 w-9 object-contain drop-shadow-xs"
+            />
+          ) : is3d ? (
+            <BrandPiIcon3D active className="h-9 w-9 shrink-0" />
+          ) : logoError ? (
             <span
               aria-hidden="true"
               className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-base font-semibold text-white dark:bg-blue-600"
@@ -92,10 +112,10 @@ export function TopBar({
           )}
         </button>
 
-        {/* Zone 2: Section navigation with matching 28px (h-7 w-7) icons */}
+        {/* Zone 2: Section navigation (all 3D platinum or all flat stroke) */}
         <nav
           aria-label="Navegación principal"
-          className="hidden md:flex flex-1 items-center justify-center gap-1 lg:gap-2 xl:gap-3 min-w-0 overflow-x-auto no-scrollbar"
+          className="hidden md:flex flex-1 items-center justify-center gap-1 lg:gap-1.5 xl:gap-2.5 min-w-0 overflow-x-auto no-scrollbar"
         >
           {NAV_ITEMS.map((item) => {
             const active = activeView === item.id;
@@ -114,15 +134,23 @@ export function TopBar({
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                 }`}
               >
-                <span
-                  className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                    active
-                      ? 'text-blue-600 dark:text-cyan-300'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  <Icon className="h-[22px] w-[22px] stroke-[1.85]" />
-                </span>
+                {is3d ? (
+                  <NavViewIcon3D
+                    view={item.id}
+                    active={active}
+                    className="h-7 w-7 shrink-0"
+                  />
+                ) : (
+                  <span
+                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+                      active
+                        ? 'text-blue-600 dark:text-cyan-300'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <Icon className="h-[22px] w-[22px] stroke-[1.85]" />
+                  </span>
+                )}
                 <span className="hidden lg:inline">
                   {item.shortLabel ? (
                     <>
@@ -144,7 +172,7 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Matching h-7 w-7 Sessions Toggle + 3D Platinum Gear Control Panel */}
+        {/* Zone 3: Sessions Toggle + Control Panel Icon (synchronized 3D or Flat) */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {onToggleSessions && (
             <button
@@ -168,10 +196,16 @@ export function TopBar({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
               }`}
             >
-              {sessionsSidebarOpen ? (
-                <PanelLeft className="h-7 w-7 shrink-0 stroke-[1.75]" />
+              {is3d ? (
+                <SessionsIcon3D
+                  open={sessionsSidebarOpen}
+                  active={sessionsSidebarOpen}
+                  className="h-7 w-7 shrink-0"
+                />
+              ) : sessionsSidebarOpen ? (
+                <PanelLeft className="h-[22px] w-[22px] shrink-0 stroke-[1.85]" />
               ) : (
-                <PanelLeftOpen className="h-7 w-7 shrink-0 stroke-[1.75]" />
+                <PanelLeftOpen className="h-[22px] w-[22px] shrink-0 stroke-[1.85]" />
               )}
             </button>
           )}
@@ -192,21 +226,29 @@ export function TopBar({
                 : 'Abrir Panel de Control'
             }
             className={`group inline-flex h-9 w-9 items-center justify-center rounded-full bg-transparent border-0 p-1 transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-              controlPanelOpen ? 'pi-gear-btn-active' : ''
+              controlPanelOpen
+                ? is3d
+                  ? 'pi-gear-btn-active'
+                  : 'text-blue-600 dark:text-cyan-300'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
             }`}
           >
-            <ControlPanelLogo3D
-              active={controlPanelOpen}
-              className="h-7 w-7 shrink-0"
-            />
+            {is3d ? (
+              <ControlPanelLogo3D
+                active={controlPanelOpen}
+                className="h-7 w-7 shrink-0"
+              />
+            ) : (
+              <Settings className="h-[22px] w-[22px] shrink-0 stroke-[1.85]" />
+            )}
           </button>
         </div>
       </div>
 
-      {/* Mobile navigation strip with matching icons */}
+      {/* Mobile navigation strip with synchronized 3D or Flat icons */}
       <nav
         aria-label="Navegación móvil"
-        className="flex md:hidden items-center justify-between border-t border-slate-200 bg-white -mx-2.5 sm:-mx-4 px-2 py-1 overflow-x-auto gap-1 dark:border-slate-800 dark:bg-slate-900"
+        className="flex md:hidden items-center justify-start sm:justify-between border-t border-slate-200 bg-white -mx-2 sm:-mx-4 px-2 py-1 overflow-x-auto no-scrollbar gap-1 dark:border-slate-800 dark:bg-slate-900"
       >
         {NAV_ITEMS.map((item) => {
           const active = activeView === item.id;
@@ -217,13 +259,21 @@ export function TopBar({
               type="button"
               title={item.label}
               onClick={() => onSelectView(item.id)}
-              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md ${
+              className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md ${
                 active
                   ? 'text-blue-700 bg-blue-50 dark:text-cyan-300 dark:bg-cyan-950/50'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              <Icon className="h-5 w-5 shrink-0 stroke-[1.75]" />
+              {is3d ? (
+                <NavViewIcon3D
+                  view={item.id}
+                  active={active}
+                  className="h-5 w-5 shrink-0"
+                />
+              ) : (
+                <Icon className="h-5 w-5 shrink-0 stroke-[1.75]" />
+              )}
               <span>{item.shortLabel || item.label}</span>
             </button>
           );

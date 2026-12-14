@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import {
+  AtSign,
   BookmarkPlus,
   Briefcase,
   Check,
@@ -38,6 +39,12 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  executeMcpChatMentions,
+  extractAtMentionQueryAtCursor,
+  getMcpMentionCandidates,
+  resolveMcpMentionsInText,
+} from '../lib/mcpChatOrchestrator';
 import {
   BOARDROOM_SPECIALIST_SUGGESTIONS,
   DIRECTOR_GENERAL_ROLE,
@@ -118,6 +125,7 @@ interface BoardroomViewProps {
   onStopSpeaking?: () => void;
   onOpenWebAgentModal?: () => void;
   onOpenMediaStudio?: () => void;
+  onUpdateConfig?: (patch: Partial<PiControlConfig>) => void;
   onRunRoleTurn: (params: {
     role: AgentRole;
     messagesPayload: Array<{
@@ -329,6 +337,7 @@ export function BoardroomView({
   onStopSpeaking,
   onOpenWebAgentModal,
   onOpenMediaStudio,
+  onUpdateConfig,
   onRunRoleTurn,
   onRequireAuth,
 }: BoardroomViewProps) {
@@ -393,12 +402,84 @@ export function BoardroomView({
   const [exportScope, setExportScope] = useState<'active' | 'all'>('active');
   const [exportedFormat, setExportedFormat] = useState<'md' | 'json' | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [atCursorPos, setAtCursorPos] = useState<number>(0);
+  const [atSelectedIndex, setAtSelectedIndex] = useState<number>(0);
+  const [atDismissedKey, setAtDismissedKey] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const chatTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const boardroomImportInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const chatFeedEndRef = useRef<HTMLDivElement | null>(null);
   const lastVoiceDraftIdRef = useRef<number | null>(null);
+
+  const isBoardVoicePreview =
+    isListening &&
+    Boolean(interimTranscript.trim()) &&
+    !interimTranscript.startsWith('Grabando audio');
+
+  const savedMcpServers = config.savedMcpServers || [];
+  const activeAtToken = useMemo(() => {
+    if (isBoardVoicePreview) return null;
+    const match = extractAtMentionQueryAtCursor(chatInput, atCursorPos);
+    if (!match) return null;
+    const key = `${match.startIndex}:${match.query}`;
+    if (atDismissedKey === key) return null;
+    return match;
+  }, [atCursorPos, atDismissedKey, chatInput, isBoardVoicePreview]);
+
+  const atCandidates = useMemo(() => {
+    if (!activeAtToken) return [];
+    return getMcpMentionCandidates(savedMcpServers, activeAtToken.query).slice(0, 8);
+  }, [activeAtToken, savedMcpServers]);
+
+  const showAtMenu = Boolean(activeAtToken);
+
+  const insertBoardMcpAlias = (alias: string) => {
+    const token = activeAtToken;
+    const inserted = `@${alias} `;
+    let nextValue = '';
+    let nextCursor = 0;
+    if (token) {
+      nextValue =
+        chatInput.slice(0, token.startIndex) + inserted + chatInput.slice(token.endIndex);
+      nextCursor = token.startIndex + inserted.length;
+    } else {
+      const prefix = chatInput.trim() && !/\s$/.test(chatInput) ? `${chatInput} ` : chatInput;
+      nextValue = `${prefix}${inserted}`;
+      nextCursor = nextValue.length;
+    }
+    setChatInput(nextValue);
+    setAtCursorPos(nextCursor);
+    setAtDismissedKey(null);
+    setAtSelectedIndex(0);
+    window.requestAnimationFrame(() => {
+      const el = chatTextareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
+  const triggerBoardAtHelper = () => {
+    const el = chatTextareaRef.current;
+    const pos = el?.selectionStart ?? chatInput.length;
+    const needsSpace = pos > 0 && !/\s$/.test(chatInput.slice(0, pos));
+    const prefix = needsSpace ? ' @' : '@';
+    const nextValue = chatInput.slice(0, pos) + prefix + chatInput.slice(pos);
+    const nextPos = pos + prefix.length;
+    setChatInput(nextValue);
+    setAtCursorPos(nextPos);
+    setAtDismissedKey(null);
+    setAtSelectedIndex(0);
+    window.requestAnimationFrame(() => {
+      if (chatTextareaRef.current) {
+        chatTextareaRef.current.focus();
+        chatTextareaRef.current.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  };
 
   const handleImportBoardroomFile = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -858,10 +939,57 @@ export function BoardroomView({
 
     setBoardError(null);
     setChatInput('');
+    setAtCursorPos(0);
+    setAtDismissedKey(null);
     setPendingAttachments([]);
 
     let gatheredSources: WebSearchResultItem[] = [];
+    let mcpContextDirective: string | undefined;
     let webContextDirective: string | undefined;
+
+    const mcpResolution = resolveMcpMentionsInText(
+      effectiveContent,
+      config.savedMcpServers || [],
+    );
+    if (mcpResolution.matched.length > 0 || mcpResolution.unmatched.length > 0) {
+      setRunningRoleId('mcp-orchestrator');
+      setRunningLabel('Ejecutando conector(es) MCP mencionados (@)...');
+      setStreamingText('');
+      try {
+        const mcpOutcome = await executeMcpChatMentions({
+          prompt: effectiveContent,
+          config,
+          activeRole: speakers[0],
+          savedServers: config.savedMcpServers || [],
+          onStepUpdate: (step) => {
+            setRunningLabel(
+              `${step.title}${step.detail ? ` — ${step.detail}` : ''}`,
+            );
+          },
+          onUpdateServerTelemetry: (srvId, patch) => {
+            onUpdateConfig?.({
+              savedMcpServers: (config.savedMcpServers || []).map((s) =>
+                s.id === srvId ? { ...s, ...patch } : s,
+              ),
+            });
+          },
+        });
+        if (mcpOutcome.galleryItems.length > 0) {
+          mcpOutcome.galleryItems.forEach((item) => onAddToGallery?.(item));
+        }
+        if (mcpOutcome.attachments.length > 0) {
+          currentAttachments.push(...mcpOutcome.attachments);
+        }
+        if (mcpOutcome.contextBlock) {
+          mcpContextDirective = mcpOutcome.contextBlock;
+        }
+      } catch {
+        // Non-blocking fallback
+      } finally {
+        setRunningRoleId(null);
+        setRunningLabel('');
+      }
+    }
 
     const webIntent = analyzeWebIntentAndDocs(effectiveContent, currentAttachments);
     const shouldSearchWeb =
@@ -921,6 +1049,10 @@ export function BoardroomView({
       }
     }
 
+    const combinedDirective = [mcpContextDirective, webContextDirective]
+      .filter(Boolean)
+      .join('\n\n') || undefined;
+
     const userMsg: BoardroomMessage = {
       id: `bmsg_${Date.now()}_u`,
       senderType: 'user',
@@ -937,7 +1069,7 @@ export function BoardroomView({
     const nextHistory = [...activeProject.messages, userMsg];
     mutateProject(activeProject.id, (p) => ({ ...p, messages: nextHistory }));
 
-    await executeRoleSequence(speakers, nextHistory, webContextDirective);
+    await executeRoleSequence(speakers, nextHistory, combinedDirective);
   };
 
   const handleRunInlineWebResearch = async (e: React.FormEvent) => {
@@ -1295,7 +1427,7 @@ export function BoardroomView({
   ).length;
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50/50 p-4 sm:p-6 dark:bg-slate-950">
+    <div className="flex-1 overflow-y-auto bg-slate-50/50 p-3 sm:p-5 lg:p-6 dark:bg-slate-950">
       <div className="mx-auto max-w-7xl space-y-5">
         {/* Executive Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
@@ -1329,7 +1461,7 @@ export function BoardroomView({
               </span>
             </button>
 
-            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900 shrink-0">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900 max-w-full">
               <select
                 aria-label="Alcance de exportación de Sala de Juntas"
                 value={exportScope}
@@ -1483,7 +1615,7 @@ export function BoardroomView({
         {/* Main Boardroom Layout */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
           {/* Left Rail: Projects + Role Roster + Tasks */}
-          <div className="space-y-4 lg:col-span-4">
+          <div className="space-y-4 lg:col-span-4 min-w-0">
             {/* Projects Card */}
             <section className="pi-neon-surface rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between">
@@ -1771,7 +1903,7 @@ export function BoardroomView({
           </div>
 
           {/* Right Main Column: Full-Featured Roundtable Chat & Director Supervision */}
-          <div className="space-y-4 lg:col-span-8 flex flex-col">
+          <div className="space-y-4 lg:col-span-8 min-w-0 flex flex-col">
             <section
               onDragOver={(e) => {
                 e.preventDefault();
@@ -1788,7 +1920,7 @@ export function BoardroomView({
                   void handleFilesAdded(e.dataTransfer.files);
                 }
               }}
-              className={`pi-neon-card rounded-xl p-4 sm:p-5 flex flex-col min-h-[620px] transition-colors ${
+              className={`pi-neon-card rounded-xl p-3 sm:p-5 flex flex-col min-h-[420px] sm:min-h-[540px] lg:min-h-[620px] transition-colors ${
                 isDraggingFiles ? 'ring-2 ring-cyan-500' : ''
               }`}
             >
@@ -2532,11 +2664,114 @@ export function BoardroomView({
                   )}
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
+                <div className="relative rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
+                  {showAtMenu && (
+                    <div
+                      role="listbox"
+                      aria-label="Conectores MCP en Sala de Juntas"
+                      className="pi-neon-card absolute bottom-full left-0 right-0 z-30 mb-2 max-h-56 overflow-y-auto rounded-xl p-1.5 shadow-2xl"
+                    >
+                      <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        <span>Invocar conector MCP con @</span>
+                        <span>Tab / Enter para insertar</span>
+                      </div>
+                      {atCandidates.length === 0 ? (
+                        <div className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs text-slate-600 dark:text-slate-300">
+                          <span>
+                            {savedMcpServers.length === 0
+                              ? 'No hay servidores MCP registrados todavía.'
+                              : 'Ningún servidor MCP coincide con esa mención.'}
+                          </span>
+                          {onOpenMediaStudio && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAtDismissedKey(
+                                  activeAtToken ? `${activeAtToken.startIndex}:${activeAtToken.query}` : null,
+                                );
+                                onOpenMediaStudio();
+                              }}
+                              className="rounded-md bg-cyan-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-cyan-500 shrink-0"
+                            >
+                              Ir a Estudio → MCP
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          {atCandidates.map((cand, idx) => {
+                            const selected = idx === Math.min(atSelectedIndex, atCandidates.length - 1);
+                            const isOnline = cand.server.lastStatus === 'active';
+                            return (
+                              <button
+                                key={cand.server.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  insertBoardMcpAlias(cand.alias);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                  selected
+                                    ? 'bg-cyan-500/15 text-slate-900 dark:bg-cyan-500/20 dark:text-white'
+                                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/70'
+                                }`}
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span
+                                    className={`h-2 w-2 rounded-full shrink-0 ${
+                                      isOnline
+                                        ? 'bg-emerald-500'
+                                        : cand.server.lastStatus === 'inactive'
+                                          ? 'bg-rose-500'
+                                          : 'bg-slate-400'
+                                    }`}
+                                  />
+                                  <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-300 shrink-0">
+                                    @{cand.alias}
+                                  </span>
+                                  <span className="truncate text-slate-600 dark:text-slate-300">
+                                    {cand.server.name}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                  {typeof cand.server.lastLatencyMs === 'number'
+                                    ? `${cand.server.lastLatencyMs} ms`
+                                    : cand.server.transport}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <textarea
+                    ref={chatTextareaRef}
                     rows={2}
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
+                    value={
+                      isBoardVoicePreview
+                        ? chatInput.trim()
+                          ? `${chatInput.trim()} ${interimTranscript.trim()}`
+                          : interimTranscript.trim()
+                        : chatInput
+                    }
+                    onChange={(e) => {
+                      setChatInput(e.target.value);
+                      setAtCursorPos(e.target.selectionStart ?? e.target.value.length);
+                      setAtDismissedKey(null);
+                      setAtSelectedIndex(0);
+                    }}
+                    onClick={(e) => {
+                      setAtCursorPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+                    }}
+                    onKeyUp={(e) => {
+                      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Escape') {
+                        setAtCursorPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+                      }
+                    }}
                     onPaste={(e) => {
                       if (e.clipboardData?.files?.length) {
                         const pasted = Array.from(e.clipboardData.files);
@@ -2547,6 +2782,34 @@ export function BoardroomView({
                       }
                     }}
                     onKeyDown={(e) => {
+                      if (showAtMenu && atCandidates.length > 0) {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setAtSelectedIndex((prev) => (prev + 1) % atCandidates.length);
+                          return;
+                        }
+                        if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setAtSelectedIndex(
+                            (prev) => (prev - 1 + atCandidates.length) % atCandidates.length,
+                          );
+                          return;
+                        }
+                        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                          e.preventDefault();
+                          const chosen =
+                            atCandidates[Math.min(atSelectedIndex, atCandidates.length - 1)];
+                          if (chosen) insertBoardMcpAlias(chosen.alias);
+                          return;
+                        }
+                      }
+                      if (showAtMenu && e.key === 'Escape') {
+                        e.preventDefault();
+                        setAtDismissedKey(
+                          activeAtToken ? `${activeAtToken.startIndex}:${activeAtToken.query}` : null,
+                        );
+                        return;
+                      }
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         void handleSendToBoardroom(e);
@@ -2555,13 +2818,23 @@ export function BoardroomView({
                     placeholder={
                       isDraggingFiles
                         ? 'Suelta aquí fotos, imágenes, PDF, TXT o CSV para la junta...'
-                        : 'Escribe, pega fotos/imágenes, dicta por voz o usa /web para investigar en directo...'
+                        : 'Escribe, pega fotos/imágenes, menciona un MCP con @ o dicta por voz...'
                     }
                     className="w-full resize-none bg-transparent px-2 py-1 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
                   />
 
                   <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-1.5 dark:border-slate-800/70">
                     <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={triggerBoardAtHelper}
+                        disabled={Boolean(runningRoleId)}
+                        title="Invocar conector MCP con @"
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-cyan-700 hover:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-950/50"
+                      >
+                        <AtSign className="h-3.5 w-3.5" />
+                        <span>MCP</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}

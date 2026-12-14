@@ -1061,7 +1061,9 @@ export function MemoryNetworkGraph({
       {/* Interactive 3D Viewport */}
       <div
         className={`relative w-full overflow-hidden bg-[#040816] select-none transition-[height] duration-200 ${
-          expandedHeight ? 'h-[660px]' : 'h-[490px]'
+          expandedHeight
+            ? 'h-[460px] sm:h-[580px] lg:h-[660px]'
+            : 'h-[340px] sm:h-[430px] lg:h-[490px]'
         }`}
       >
         {/* Dedicated empty Three.js WebGL mount container */}
@@ -1103,10 +1105,13 @@ export function MemoryNetworkGraph({
         {hoveredInfo && hoveredInfo.node.id !== selectedId && (
           <div
             style={{
-              left: Math.min(Math.max(12, hoveredInfo.x + 14), 480),
+              left: Math.min(
+                Math.max(12, hoveredInfo.x + 14),
+                typeof window !== 'undefined' ? Math.max(40, window.innerWidth - 260) : 480,
+              ),
               top: Math.max(12, hoveredInfo.y - 12),
             }}
-            className="pointer-events-none absolute z-20 max-w-xs rounded-lg border border-cyan-500/40 bg-[#070f24]/95 px-2.5 py-2 text-[11px] text-slate-100 shadow-xl"
+            className="pointer-events-none absolute z-20 max-w-[calc(100%-1.5rem)] sm:max-w-xs rounded-lg border border-cyan-500/40 bg-[#070f24]/95 px-2.5 py-2 text-[11px] text-slate-100 shadow-xl"
           >
             <p className="font-semibold text-white">{hoveredInfo.node.label}</p>
             {hoveredInfo.node.subLabel && (

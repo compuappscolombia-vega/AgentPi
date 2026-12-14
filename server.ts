@@ -871,57 +871,147 @@ async function startServer() {
 
   app.post('/api/pi/transcribe', async (req, res) => {
     try {
-      const { audioBase64, mimeType, languageHint } = req.body as {
+      const { audioBase64, mimeType, languageHint } = (req.body || {}) as {
         audioBase64?: string;
         mimeType?: string;
         languageHint?: string;
       };
 
-      if (!audioBase64) {
+      if (!audioBase64 || typeof audioBase64 !== 'string') {
         res.status(400).json({ error: 'No se recibió audio para transcribir.' });
         return;
       }
 
-      const ai = getGeminiClient();
+      const cleanMime = (mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
       const prompt =
         languageHint && languageHint !== 'auto'
-          ? `Transcribe con exactitud el audio hablado. Idioma esperado: ${languageHint}. Devuelve únicamente el texto transcrito sin comentarios.`
-          : 'Transcribe con exactitud el audio hablado en su idioma original. Devuelve únicamente el texto transcrito sin comentarios.';
+          ? `Transcribe con exactitud el audio hablado. Idioma esperado: ${languageHint}. Devuelve únicamente el texto transcrito sin comentarios ni comillas.`
+          : 'Transcribe con exactitud el audio hablado en su idioma original. Devuelve únicamente el texto transcrito sin comentarios ni comillas.';
 
-      const transcribeModels = [
-        'gemini-3.5-transcribe',
-        'gemini-3.1-flash-lite',
-        'gemini-4-hydrogen',
-      ];
+      const geminiKey =
+        resolveUserSecretValue('GEMINI_API_KEY') ||
+        (process.env.GEMINI_API_KEY || '').trim();
 
-      let transcribedText = '';
       let lastErr: unknown = null;
 
-      for (let i = 0; i < transcribeModels.length; i++) {
-        try {
-          const response = await ai.models.generateContent({
-            model: transcribeModels[i],
-            contents: {
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: mimeType || 'audio/webm',
-                    data: audioBase64,
-                  },
-                },
-                { text: prompt },
-              ],
+      if (geminiKey) {
+        const ai = new GoogleGenAI({
+          apiKey: geminiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
             },
-          });
-          transcribedText = (response.text ?? '').trim();
-          lastErr = null;
-          break;
-        } catch (err) {
-          lastErr = err;
-          if (isAuthOrKeyError(err) || !isRetryableGeminiError(err) || i === transcribeModels.length - 1) {
-            break;
+          },
+        });
+
+        const transcribeModels = [
+          'gemini-3.5-transcribe',
+          'gemini-4-hydrogen',
+          'gemini-3.5-flash-lite',
+        ];
+
+        for (let i = 0; i < transcribeModels.length; i++) {
+          try {
+            const response = await ai.models.generateContent({
+              model: transcribeModels[i],
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: cleanMime,
+                      data: audioBase64,
+                    },
+                  },
+                  { text: prompt },
+                ],
+              },
+            });
+            const textOut = (response.text ?? '').trim();
+            res.json({ text: textOut });
+            return;
+          } catch (err) {
+            lastErr = err;
+            if (isAuthOrKeyError(err)) {
+              break;
+            }
+            if (i < transcribeModels.length - 1 && isRetryableGeminiError(err)) {
+              await sleep(350 * (i + 1));
+            }
           }
-          await sleep(450 * (i + 1));
+        }
+      }
+
+      // Fallback to Groq Whisper or OpenAI Whisper if user has those keys configured
+      const groqKey =
+        resolveUserSecretValue('GROQ_API_KEY') ||
+        (process.env.GROQ_API_KEY || '').trim();
+      const openaiKey =
+        resolveUserSecretValue('OPENAI_API_KEY') ||
+        (process.env.OPENAI_API_KEY || '').trim();
+
+      const whisperTargets: Array<{
+        url: string;
+        key: string;
+        model: string;
+      }> = [];
+      if (groqKey) {
+        whisperTargets.push({
+          url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+          key: groqKey,
+          model: 'whisper-large-v3-turbo',
+        });
+      }
+      if (openaiKey) {
+        whisperTargets.push({
+          url: 'https://api.openai.com/v1/audio/transcriptions',
+          key: openaiKey,
+          model: 'whisper-1',
+        });
+      }
+
+      if (whisperTargets.length > 0) {
+        const audioBuffer = Buffer.from(audioBase64, 'base64');
+        const ext = cleanMime.includes('ogg')
+          ? 'ogg'
+          : cleanMime.includes('mp4') || cleanMime.includes('m4a')
+            ? 'm4a'
+            : cleanMime.includes('wav')
+              ? 'wav'
+              : 'webm';
+        const shortLang =
+          languageHint && languageHint !== 'auto'
+            ? languageHint.split('-')[0].toLowerCase()
+            : '';
+
+        for (const target of whisperTargets) {
+          try {
+            const formData = new FormData();
+            formData.append(
+              'file',
+              new Blob([audioBuffer], { type: cleanMime }),
+              `dictation.${ext}`,
+            );
+            formData.append('model', target.model);
+            if (shortLang) {
+              formData.append('language', shortLang);
+            }
+            const wResp = await fetch(target.url, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${target.key}`,
+              },
+              body: formData,
+            });
+            if (wResp.ok) {
+              const wData = (await wResp.json()) as { text?: string };
+              res.json({ text: (wData.text || '').trim() });
+              return;
+            }
+            const wErrTxt = await wResp.text().catch(() => '');
+            lastErr = new Error(wErrTxt || `Whisper HTTP ${wResp.status}`);
+          } catch (wErr) {
+            lastErr = wErr;
+          }
         }
       }
 
@@ -929,7 +1019,10 @@ async function startServer() {
         throw lastErr;
       }
 
-      res.json({ text: transcribedText });
+      res.status(400).json({
+        error:
+          'No hay clave GEMINI_API_KEY, GROQ_API_KEY u OPENAI_API_KEY configurada para transcribir audio sin reconocimiento del navegador.',
+      });
     } catch (err) {
       const formatted = formatGeminiError(err);
       res.status(formatted.status).json({ error: formatted.message });

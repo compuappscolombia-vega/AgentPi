@@ -105,6 +105,10 @@ import {
   runSingleModelCompletion,
   searchWeb,
 } from './lib/webAgentEngine';
+import {
+  executeMcpChatMentions,
+  resolveMcpMentionsInText,
+} from './lib/mcpChatOrchestrator';
 import type {
   AgentRole,
   ApiConnectorProfile,
@@ -235,6 +239,8 @@ function mergeSavedConnectors(
 
 interface LocalOnlyPrefsRecord {
   theme?: AppThemeId;
+  iconStyle?: '3d' | 'flat';
+  lowGraphicsMode?: boolean;
   autoLearnMode?: AutoLearnMode;
   autoLearnMessageTypes?: AutoLearnMessageType[];
 }
@@ -261,6 +267,8 @@ function saveLocalConfigPrefs(
   try {
     const payload: LocalOnlyPrefsRecord = {
       theme: cfg.theme,
+      iconStyle: cfg.iconStyle === 'flat' ? 'flat' : '3d',
+      lowGraphicsMode: Boolean(cfg.lowGraphicsMode),
       ...(cfg.autoLearnMode ? { autoLearnMode: cfg.autoLearnMode } : {}),
       ...(cfg.autoLearnMessageTypes
         ? { autoLearnMessageTypes: cfg.autoLearnMessageTypes }
@@ -555,6 +563,13 @@ export default function App() {
           ...(localPrefs.theme && isValidAppTheme(localPrefs.theme)
             ? { theme: saved.config?.theme || localPrefs.theme }
             : {}),
+          ...(localPrefs.iconStyle && !saved.config?.iconStyle
+            ? { iconStyle: localPrefs.iconStyle }
+            : {}),
+          ...(typeof localPrefs.lowGraphicsMode === 'boolean' &&
+          saved.config?.lowGraphicsMode === undefined
+            ? { lowGraphicsMode: localPrefs.lowGraphicsMode }
+            : {}),
           ...(localPrefs.autoLearnMode && !saved.config?.autoLearnMode
             ? {
                 autoLearnMode: localPrefs.autoLearnMode,
@@ -594,6 +609,10 @@ export default function App() {
           ...(fallbackTheme ? { theme: fallbackTheme } : {}),
           ...(localPrefs.theme && isValidAppTheme(localPrefs.theme)
             ? { theme: localPrefs.theme }
+            : {}),
+          ...(localPrefs.iconStyle ? { iconStyle: localPrefs.iconStyle } : {}),
+          ...(typeof localPrefs.lowGraphicsMode === 'boolean'
+            ? { lowGraphicsMode: localPrefs.lowGraphicsMode }
             : {}),
           ...(localPrefs.autoLearnMode
             ? {
@@ -1922,14 +1941,16 @@ export default function App() {
     language: config.voiceLanguage,
     rate: config.voiceRate,
     onFinalTranscript: (transcript) => {
+      const clean = transcript.trim();
+      if (!clean) return;
       if (activeViewRef.current === 'boardroom') {
-        setBoardroomVoiceDraft({ id: Date.now(), text: transcript });
+        setBoardroomVoiceDraft({ id: Date.now(), text: clean });
         return;
       }
-      if (config.continuousVoiceMode) {
-        sendMessageRef.current(transcript, 'voice');
+      if (config.continuousVoiceMode && activeUser && !isStreaming) {
+        sendMessageRef.current(clean, 'voice');
       } else {
-        setVoiceDraft({ id: Date.now(), text: transcript });
+        setVoiceDraft({ id: Date.now(), text: clean });
       }
     },
   });
@@ -2338,6 +2359,57 @@ export default function App() {
 
       try {
         let outboundPrompt = text || 'Analiza los archivos adjuntos.';
+        const turnAttachments: ChatAttachment[] = attachments ? [...attachments] : [];
+        const mcpGeneratedAttachments: ChatAttachment[] = [];
+        const steps: WebAgentLogStep[] = [];
+        const pushOrUpdateStep = (step: WebAgentLogStep) => {
+          const idx = steps.findIndex((s) => s.id === step.id);
+          if (idx >= 0) steps[idx] = step;
+          else steps.push(step);
+          setWebSteps([...steps]);
+        };
+
+        // Direct @MCP connector execution (e.g. @Frameo, @GoogleFlow, @Manto, etc.)
+        const mcpResolution = text
+          ? resolveMcpMentionsInText(effectiveText, config.savedMcpServers || [])
+          : { matched: [], unmatched: [], cleanPrompt: '' };
+        if (mcpResolution.matched.length > 0 || mcpResolution.unmatched.length > 0) {
+          const mcpOutcome = await executeMcpChatMentions({
+            prompt: effectiveText,
+            config,
+            activeRole,
+            savedServers: config.savedMcpServers || [],
+            signal: controller.signal,
+            onStepUpdate: pushOrUpdateStep,
+            onUpdateServerTelemetry: (srvId, patch) => {
+              setConfig((prev) => ({
+                ...prev,
+                savedMcpServers: (prev.savedMcpServers || []).map((s) =>
+                  s.id === srvId ? { ...s, ...patch } : s,
+                ),
+              }));
+            },
+          });
+
+          if (mcpOutcome.galleryItems.length > 0) {
+            setMediaGallery((prev) => [
+              ...mcpOutcome.galleryItems,
+              ...prev.filter((g) => !mcpOutcome.galleryItems.some((n) => n.id === g.id)),
+            ]);
+          }
+          if (mcpOutcome.attachments.length > 0) {
+            turnAttachments.push(...mcpOutcome.attachments);
+            mcpGeneratedAttachments.push(...mcpOutcome.attachments);
+          }
+          if (mcpOutcome.contextBlock) {
+            outboundPrompt = [
+              outboundPrompt,
+              '',
+              mcpOutcome.contextBlock,
+              'Presenta claramente al usuario los resultados reales devueltos por el/los servidor(es) MCP invocados con @ (herramienta utilizada, latencia, salida, enlaces o recursos multimedia generados).',
+            ].join('\n');
+          }
+        }
 
         // Autonomous Web Research & Doc-Gated Integration Pipeline
         if (config.webAgentEnabled !== false && text) {
@@ -2381,13 +2453,6 @@ export default function App() {
             webIntent.wantsWebSearch ||
             webIntent.wantsIntegrationExec
           ) {
-            const steps: WebAgentLogStep[] = [];
-            const pushOrUpdateStep = (step: WebAgentLogStep) => {
-              const idx = steps.findIndex((s) => s.id === step.id);
-              if (idx >= 0) steps[idx] = step;
-              else steps.push(step);
-              setWebSteps([...steps]);
-            };
 
             const browsedPages: WebBrowseResult[] = [];
             const webContextParts: string[] = [];
@@ -2731,7 +2796,7 @@ export default function App() {
               {
                 role: 'user',
                 content: outboundPrompt,
-                ...(hasAttachments ? { attachments } : {}),
+                ...(turnAttachments.length > 0 ? { attachments: turnAttachments } : {}),
               },
             ],
             memoriesPayload: relevantMemories,
@@ -2759,6 +2824,9 @@ export default function App() {
                             modelUsed: turnResult.modelUsed,
                             memoriesUsed: relevantMemories.length,
                             sentiment: assistantSentiment,
+                            ...(mcpGeneratedAttachments.length > 0
+                              ? { attachments: mcpGeneratedAttachments }
+                              : {}),
                           }
                         : m,
                     ),
@@ -2847,7 +2915,11 @@ export default function App() {
           // Mesa grupal: multiple AI roles + user interacting sequentially on the same topic
           const workingMessages: ChatMessage[] = [
             ...activeSession.messages,
-            { ...userMessage, content: outboundPrompt },
+            {
+              ...userMessage,
+              content: outboundPrompt,
+              ...(turnAttachments.length > 0 ? { attachments: turnAttachments } : {}),
+            },
           ];
           let lastRoundReply = '';
           let lastSpeakerId = assistantMsgId;
@@ -3232,6 +3304,7 @@ export default function App() {
         logoSrc={activeLogoSrc}
         controlPanelOpen={config.controlPanelOpen}
         sessionsSidebarOpen={config.sessionsSidebarOpen !== false}
+        iconStyle={config.iconStyle || '3d'}
         onSelectView={setActiveView}
         onToggleSessions={() => {
           if (window.innerWidth < 1024) {
@@ -3271,79 +3344,32 @@ export default function App() {
         )}
 
         {mobileSessionsOpen && (
-          <div className="fixed inset-0 z-40 flex bg-slate-900/40 lg:hidden">
-            <div className="flex h-full w-72 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex h-12 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
-                <span className="font-display text-sm font-semibold">Sesiones locales</span>
-                <button
-                  type="button"
-                  onClick={() => setMobileSessionsOpen(false)}
-                  className="text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400"
-                >
-                  Cerrar
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-2 space-y-1">
-                {[...sessions]
-                  .sort((a, b) => b.updatedAt - a.updatedAt)
-                  .map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => {
-                        handleSelectSession(s.id);
-                        setMobileSessionsOpen(false);
-                      }}
-                      className={`w-full rounded-md px-3 py-2 text-left text-xs ${
-                        s.id === activeSession.id
-                          ? 'bg-slate-100 font-medium text-slate-900 dark:bg-slate-800 dark:text-white'
-                          : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      <p className="truncate">{s.title}</p>
-                      <p className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
-                        {s.roleTitle} · {(s.roleIds?.length || 1)}/5 roles
-                      </p>
-                    </button>
-                  ))}
-              </div>
-              <div className="border-t border-slate-200 p-3 space-y-2 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleExportActiveMarkdown();
-                    setMobileSessionsOpen(false);
-                  }}
-                  className="pi-neon-subtle w-full rounded-md px-3 py-1.5 text-left text-xs font-medium text-slate-800 dark:text-slate-100"
-                >
-                  Exportar conversación activa (.md)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveView('profile');
-                    setMobileSessionsOpen(false);
-                  }}
-                  className="pi-neon-subtle w-full rounded-md px-3 py-1.5 text-left text-xs font-medium text-slate-800 dark:text-slate-100"
-                >
-                  {activeUser ? `Perfil: ${activeUser.name}` : 'Invitado · Iniciar sesión'}
-                </button>
-                <div className="pt-1">
-                  <ThemePicker
-                    value={config.theme}
-                    onChange={(nextTheme) => updateConfig({ theme: nextTheme })}
-                    variant="compact"
-                  />
-                </div>
-              </div>
+          <div
+            onClick={() => setMobileSessionsOpen(false)}
+            className="fixed inset-0 z-40 flex bg-slate-900/50 backdrop-blur-xs lg:hidden"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="h-full w-[88vw] max-w-[320px] border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950 shadow-2xl"
+            >
+              <Sidebar
+                mobileMode
+                activeUser={activeUser}
+                activeRole={activeRole}
+                sessions={sessions}
+                activeSessionId={activeSession.id}
+                memoryCount={memories.length}
+                storageKB={storageKB}
+                theme={config.theme}
+                onSelectSession={handleSelectSession}
+                onDeleteSession={handleDeleteSession}
+                onExportActiveMarkdown={handleExportActiveMarkdown}
+                onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
+                onNavigateView={setActiveView}
+                onCloseSidebar={() => setMobileSessionsOpen(false)}
+                onAfterSelectSession={() => setMobileSessionsOpen(false)}
+              />
             </div>
-            <button
-              type="button"
-              aria-label="Cerrar menú"
-              data-no-neon-hover="true"
-              onClick={() => setMobileSessionsOpen(false)}
-              className="flex-1"
-            />
           </div>
         )}
 
@@ -3356,7 +3382,7 @@ export default function App() {
                   (config.savedMcpServers?.length || 0) === 0 &&
                   (config.savedConnectors?.length || 0) === 0 &&
                   (config.savedMediaConnectors?.length || 0) === 0 && (
-                    <div className="shrink-0 border-b border-slate-200 bg-slate-50/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/70">
+                    <div className="shrink-0 max-h-[40dvh] overflow-y-auto border-b border-slate-200 bg-slate-50/80 px-3 py-2.5 sm:px-4 sm:py-3 dark:border-slate-800 dark:bg-slate-900/70">
                       <div className="pi-neon-card mx-auto max-w-4xl rounded-xl px-4 py-3">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
@@ -3605,6 +3631,7 @@ export default function App() {
               onStopSpeaking={voice.stopSpeaking}
               onOpenWebAgentModal={() => setWebAgentModalOpen(true)}
               onOpenMediaStudio={() => setActiveView('media')}
+              onUpdateConfig={updateConfig}
               onRequireAuth={requireAuthForAction}
               onRunRoleTurn={(params) =>
                 runModelTurnStream({
@@ -3791,7 +3818,7 @@ export default function App() {
             />
           )}
           {config.controlPanelOpen && (
-            <div className="hidden lg:block w-72 xl:w-[340px] shrink-0 border-l border-slate-200 dark:border-slate-800">
+            <div className="hidden lg:block w-72 xl:w-[340px] 2xl:w-[370px] min-w-0 overflow-hidden shrink-0 border-l border-slate-200 dark:border-slate-800">
               <ControlPanel
                 config={config}
                 activeRole={activeRole}
@@ -3808,8 +3835,14 @@ export default function App() {
           )}
 
           {mobilePanelOpen && (
-            <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/40 lg:hidden">
-              <div className="h-full w-full max-w-sm border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+            <div
+              onClick={() => setMobilePanelOpen(false)}
+              className="fixed inset-0 z-40 flex justify-end bg-slate-900/50 backdrop-blur-xs lg:hidden"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="h-full w-[92vw] max-w-sm sm:max-w-md border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 shadow-2xl"
+              >
                 <ControlPanel
                   config={config}
                   activeRole={activeRole}
@@ -3829,7 +3862,7 @@ export default function App() {
         </main>
       </div>
 
-      <footer className="pi-neon-footer shrink-0 px-4 py-2 sm:px-6 text-center text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-200">
+      <footer className="pi-neon-footer shrink-0 px-3 py-1.5 sm:px-6 sm:py-2 text-center text-[10px] sm:text-xs leading-snug font-medium text-slate-700 dark:text-slate-200">
         <div className="mx-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5">
           <strong className="pi-footer-version font-mono font-bold tracking-tight tabular-nums">
             {PIAGENT_DISPLAY_VERSION}

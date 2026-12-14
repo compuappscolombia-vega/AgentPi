@@ -3185,6 +3185,42 @@ export function ControlPanel({
                 onChange={(theme) => onUpdateConfig({ theme })}
                 variant="compact"
               />
+              <div className="border-t border-slate-200/70 pt-2.5 dark:border-slate-800/80 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                    Estilo de iconos superiores
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Incluye el engranaje
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950/70">
+                  <button
+                    type="button"
+                    aria-pressed={(config.iconStyle || '3d') === '3d'}
+                    onClick={() => onUpdateConfig({ iconStyle: '3d' })}
+                    className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      (config.iconStyle || '3d') === '3d'
+                        ? 'bg-slate-900 text-white shadow-xs dark:bg-blue-600'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    3D Metálico
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={config.iconStyle === 'flat'}
+                    onClick={() => onUpdateConfig({ iconStyle: 'flat' })}
+                    className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      config.iconStyle === 'flat'
+                        ? 'bg-slate-900 text-white shadow-xs dark:bg-blue-600'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    Clásico Plano
+                  </button>
+                </div>
+              </div>
               <label className="flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 cursor-pointer dark:border-slate-800/80">
                 <div>
                   <span className="block text-xs font-medium text-slate-800 dark:text-slate-200">

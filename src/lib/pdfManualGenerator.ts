@@ -223,7 +223,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'La barra superior incluye iconos homogéneos para cada sección (Conversación, Mesa Redonda, Estudio, Roles, Memoria, Manual y Perfil), el acceso directo a Sesiones y el engranaje 3D del Panel de Control. Desde el Panel de Control también puedes activar «Modo fluido» para desactivar animaciones neón y renderizado 3D continuo en PCs con pocos recursos.',
+    'La barra superior incluye iconos homogéneos para cada sección (Conversación, Mesa Redonda, Estudio, Roles, Memoria, Manual y Perfil), acceso directo a Sesiones y el Panel de Control con diseño Responsive Absoluto para teléfonos, tablets y escritorio. Desde Panel de Control → Tema e Iconos puedes alternar entre el estilo «3D Metálico» (engranaje e iconos biselados) y «Clásico Plano», o activar «Modo fluido» para PCs con pocos recursos.',
     14,
     33,
     182,
@@ -406,9 +406,9 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   }
 
   const mcpItems = [
-    'Autoconfiguración MCP sin JSON: Al conectar un servidor MCP (Frameo, gflow-cli, Hugging Face o local), PiAgent detecta endpoints de Imagen/Video, descubre modelos disponibles y presenta selectores gráficos simples de Modelo, Proporción, Resolución y Prompt.',
-    'Validación Imagen vs Video: Si el modelo activo (Ollama/Webservice/Gradio) no soporta video, el sistema te avisa y selecciona motores compatibles con video MP4 (LTX-Video, Wan 2.1, Sora-2, Frameo).',
-    'Copiar o Descargar JSON: Toda respuesta MCP puede copiarse o descargarse en .json e importarse directamente a la Galería o enviarse al chat.',
+    'Autoconfiguración Multi-Servidor y Latencia en Vivo: Registra y valida varios servidores MCP simultáneamente desde plantillas o URLs, midiendo latencia (ms) en tiempo real y con monitor automático cada 8 segundos.',
+    'Invocación @MCP en Conversación y Mesa Redonda: Escribe @Alias (ej. @Frameo, @Manto, @GoogleFlow) en cualquier chat para autocompletar y ejecutar directamente herramientas del servidor MCP elegido.',
+    'Estudio Gráfico MCP sin JSON + Validación Video: Detecta endpoints de Imagen/Video, verifica compatibilidad real y descarga cualquier resultado JSON o multimedia a la galería.',
   ];
   for (const item of mcpItems) {
     y = writeBullet(doc, item, 14, y, 182);
@@ -626,7 +626,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   );
   writeParagraph(
     doc,
-    'Pulsa el micrófono para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción fluida y lectura automática configurable.',
+    'Pulsa el micrófono para dictado continuo en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción automática en servidor (/api/pi/transcribe) cuando el navegador no soporta dictado nativo, escribiendo en tiempo real en el cuadro de texto.',
     14,
     y + 4,
     94,
@@ -675,9 +675,9 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   y += 6;
 
   const commands = [
+    ['@Alias <orden>', 'Invoca y ejecuta herramientas de un servidor MCP desde el chat o junta.'],
     ['/rol <nombre>', 'Asigna o crea al vuelo un rol independiente en la sesión (máx. 5).'],
     ['/memoria <dato>', 'Guarda inmediatamente un dato o preferencia fija en memoria.'],
-    ['/limpiar', 'Limpia los mensajes de la sesión actual conservando tus ajustes.'],
     ['CREAR-INSTALADOR-EXE.bat', 'Incrementa la versión de PiAgent, compila y crea el nuevo .exe.'],
   ];
 

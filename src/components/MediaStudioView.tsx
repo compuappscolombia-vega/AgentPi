@@ -312,6 +312,8 @@ export function MediaStudioView({
   const activePreview = gallery[0] || null;
   const savedMediaConnectors = config.savedMediaConnectors || [];
   const savedMcpServers = config.savedMcpServers || [];
+  const savedMcpServersRef = useRef(savedMcpServers);
+  savedMcpServersRef.current = savedMcpServers;
 
   const mcpUrlCheck = useMemo(
     () => validateMcpInputClient(mcpServerUrl, mcpTransport),
@@ -1975,7 +1977,7 @@ export function MediaStudioView({
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-y-auto bg-slate-50/40 dark:bg-slate-950">
-      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      <div className="mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6 space-y-5 sm:space-y-6">
         {/* Studio Header & Sub-Navigation */}
         <div className="flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-end sm:justify-between dark:border-slate-800">
           <div className="space-y-1">
@@ -2062,7 +2064,7 @@ export function MediaStudioView({
             {/* Left Form Column */}
             <form
               onSubmit={handleGenerate}
-              className="pi-neon-card rounded-xl p-5 lg:col-span-7 space-y-5"
+              className="pi-neon-card rounded-xl p-4 sm:p-5 min-w-0 lg:col-span-7 space-y-5"
             >
               {/* Format Selector */}
               <div className="space-y-2">
@@ -4137,7 +4139,7 @@ export function MediaStudioView({
             </div>
 
             {/* Right Embedded Platform Viewport */}
-            <div className="pi-neon-card rounded-xl p-4 lg:col-span-8 flex flex-col gap-3 min-h-[600px]">
+            <div className="pi-neon-card rounded-xl p-3 sm:p-4 min-w-0 lg:col-span-8 flex flex-col gap-3 min-h-[380px] sm:min-h-[500px] lg:min-h-[600px]">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
@@ -4260,7 +4262,7 @@ export function MediaStudioView({
                   src={webStatus?.finalUrl || webUrl}
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
                   allow="clipboard-read; clipboard-write"
-                  className="w-full flex-1 min-h-[520px] rounded-xl border border-slate-200 bg-white dark:border-slate-800"
+                  className="w-full flex-1 min-h-[340px] sm:min-h-[450px] lg:min-h-[520px] rounded-xl border border-slate-200 bg-white dark:border-slate-800"
                 />
               ) : (
                 <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
@@ -4321,21 +4323,53 @@ export function MediaStudioView({
                 isAuthenticated={isAuthenticated}
                 onRequireAuth={onRequireAuth}
                 onSaveServer={(profile) => {
-                  onUpdateConfig({
-                    savedMcpServers: [profile, ...savedMcpServers],
-                  });
+                  const current = savedMcpServersRef.current;
+                  const next = [profile, ...current.filter((s) => s.id !== profile.id)];
+                  savedMcpServersRef.current = next;
+                  onUpdateConfig({ savedMcpServers: next });
+                }}
+                onUpsertServersBatch={(profiles) => {
+                  const current = [...savedMcpServersRef.current];
+                  for (const prof of profiles) {
+                    const targetKey = (prof.command || prof.serverUrl).trim().toLowerCase();
+                    const existingIdx = current.findIndex(
+                      (s) =>
+                        s.id === prof.id ||
+                        (s.command || s.serverUrl).trim().toLowerCase() === targetKey,
+                    );
+                    if (existingIdx >= 0) {
+                      current[existingIdx] = {
+                        ...current[existingIdx],
+                        ...prof,
+                        id: current[existingIdx].id,
+                      };
+                    } else {
+                      current.unshift(prof);
+                    }
+                  }
+                  savedMcpServersRef.current = current;
+                  onUpdateConfig({ savedMcpServers: current });
                 }}
                 onUpdateServer={(id, patch) => {
-                  onUpdateConfig({
-                    savedMcpServers: savedMcpServers.map((s) =>
-                      s.id === id ? { ...s, ...patch } : s,
-                    ),
+                  const current = savedMcpServersRef.current;
+                  const next = current.map((s) => (s.id === id ? { ...s, ...patch } : s));
+                  savedMcpServersRef.current = next;
+                  onUpdateConfig({ savedMcpServers: next });
+                }}
+                onBatchUpdateServers={(updates) => {
+                  if (updates.length === 0) return;
+                  const map = new Map(updates.map((u) => [u.id, u.patch]));
+                  const next = savedMcpServersRef.current.map((s) => {
+                    const p = map.get(s.id);
+                    return p ? { ...s, ...p } : s;
                   });
+                  savedMcpServersRef.current = next;
+                  onUpdateConfig({ savedMcpServers: next });
                 }}
                 onDeleteServer={(id) => {
-                  onUpdateConfig({
-                    savedMcpServers: savedMcpServers.filter((s) => s.id !== id),
-                  });
+                  const next = savedMcpServersRef.current.filter((s) => s.id !== id);
+                  savedMcpServersRef.current = next;
+                  onUpdateConfig({ savedMcpServers: next });
                 }}
                 onUseServerInExplorer={(prof, preconnected, preselectedTool) => {
                   handleLoadMcpProfile(prof, preconnected, preselectedTool);
@@ -4345,7 +4379,7 @@ export function MediaStudioView({
             ) : (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
             {/* Left Column: Graphical Endpoints + Collapsible Connection Panel */}
-            <div className="pi-neon-card rounded-xl p-5 lg:col-span-5 space-y-4">
+            <div className="pi-neon-card rounded-xl p-4 sm:p-5 min-w-0 lg:col-span-5 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-1">
                   <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">

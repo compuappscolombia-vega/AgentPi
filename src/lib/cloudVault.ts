@@ -326,7 +326,10 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
         ? clampString(cfg.customLogoDataUrl.trim(), 300)
         : '',
     webAgentEnabled: cfg.webAgentEnabled !== false,
+    lowGraphicsMode: Boolean(cfg.lowGraphicsMode),
+    iconStyle: cfg.iconStyle === 'flat' ? 'flat' : '3d',
     controlPanelOpen: Boolean(cfg.controlPanelOpen),
+    sessionsSidebarOpen: cfg.sessionsSidebarOpen !== false,
     widgetOrder,
     visibleWidgets: {
       role: Boolean(vis.role),

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
+  AtSign,
   BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
+  Layers,
   Loader2,
   Play,
   Plug,
@@ -17,6 +20,7 @@ import {
   Trash2,
   WifiOff,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import {
   MCP_SERVER_CATALOG,
@@ -31,6 +35,7 @@ import {
   type McpConnectResult,
   type McpToolDefinition,
 } from '../lib/mcpClient';
+import { buildMcpMentionAlias } from '../lib/mcpChatOrchestrator';
 import { MEDIA_SECRET_SUGGESTIONS } from '../lib/mediaStudioEngine';
 import type {
   McpServerProfile,
@@ -46,7 +51,9 @@ interface McpServerRegistryViewProps {
   isAuthenticated?: boolean;
   onRequireAuth?: (actionLabel: string) => boolean;
   onSaveServer: (profile: McpServerProfile) => void;
+  onUpsertServersBatch?: (profiles: McpServerProfile[]) => void;
   onUpdateServer: (id: string, patch: Partial<McpServerProfile>) => void;
+  onBatchUpdateServers?: (updates: Array<{ id: string; patch: Partial<McpServerProfile> }>) => void;
   onDeleteServer: (id: string) => void;
   onUseServerInExplorer: (
     profile: McpServerProfile,
@@ -76,7 +83,9 @@ export function McpServerRegistryView({
   isAuthenticated,
   onRequireAuth,
   onSaveServer,
+  onUpsertServersBatch,
   onUpdateServer,
+  onBatchUpdateServers,
   onDeleteServer,
   onUseServerInExplorer,
 }: McpServerRegistryViewProps) {
@@ -96,6 +105,31 @@ export function McpServerRegistryView({
   const [checkingIds, setCheckingIds] = useState<Record<string, boolean>>({});
   const [batchChecking, setBatchChecking] = useState(false);
   const [liveConnections, setLiveConnections] = useState<Record<string, McpConnectResult>>({});
+  const [latencyHistory, setLatencyHistory] = useState<Record<string, number[]>>({});
+  const [liveMonitorEnabled, setLiveMonitorEnabled] = useState(false);
+  const [lastLiveCheckAt, setLastLiveCheckAt] = useState<number | null>(null);
+
+  // Multi-server Simultaneous Auto-Configuration state
+  const [multiConfigOpen, setMultiConfigOpen] = useState(false);
+  const [selectedBatchPresetIds, setSelectedBatchPresetIds] = useState<string[]>([
+    'frameo-mcp',
+    'hf-mcp',
+  ]);
+  const [batchLinesInput, setBatchLinesInput] = useState('');
+  const [batchAutoRunning, setBatchAutoRunning] = useState(false);
+  const [batchAutoResults, setBatchAutoResults] = useState<
+    Array<{
+      name: string;
+      target: string;
+      transport: McpTransportType;
+      ok: boolean;
+      requiresOAuth?: boolean;
+      latencyMs?: number;
+      toolsCount: number;
+      message: string;
+    }>
+  >([]);
+
   const [expandedToolsIds, setExpandedToolsIds] = useState<Record<string, boolean>>({});
   const [toolFilterByServer, setToolFilterByServer] = useState<Record<string, string>>({});
   const [cliImportNotice, setCliImportNotice] = useState<string | null>(null);
@@ -110,6 +144,7 @@ export function McpServerRegistryView({
   const [mcpToolTranslations, setMcpToolTranslations] = useState<Record<string, string>>({});
   const [showGflowGuide, setShowGflowGuide] = useState(false);
   const [copiedGflowKey, setCopiedGflowKey] = useState<string | null>(null);
+  const [copiedAliasId, setCopiedAliasId] = useState<string | null>(null);
   const pendingOAuthContextRef = useRef<{ kind: 'draft' } | { kind: 'saved'; serverId: string } | null>(
     null,
   );
@@ -234,11 +269,19 @@ export function McpServerRegistryView({
     ],
   );
 
-  const checkSavedServerStatus = useCallback(
-    async (srv: McpServerProfile): Promise<McpConnectResult | null> => {
-      setCheckingIds((prev) => ({ ...prev, [srv.id]: true }));
+  const recordLatencyPoint = useCallback((serverId: string, ms?: number) => {
+    if (typeof ms !== 'number' || !Number.isFinite(ms)) return;
+    const rounded = Math.max(1, Math.round(ms));
+    setLatencyHistory((prev) => {
+      const next = [...(prev[serverId] || []), rounded].slice(-12);
+      return { ...prev, [serverId]: next };
+    });
+  }, []);
+
+  const probeServerOnce = useCallback(
+    async (srv: McpServerProfile): Promise<{ res: McpConnectResult | null; patch: Partial<McpServerProfile> }> => {
+      const target = (srv.command || srv.serverUrl).trim();
       try {
-        const target = (srv.command || srv.serverUrl).trim();
         const res = await connectMcpServer({
           serverUrl: target,
           ...(srv.transport === 'stdio' ? { command: target } : {}),
@@ -251,6 +294,8 @@ export function McpServerRegistryView({
         });
 
         const now = Date.now();
+        recordLatencyPoint(srv.id, res.latencyMs);
+
         if (res.ok) {
           setServerOAuthChallenges((prev) => {
             if (!prev[srv.id]) return prev;
@@ -259,18 +304,19 @@ export function McpServerRegistryView({
             return copy;
           });
           setLiveConnections((prev) => ({ ...prev, [srv.id]: res }));
-          setExpandedToolsIds((prev) => ({ ...prev, [srv.id]: true }));
-          onUpdateServer(srv.id, {
-            lastStatus: 'active',
-            lastCheckedAt: now,
-            validatedAt: now,
-            lastLatencyMs: res.latencyMs,
-            lastError: '',
-            lastServerInfo: res.serverInfo?.name || srv.lastServerInfo || '',
-            lastToolsCount: res.tools.length,
-            lastTools: toToolsSummary(res.tools),
-          });
-          return res;
+          return {
+            res,
+            patch: {
+              lastStatus: 'active',
+              lastCheckedAt: now,
+              validatedAt: now,
+              lastLatencyMs: res.latencyMs,
+              lastError: '',
+              lastServerInfo: res.serverInfo?.name || srv.lastServerInfo || '',
+              lastToolsCount: res.tools.length,
+              lastTools: toToolsSummary(res.tools),
+            },
+          };
         }
 
         if (res.requiresOAuth) {
@@ -283,26 +329,46 @@ export function McpServerRegistryView({
           }));
         }
 
-        onUpdateServer(srv.id, {
-          lastStatus: 'inactive',
-          lastCheckedAt: now,
-          lastLatencyMs: res.latencyMs,
-          lastError: res.error || 'El servidor MCP no respondió al handshake.',
-        });
-        return res;
+        return {
+          res,
+          patch: {
+            lastStatus: 'inactive',
+            lastCheckedAt: now,
+            lastLatencyMs: res.latencyMs,
+            lastError: res.error || 'El servidor MCP no respondió al handshake.',
+          },
+        };
       } catch (err) {
-        onUpdateServer(srv.id, {
-          lastStatus: 'inactive',
-          lastCheckedAt: Date.now(),
-          lastError:
-            err instanceof Error ? err.message : 'Error de red validando el servidor MCP.',
-        });
-        return null;
+        return {
+          res: null,
+          patch: {
+            lastStatus: 'inactive',
+            lastCheckedAt: Date.now(),
+            lastError:
+              err instanceof Error ? err.message : 'Error de red validando el servidor MCP.',
+          },
+        };
+      }
+    },
+    [buildProxyPayload, recordLatencyPoint],
+  );
+
+  const checkSavedServerStatus = useCallback(
+    async (srv: McpServerProfile): Promise<McpConnectResult | null> => {
+      setCheckingIds((prev) => ({ ...prev, [srv.id]: true }));
+      try {
+        const { res, patch } = await probeServerOnce(srv);
+        if (res?.ok) {
+          setExpandedToolsIds((prev) => ({ ...prev, [srv.id]: true }));
+        }
+        onUpdateServer(srv.id, patch);
+        setLastLiveCheckAt(Date.now());
+        return res;
       } finally {
         setCheckingIds((prev) => ({ ...prev, [srv.id]: false }));
       }
     },
-    [buildProxyPayload, onUpdateServer],
+    [onUpdateServer, probeServerOnce],
   );
 
   // Auto-check registered servers once per mount if authenticated & not checked yet
@@ -318,16 +384,291 @@ export function McpServerRegistryView({
     }
   }, [checkSavedServerStatus, isAuthenticated, savedServers]);
 
-  const handleCheckAllServers = async () => {
-    if (onRequireAuth && !onRequireAuth('validar el estado de tus servidores MCP')) {
+  const handleCheckAllServers = useCallback(async () => {
+    if (onRequireAuth && !onRequireAuth('validar el estado y latencia de tus servidores MCP')) {
       return;
     }
     if (savedServers.length === 0 || batchChecking) return;
     setBatchChecking(true);
+    const idsMap: Record<string, boolean> = {};
+    savedServers.forEach((s) => {
+      idsMap[s.id] = true;
+    });
+    setCheckingIds((prev) => ({ ...prev, ...idsMap }));
     try {
-      await Promise.allSettled(savedServers.map((srv) => checkSavedServerStatus(srv)));
+      const settled = await Promise.allSettled(
+        savedServers.map(async (srv) => ({
+          id: srv.id,
+          ...(await probeServerOnce(srv)),
+        })),
+      );
+      const updates: Array<{ id: string; patch: Partial<McpServerProfile> }> = [];
+      for (const item of settled) {
+        if (item.status === 'fulfilled') {
+          updates.push({ id: item.value.id, patch: item.value.patch });
+        }
+      }
+      if (onBatchUpdateServers) {
+        onBatchUpdateServers(updates);
+      } else {
+        updates.forEach((u) => onUpdateServer(u.id, u.patch));
+      }
+      setLastLiveCheckAt(Date.now());
     } finally {
+      setCheckingIds((prev) => {
+        const next = { ...prev };
+        savedServers.forEach((s) => {
+          next[s.id] = false;
+        });
+        return next;
+      });
       setBatchChecking(false);
+    }
+  }, [batchChecking, onBatchUpdateServers, onRequireAuth, onUpdateServer, probeServerOnce, savedServers]);
+
+  // Real-Time Live Latency Monitor (every 8s when toggled ON)
+  useEffect(() => {
+    if (!liveMonitorEnabled || savedServers.length === 0 || isAuthenticated === false) {
+      return;
+    }
+    void handleCheckAllServers();
+    const timer = window.setInterval(() => {
+      void handleCheckAllServers();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [handleCheckAllServers, isAuthenticated, liveMonitorEnabled, savedServers.length]);
+
+  const handleRunBatchAutoConfig = async () => {
+    if (onRequireAuth && !onRequireAuth('autoconfigurar múltiples servidores MCP')) {
+      return;
+    }
+    if (batchAutoRunning) return;
+
+    interface BatchTargetSpec {
+      name: string;
+      serverUrl: string;
+      command?: string;
+      transport: McpTransportType;
+      authMode: MediaAuthMode;
+      secretEnvVar: string;
+      useCorporateProxy: boolean;
+    }
+
+    const candidates: BatchTargetSpec[] = [];
+    const seenKeys = new Set<string>();
+    const pushCandidate = (spec: BatchTargetSpec) => {
+      const key = (spec.command || spec.serverUrl).trim().toLowerCase();
+      if (!key || seenKeys.has(key)) return;
+      seenKeys.add(key);
+      candidates.push(spec);
+    };
+
+    for (const pid of selectedBatchPresetIds) {
+      const preset = MCP_SERVER_CATALOG.find((p) => p.id === pid);
+      if (!preset) continue;
+      pushCandidate({
+        name: preset.name,
+        serverUrl: preset.serverUrl,
+        ...(preset.transport === 'stdio' ? { command: preset.serverUrl } : {}),
+        transport: preset.transport,
+        authMode: preset.authMode,
+        secretEnvVar: preset.secretEnvVar,
+        useCorporateProxy: preset.transport !== 'stdio',
+      });
+    }
+
+    const rawLines = batchLinesInput
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+
+    for (const line of rawLines) {
+      const parsedCli = parseMcpCliCommand(line);
+      if (parsedCli) {
+        pushCandidate({
+          name: parsedCli.name,
+          serverUrl: parsedCli.serverUrl,
+          command: parsedCli.command,
+          transport: parsedCli.transport,
+          authMode: parsedCli.authMode,
+          secretEnvVar: parsedCli.secretEnvVar,
+          useCorporateProxy: parsedCli.transport !== 'stdio',
+        });
+        continue;
+      }
+
+      // Support "Nombre | URL_o_Comando"
+      let explicitName = '';
+      let rawTarget = line;
+      if (line.includes('|')) {
+        const [lhs, ...rhs] = line.split('|');
+        explicitName = lhs.trim();
+        rawTarget = rhs.join('|').trim();
+      }
+
+      if (/^https?:\/\//i.test(rawTarget) || /^builtin:\/\//i.test(rawTarget)) {
+        const cleanUrl = rawTarget.replace(/\/+$/, '');
+        const isSse = cleanUrl.toLowerCase().includes('/sse');
+        const inferredHost = (() => {
+          try {
+            return new URL(cleanUrl).hostname.replace(/^www\./, '').replace(/^mcp\./, '');
+          } catch {
+            return cleanUrl.replace(/^builtin:\/\//i, '');
+          }
+        })();
+        const isFrameo = /frameo/i.test(cleanUrl);
+        const isHf = /huggingface\.co/i.test(cleanUrl);
+        const isGflow = isGoogleFlowMcpTarget(cleanUrl, explicitName);
+        pushCandidate({
+          name: explicitName || `MCP ${inferredHost}`,
+          serverUrl: cleanUrl,
+          transport: isSse ? 'sse' : 'streamable-http',
+          authMode: isFrameo || isHf || isGflow ? 'bearer' : 'none',
+          secretEnvVar: isFrameo
+            ? 'FRAMEO_API_KEY'
+            : isHf
+              ? 'HF_TOKEN'
+              : isGflow
+                ? 'GFLOW_CLI_DAEMON_TOKEN'
+                : 'NONE',
+          useCorporateProxy: !/127\.0\.0\.1|localhost/i.test(cleanUrl),
+        });
+      } else {
+        const check = validateMcpInputClient(rawTarget, 'stdio');
+        if (check.valid) {
+          const baseName = rawTarget.split(/\s+/)[0] || 'stdio-mcp';
+          pushCandidate({
+            name: explicitName || `MCP ${baseName}`,
+            serverUrl: rawTarget,
+            command: rawTarget,
+            transport: 'stdio',
+            authMode: 'none',
+            secretEnvVar: 'NONE',
+            useCorporateProxy: false,
+          });
+        }
+      }
+    }
+
+    if (candidates.length === 0) {
+      setBatchAutoResults([
+        {
+          name: 'Sin objetivos válidos',
+          target: '-',
+          transport: 'auto',
+          ok: false,
+          toolsCount: 0,
+          message: 'Marca al menos un conector rápido o pega URLs / comandos CLI válidos (1 por línea).',
+        },
+      ]);
+      return;
+    }
+
+    setBatchAutoRunning(true);
+    setBatchAutoResults([]);
+
+    try {
+      const settled = await Promise.allSettled(
+        candidates.map(async (spec) => {
+          const target = (spec.command || spec.serverUrl).trim();
+          const res = await connectMcpServer({
+            serverUrl: target,
+            ...(spec.transport === 'stdio' ? { command: target } : {}),
+            transport: spec.transport,
+            authMode: spec.transport === 'stdio' ? 'none' : spec.authMode,
+            secretEnvVar: spec.secretEnvVar,
+            ...(spec.transport === 'stdio'
+              ? { proxyEnabled: false }
+              : buildProxyPayload(spec.useCorporateProxy)),
+          });
+          return { spec, res };
+        }),
+      );
+
+      const profilesToSave: McpServerProfile[] = [];
+      const resultsSummary: typeof batchAutoResults = [];
+      const now = Date.now();
+
+      for (const item of settled) {
+        if (item.status !== 'fulfilled') {
+          resultsSummary.push({
+            name: 'Error',
+            target: '-',
+            transport: 'auto',
+            ok: false,
+            toolsCount: 0,
+            message: 'Fallo ejecutando handshake paralelo.',
+          });
+          continue;
+        }
+        const { spec, res } = item.value;
+        const target = (spec.command || spec.serverUrl).trim();
+        const resolvedName =
+          spec.name || res.serverInfo?.name || 'Servidor MCP';
+
+        const profile = createMcpServerProfile({
+          name: resolvedName,
+          serverUrl: spec.serverUrl,
+          command: spec.command,
+          transport: res.transportUsed || spec.transport,
+          authMode: spec.authMode,
+          secretEnvVar: spec.secretEnvVar,
+          useCorporateProxy: spec.useCorporateProxy,
+          validatedAt: res.ok ? now : undefined,
+          lastCheckedAt: now,
+          lastStatus: res.ok ? 'active' : 'inactive',
+          lastLatencyMs: res.latencyMs,
+          lastError: res.ok ? '' : res.error || 'No respondió al handshake.',
+          lastServerInfo: res.serverInfo?.name || TRANSPORT_LABELS[spec.transport],
+          lastToolsCount: res.tools.length,
+          lastTools: res.ok ? toToolsSummary(res.tools) : undefined,
+        });
+
+        autoCheckedIdsRef.current.add(profile.id);
+        if (typeof res.latencyMs === 'number') {
+          recordLatencyPoint(profile.id, res.latencyMs);
+        }
+        if (res.ok) {
+          setLiveConnections((prev) => ({ ...prev, [profile.id]: res }));
+          setExpandedToolsIds((prev) => ({ ...prev, [profile.id]: true }));
+        } else if (res.requiresOAuth) {
+          setServerOAuthChallenges((prev) => ({
+            ...prev,
+            [profile.id]: {
+              serverUrl: res.serverUrl || target,
+              resourceMetadataUrl: res.resourceMetadataUrl,
+            },
+          }));
+        }
+
+        profilesToSave.push(profile);
+        resultsSummary.push({
+          name: resolvedName,
+          target,
+          transport: res.transportUsed || spec.transport,
+          ok: res.ok,
+          requiresOAuth: res.requiresOAuth,
+          latencyMs: res.latencyMs,
+          toolsCount: res.tools.length,
+          message: res.ok
+            ? `Activo · ${res.tools.length} herramienta(s) · ${res.latencyMs ?? 0} ms`
+            : res.requiresOAuth
+              ? 'Registrado · Requiere OAuth (haz clic en Autorizar en la tarjeta)'
+              : res.error || 'Sin respuesta en el handshake',
+        });
+      }
+
+      if (profilesToSave.length > 0) {
+        if (onUpsertServersBatch) {
+          onUpsertServersBatch(profilesToSave);
+        } else {
+          profilesToSave.forEach((p) => onSaveServer(p));
+        }
+      }
+      setBatchAutoResults(resultsSummary);
+      setLastLiveCheckAt(Date.now());
+    } finally {
+      setBatchAutoRunning(false);
     }
   };
 
@@ -574,9 +915,157 @@ export function McpServerRegistryView({
 
   const activeCount = savedServers.filter((s) => s.lastStatus === 'active').length;
   const inactiveCount = savedServers.filter((s) => s.lastStatus === 'inactive').length;
+  const activeLatencies = savedServers
+    .filter((s) => s.lastStatus === 'active' && typeof s.lastLatencyMs === 'number')
+    .map((s) => s.lastLatencyMs as number);
+  const avgLatencyMs =
+    activeLatencies.length > 0
+      ? Math.round(activeLatencies.reduce((acc, v) => acc + v, 0) / activeLatencies.length)
+      : null;
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+      {/* Multi-Server Simultaneous Auto-Configuration Bar */}
+      <div className="pi-neon-subtle rounded-xl p-4 lg:col-span-12 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Layers className="h-4 w-4 text-cyan-500 shrink-0" />
+            <div className="min-w-0">
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                Autoconfiguración Simultánea de Múltiples Servidores MCP & Invocación @MCP en Chat
+              </h3>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                Conecta y valida varios conectores en paralelo, mide su latencia en tiempo real y llámalos en chat escribiendo <code className="font-mono text-cyan-600 dark:text-cyan-300">@NombreMCP</code> (ej. <code className="font-mono">@Frameo</code>, <code className="font-mono">@Manto</code>).
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMultiConfigOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            <span>{multiConfigOpen ? 'Ocultar lote MCP' : 'Autoconfigurar múltiples MCP'}</span>
+          </button>
+        </div>
+
+        {multiConfigOpen && (
+          <div className="border-t border-slate-200/80 pt-3 space-y-3 dark:border-slate-800">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-6 space-y-2">
+                <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                  1. Selecciona conectores del catálogo para probar y registrar a la vez:
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                  {MCP_SERVER_CATALOG.filter((c) => c.id !== 'custom-mcp').map((preset) => {
+                    const checked = selectedBatchPresetIds.includes(preset.id);
+                    return (
+                      <label
+                        key={preset.id}
+                        className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px] cursor-pointer transition-colors ${
+                          checked
+                            ? 'border-blue-500/60 bg-blue-50/70 text-slate-900 dark:border-cyan-400/50 dark:bg-cyan-950/30 dark:text-white'
+                            : 'border-slate-200 bg-white/70 text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setSelectedBatchPresetIds((prev) =>
+                              e.target.checked
+                                ? [...prev, preset.id]
+                                : prev.filter((id) => id !== preset.id),
+                            );
+                          }}
+                          className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                        />
+                        <span className="min-w-0">
+                          <span className="block font-semibold truncate">{preset.name}</span>
+                          <span className="block font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {preset.transport} · {preset.serverUrl}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 space-y-2">
+                <label className="block space-y-1">
+                  <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                    2. O pega múltiples URLs / comandos CLI (1 por línea):
+                  </span>
+                  <textarea
+                    rows={5}
+                    value={batchLinesInput}
+                    onChange={(e) => setBatchLinesInput(e.target.value)}
+                    placeholder={[
+                      'gemini mcp add --transport http frameo https://mcp.frameo.ai/mcp',
+                      'Manto | https://mcp.manto.ai/mcp',
+                      'http://127.0.0.1:8000/mcp',
+                      'gflow mcp run',
+                    ].join('\n')}
+                    className="w-full rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </label>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Soporta <code className="font-mono">gemini/claude mcp add</code>, <code className="font-mono">Nombre | URL</code> o stdio.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={batchAutoRunning}
+                    onClick={() => void handleRunBatchAutoConfig()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-cyan-600 dark:hover:bg-cyan-500"
+                  >
+                    {batchAutoRunning ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Validando en paralelo...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Zap className="h-3.5 w-3.5" />
+                        <span>Autoconfigurar y validar todos</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {batchAutoResults.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+                {batchAutoResults.map((r, idx) => (
+                  <div
+                    key={`${r.target}-${idx}`}
+                    className={`rounded-lg border px-3 py-2 text-[11px] space-y-0.5 ${
+                      r.ok
+                        ? 'border-emerald-300/70 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200'
+                        : 'border-amber-300/70 bg-amber-50/70 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold truncate">{r.name}</span>
+                      {typeof r.latencyMs === 'number' && (
+                        <span className="font-mono text-[10px] tabular-nums shrink-0">
+                          {r.latencyMs} ms
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] opacity-90 line-clamp-2">{r.message}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Interactive Step-by-Step Guide for Google Flow MCP on Windows PC (.exe) */}
       <div className="pi-neon-subtle rounded-xl p-4 lg:col-span-12 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -773,7 +1262,7 @@ export function McpServerRegistryView({
       {/* Left: Register Local Command or URL MCP Server */}
       <form
         onSubmit={handleSaveValidatedServer}
-        className="pi-neon-card rounded-xl p-5 lg:col-span-5 space-y-4"
+        className="pi-neon-card rounded-xl p-4 sm:p-5 min-w-0 lg:col-span-5 space-y-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
           <div className="space-y-1">
@@ -1085,12 +1574,12 @@ export function McpServerRegistryView({
         </div>
       </form>
 
-      {/* Right: Registered MCP Servers with Live Active/Inactive Status & Exposed Tools */}
-      <div className="pi-neon-card rounded-xl p-5 lg:col-span-7 space-y-4">
+      {/* Right: Registered MCP Servers with Live Active/Inactive Status & Real-Time Latency Monitor */}
+      <div className="pi-neon-card rounded-xl p-4 sm:p-5 min-w-0 lg:col-span-7 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
-          <div className="space-y-0.5">
+          <div className="space-y-0.5 min-w-0">
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Servidores MCP Registrados y Herramientas
+              Servidores MCP Registrados y Latencia en Tiempo Real
             </h3>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               <span>{savedServers.length} total</span>
@@ -1102,19 +1591,51 @@ export function McpServerRegistryView({
               <span className="text-rose-700 dark:text-rose-400">
                 {inactiveCount} inactivo(s)
               </span>
+              {avgLatencyMs !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-cyan-700 dark:text-cyan-300">
+                    Promedio {avgLatencyMs} ms
+                  </span>
+                </>
+              )}
+              {lastLiveCheckAt && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[10px]">
+                    Último ping {new Date(lastLiveCheckAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
           {savedServers.length > 0 && (
-            <button
-              type="button"
-              disabled={batchChecking}
-              onClick={() => void handleCheckAllServers()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${batchChecking ? 'animate-spin' : ''}`} />
-              <span>{batchChecking ? 'Validando...' : 'Validar estado (todos)'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                aria-pressed={liveMonitorEnabled}
+                onClick={() => setLiveMonitorEnabled((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  liveMonitorEnabled
+                    ? 'border-emerald-500/70 bg-emerald-50 text-emerald-800 dark:border-emerald-500/50 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Activity className={`h-3.5 w-3.5 ${liveMonitorEnabled ? 'animate-pulse text-emerald-500' : ''}`} />
+                <span>{liveMonitorEnabled ? 'Monitor vivo: ON (8s)' : 'Monitor en vivo'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={batchChecking}
+                onClick={() => void handleCheckAllServers()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${batchChecking ? 'animate-spin' : ''}`} />
+                <span>{batchChecking ? 'Midiendo...' : 'Medir latencia'}</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -1125,7 +1646,7 @@ export function McpServerRegistryView({
               Aún no has registrado servidores MCP
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-sm">
-              Registra un comando local (Stdio) o URL (SSE / Streamable HTTP), verifica su estado y explora aquí todas las herramientas que expone cada servidor.
+              Usa el formulario o «Autoconfigurar múltiples MCP» arriba para validar varios servidores en paralelo y mencionarlos con @NombreMCP en el chat.
             </p>
           </div>
         ) : (
@@ -1134,6 +1655,34 @@ export function McpServerRegistryView({
               const target = srv.command || srv.serverUrl;
               const isChecking = Boolean(checkingIds[srv.id]);
               const liveConn = liveConnections[srv.id];
+              const mentionAlias = buildMcpMentionAlias(srv);
+              const history = latencyHistory[srv.id] || (typeof srv.lastLatencyMs === 'number' ? [srv.lastLatencyMs] : []);
+              const latestMs = typeof srv.lastLatencyMs === 'number' ? srv.lastLatencyMs : null;
+              const latencyTierClass =
+                latestMs === null
+                  ? 'text-slate-500 dark:text-slate-400'
+                  : latestMs < 300
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : latestMs < 1000
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : 'text-rose-700 dark:text-rose-400';
+
+              const sparkPoints =
+                history.length >= 2
+                  ? (() => {
+                      const min = Math.min(...history);
+                      const max = Math.max(...history);
+                      const span = Math.max(20, max - min);
+                      return history
+                        .map((val, i) => {
+                          const x = (i / (history.length - 1)) * 68 + 2;
+                          const y = 16 - ((val - min) / span) * 12;
+                          return `${x.toFixed(1)},${y.toFixed(1)}`;
+                        })
+                        .join(' ');
+                    })()
+                  : '';
+
               const toolsList: McpToolSummary[] = liveConn?.ok
                 ? toToolsSummary(liveConn.tools)
                 : srv.lastTools || [];
@@ -1159,13 +1708,28 @@ export function McpServerRegistryView({
                   key={srv.id}
                   className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-900"
                 >
-                  {/* Server Header: Name + Live Active/Inactive State */}
+                  {/* Server Header: Name + Live Active/Inactive State + Sparkline */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-0.5">
+                    <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {srv.name}
                         </p>
+                        <button
+                          type="button"
+                          title={`Copiar mención @${mentionAlias} para invocar en el chat`}
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(`@${mentionAlias} `);
+                            setCopiedAliasId(srv.id);
+                            window.setTimeout(() => {
+                              setCopiedAliasId((prev) => (prev === srv.id ? null : prev));
+                            }, 1600);
+                          }}
+                          className="inline-flex items-center gap-0.5 rounded border border-cyan-500/40 bg-cyan-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/60 dark:text-cyan-300 dark:hover:bg-cyan-900/60"
+                        >
+                          <AtSign className="h-2.5 w-2.5" />
+                          <span>{copiedAliasId === srv.id ? 'Copiado' : mentionAlias}</span>
+                        </button>
                         {status === 'checking' ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
                             <Loader2 className="h-3 w-3 animate-spin" />
@@ -1188,15 +1752,36 @@ export function McpServerRegistryView({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                         <span className="font-mono uppercase">{srv.transport}</span>
                         <span aria-hidden="true">·</span>
                         <span>{toolsCount} herramienta(s)</span>
-                        {typeof srv.lastLatencyMs === 'number' && (
+                        {latestMs !== null && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="font-mono">{srv.lastLatencyMs} ms</span>
+                            <span className={`font-mono font-semibold ${latencyTierClass}`}>
+                              {latestMs} ms
+                              {latestMs < 300 ? ' (Rápido)' : latestMs < 1000 ? ' (Normal)' : ' (Lento)'}
+                            </span>
                           </>
+                        )}
+                        {sparkPoints && (
+                          <svg
+                            width="72"
+                            height="18"
+                            viewBox="0 0 72 18"
+                            aria-label="Historial de latencia en tiempo real"
+                            className="shrink-0 text-cyan-500"
+                          >
+                            <polyline
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={sparkPoints}
+                            />
+                          </svg>
                         )}
                         {srv.lastServerInfo && (
                           <>

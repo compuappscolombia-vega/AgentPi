@@ -335,10 +335,10 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
                 <span>MCP privado · Español · Copiar y descargar</span>
               </div>
               <h3 className="mt-1.5 font-display text-lg font-semibold text-slate-900 dark:text-white">
-                03. Frameo, gflow-cli y Servidores MCP privados
+                03. Multi-Servidores MCP, Latencia en Vivo y @Menciones en Chat
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Configura herramientas MCP en modo formulario o JSON con traducciones al español, OAuth privado por usuario y botones integrados para copiar al portapapeles o descargar la respuesta completa en <span className="font-mono">.json</span>.
+                Autoconfigura múltiples servidores MCP simultáneamente (Frameo, Google Flow, Manto, Hugging Face o locales) con monitor de latencia en tiempo real (<span className="font-mono">ms</span>), y menciónalos directamente con <span className="font-mono">@Alias</span> (ej. <span className="font-mono">@Frameo</span>, <span className="font-mono">@Manto</span>) en Conversación o Sala de Juntas para que AgentPi ejecute sus herramientas al instante.
               </p>
             </div>
           </article>
@@ -404,7 +404,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
                 Comandos de voz e indicador emocional
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Pulsa el micrófono (con sesión activa) para dictar en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés. Cada mensaje incluye además un indicador visual de tono y lectura automática opcional.
+                Pulsa el micrófono (con sesión activa) para dictar de forma continua en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con respaldo automático de transcripción en servidor si el navegador bloquea el reconocimiento local. Además, en el Panel de Control puedes alternar entre iconos superiores <strong>3D Metálico</strong> y <strong>Clásico Plano</strong>, disfrutando de una interfaz 100% responsive en móvil, tablet y escritorio.
               </p>
             </div>
           </article>
@@ -473,7 +473,7 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               Atajos rápidos en el chat
             </h3>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Usa <span className="font-mono text-slate-900 dark:text-white">/rol [nombre]</span> para abrir o cambiar un carril independiente (máx. 5), <span className="font-mono text-slate-900 dark:text-white">/memoria [dato]</span> para fijar un recuerdo o <span className="font-mono text-slate-900 dark:text-white">/limpiar</span> para reiniciar la vista.
+              Usa <span className="font-mono text-slate-900 dark:text-white">@Alias</span> (ej. <span className="font-mono text-slate-900 dark:text-white">@Frameo</span> o <span className="font-mono text-slate-900 dark:text-white">@Manto</span>) para invocar herramientas MCP en Conversación o Sala de Juntas, <span className="font-mono text-slate-900 dark:text-white">/rol [nombre]</span> para cambiar carril, <span className="font-mono text-slate-900 dark:text-white">/memoria [dato]</span> o <span className="font-mono text-slate-900 dark:text-white">/limpiar</span>.
             </p>
           </div>
         </section>
