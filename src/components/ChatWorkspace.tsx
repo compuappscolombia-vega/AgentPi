@@ -10,7 +10,9 @@ import {
   ChevronUp,
   Compass,
   Copy,
+  Download,
   Eye,
+  FileArchive,
   FileSpreadsheet,
   FileText,
   Globe,
@@ -52,6 +54,11 @@ import {
 } from '../lib/ollamaClient';
 import { CONFIGURED_WEBSERVICE_MODELS } from '../lib/universalApiConnector';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
+import { downloadMarkdownDeliverablePdf } from '../lib/pdfDeliverableGenerator';
+import {
+  buildAndDownloadProjectZip,
+  extractProjectDeliverablesFromMarkdown,
+} from '../lib/zipProjectEngine';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
 import { VoiceWaveform } from './VoiceWaveform';
@@ -252,6 +259,11 @@ export function ChatWorkspace({
   const [rolesBarOpen, setRolesBarOpen] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedMemId, setSavedMemId] = useState<string | null>(null);
+  const [pdfExportedId, setPdfExportedId] = useState<string | null>(null);
+  const [zipExportedStatus, setZipExportedStatus] = useState<{
+    msgId: string;
+    label: string;
+  } | null>(null);
   const [laneFilter, setLaneFilter] = useState<'active-role' | 'all'>('active-role');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [availableProviders, setAvailableProviders] = useState<Record<string, boolean>>({});
@@ -364,6 +376,14 @@ export function ChatWorkspace({
     if (effectiveLaneFilter === 'all') return messages;
     return messages.filter((m) => (m.roleId || activeRole.id) === activeRole.id);
   }, [activeRole.id, effectiveLaneFilter, messages]);
+
+  const latestSessionZipAttachment = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const zipAtt = messages[i].attachments?.find((a) => a.kind === 'zip');
+      if (zipAtt) return zipAtt;
+    }
+    return undefined;
+  }, [messages]);
 
   const isSessionAtMaxRoles = sessionRoleIds.length >= 5;
 
@@ -546,6 +566,74 @@ export function ChatWorkspace({
     onSaveMessageToMemory(text);
     setSavedMemId(id);
     setTimeout(() => setSavedMemId(null), 1800);
+  };
+
+  const handleDownloadMessagePdf = async (msg: ChatMessage) => {
+    const firstHeading = msg.content
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => /^#{1,3}\s+/.test(l))
+      ?.replace(/^#{1,3}\s+/, '')
+      .slice(0, 72);
+    await downloadMarkdownDeliverablePdf({
+      title: firstHeading || `Entrega PiAgent · ${msg.roleTitle || activeRole.title}`,
+      subtitle: msg.modelUsed ? `Modelo: ${msg.modelUsed}` : undefined,
+      authorRole: msg.roleTitle || activeRole.title,
+      content: msg.content,
+      timestamp: msg.timestamp,
+      logoSrc,
+    });
+    setPdfExportedId(msg.id);
+    window.setTimeout(() => setPdfExportedId((prev) => (prev === msg.id ? null : prev)), 2200);
+  };
+
+  const handleDownloadMessageZip = async (
+    msg: ChatMessage,
+    includePdfDoc = false,
+  ) => {
+    const deliverables = extractProjectDeliverablesFromMarkdown(msg.content);
+    if (deliverables.length === 0) return;
+
+    // Prefer the closest preceding .zip uploaded before this message
+    let baseZip = latestSessionZipAttachment;
+    const msgIdx = messages.findIndex((item) => item.id === msg.id);
+    if (msgIdx > 0) {
+      for (let i = msgIdx - 1; i >= 0; i--) {
+        const foundZip = messages[i].attachments?.find((a) => a.kind === 'zip');
+        if (foundZip) {
+          baseZip = foundZip;
+          break;
+        }
+      }
+    }
+
+    const res = await buildAndDownloadProjectZip({
+      files: deliverables,
+      baseZipAttachment: baseZip,
+      projectName: baseZip
+        ? baseZip.name.replace(/\.zip$/i, '')
+        : msg.roleTitle || activeRole.title,
+      ...(includePdfDoc
+        ? {
+            includeDocumentationPdf: {
+              title: `Documentación de Proyecto · ${baseZip?.name || activeRole.title}`,
+              authorRole: msg.roleTitle || activeRole.title,
+              markdownContent: msg.content,
+              logoSrc,
+            },
+          }
+        : {}),
+    });
+
+    const actionText = res.mergedWithBase
+      ? `ZIP actualizado (${res.updatedCount} act · ${res.addedCount} nuevos)`
+      : `ZIP listo (${res.fileCount} arch)`;
+    setZipExportedStatus({ msgId: msg.id, label: actionText });
+    window.setTimeout(
+      () =>
+        setZipExportedStatus((prev) => (prev?.msgId === msg.id ? null : prev)),
+      3000,
+    );
   };
 
   return (
@@ -954,6 +1042,10 @@ export function ChatWorkspace({
                                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-500">
                                     <FileSpreadsheet className="h-4 w-4" />
                                   </span>
+                                ) : att.kind === 'zip' ? (
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-violet-500/15 text-violet-500">
+                                    <FileArchive className="h-4 w-4" />
+                                  </span>
                                 ) : (
                                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-500">
                                     <FileText className="h-4 w-4" />
@@ -1119,60 +1211,121 @@ export function ChatWorkspace({
                     );
                   })()}
 
-                  {!isUser && msg.content && (
-                    <div className="mt-1.5 flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(msg.id, msg.content)}
-                        className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
-                      >
-                        {copiedId === msg.id ? (
-                          <Check className="h-3 w-3 text-emerald-600" />
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                        <span>{copiedId === msg.id ? 'Copiado' : 'Copiar'}</span>
-                      </button>
+                  {!isUser && msg.content && (() => {
+                    const deliverableFiles = extractProjectDeliverablesFromMarkdown(
+                      msg.content,
+                    );
+                    const hasZipDeliverable = deliverableFiles.length > 0;
+                    const zipJustDone = zipExportedStatus?.msgId === msg.id;
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isCurrentlySpeaking
-                            ? onStopSpeaking()
-                            : onSpeakMessage(msg.content, msg.id, {
-                                role: msgRoleObj,
-                                speakerName: msg.roleTitle || msgRoleObj?.title,
-                              })
-                        }
-                        className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
-                      >
-                        {isCurrentlySpeaking ? (
-                          <VolumeX className="h-3 w-3 text-amber-600" />
-                        ) : (
-                          <Volume2 className="h-3 w-3" />
-                        )}
-                        <span>{isCurrentlySpeaking ? 'Detener' : 'Escuchar'}</span>
-                        {isCurrentlySpeaking && (
-                          <VoiceWaveform levels={audioLevels} mode="speaking" compact />
-                        )}
-                      </button>
+                    return (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(msg.id, msg.content)}
+                          className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                        >
+                          {copiedId === msg.id ? (
+                            <Check className="h-3 w-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          <span>{copiedId === msg.id ? 'Copiado' : 'Copiar'}</span>
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleSaveMemory(msg.id, msg.content)}
-                        className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
-                      >
-                        {savedMemId === msg.id ? (
-                          <Check className="h-3 w-3 text-emerald-600" />
-                        ) : (
-                          <BookmarkPlus className="h-3 w-3" />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isCurrentlySpeaking
+                              ? onStopSpeaking()
+                              : onSpeakMessage(msg.content, msg.id, {
+                                  role: msgRoleObj,
+                                  speakerName: msg.roleTitle || msgRoleObj?.title,
+                                })
+                          }
+                          className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                        >
+                          {isCurrentlySpeaking ? (
+                            <VolumeX className="h-3 w-3 text-amber-600" />
+                          ) : (
+                            <Volume2 className="h-3 w-3" />
+                          )}
+                          <span>{isCurrentlySpeaking ? 'Detener' : 'Escuchar'}</span>
+                          {isCurrentlySpeaking && (
+                            <VoiceWaveform levels={audioLevels} mode="speaking" compact />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleSaveMemory(msg.id, msg.content)}
+                          className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                        >
+                          {savedMemId === msg.id ? (
+                            <Check className="h-3 w-3 text-emerald-600" />
+                          ) : (
+                            <BookmarkPlus className="h-3 w-3" />
+                          )}
+                          <span>
+                            {savedMemId === msg.id ? 'Guardado en memoria' : 'Recordar'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadMessagePdf(msg)}
+                          title="Generar y descargar esta documentación o respuesta directamente en PDF"
+                          className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-900 dark:text-cyan-400 dark:hover:text-cyan-300 transition-colors"
+                        >
+                          {pdfExportedId === msg.id ? (
+                            <Check className="h-3 w-3 text-emerald-500" />
+                          ) : (
+                            <Download className="h-3 w-3" />
+                          )}
+                          <span>
+                            {pdfExportedId === msg.id ? 'PDF descargado' : 'Descargar PDF'}
+                          </span>
+                        </button>
+
+                        {hasZipDeliverable && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadMessageZip(msg, false)}
+                              title={
+                                latestSessionZipAttachment
+                                  ? `Aplicar ${deliverableFiles.length} archivo(s) sobre ${latestSessionZipAttachment.name} y descargar proyecto actualizado (.zip)`
+                                  : `Empaquetar ${deliverableFiles.length} archivo(s) de código en un proyecto .zip`
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700 hover:bg-violet-500/20 dark:text-violet-300 transition-colors"
+                            >
+                              {zipJustDone ? (
+                                <Check className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <FileArchive className="h-3 w-3" />
+                              )}
+                              <span>
+                                {zipJustDone
+                                  ? zipExportedStatus.label
+                                  : latestSessionZipAttachment
+                                    ? `Proyecto actualizado .zip (${deliverableFiles.length})`
+                                    : `Entregable .zip (${deliverableFiles.length})`}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadMessageZip(msg, true)}
+                              title="Descargar proyecto .zip incluyendo DOCUMENTACION_PIAGENT.pdf en su interior"
+                              className="inline-flex items-center gap-1 text-violet-600 hover:underline dark:text-violet-300 transition-colors"
+                            >
+                              <span>ZIP + Docs PDF</span>
+                            </button>
+                          </>
                         )}
-                        <span>
-                          {savedMemId === msg.id ? 'Guardado en memoria' : 'Recordar'}
-                        </span>
-                      </button>
-                    </div>
-                  )}
+                      </div>
+                    );
+                  })()}
                 </article>
               );
             })}
@@ -1326,7 +1479,7 @@ export function ChatWorkspace({
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/png,image/jpeg,image/webp,image/gif,.pdf,application/pdf,.txt,.md,.log,.json,.yaml,.yml,.csv,.tsv,text/plain,text/csv"
+          accept="image/png,image/jpeg,image/webp,image/gif,.pdf,application/pdf,.zip,application/zip,application/x-zip-compressed,.txt,.md,.log,.json,.yaml,.yml,.csv,.tsv,text/plain,text/csv"
           className="hidden"
           onChange={(e) => {
             if (e.target.files?.length) {
@@ -1461,6 +1614,8 @@ export function ChatWorkspace({
                       <ImageIcon className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400 shrink-0" />
                     ) : att.kind === 'csv' ? (
                       <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    ) : att.kind === 'zip' ? (
+                      <FileArchive className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
                     ) : (
                       <FileText className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                     )}
@@ -1552,10 +1707,10 @@ export function ChatWorkspace({
             }}
             placeholder={
               isDraggingFiles
-                ? 'Suelta aquí imágenes, PDF, TXT o CSV...'
+                ? 'Suelta aquí imágenes, PDF, proyectos .ZIP, TXT o CSV...'
                 : isGroupChatActive
                   ? `Escribe a la mesa grupal (${sessionRoles.map((r) => r.title).join(', ')}) o menciona un MCP con @...`
-                  : `Escribe, dicta, menciona un conector MCP con @ o adjunta archivos para ${activeRole.title}...`
+                  : `Escribe, dicta, menciona un MCP con @ o adjunta archivos / proyectos .ZIP para ${activeRole.title}...`
             }
             className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
           />
@@ -1576,8 +1731,8 @@ export function ChatWorkspace({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isStreaming}
-                title="Adjuntar imagen, PDF, TXT o CSV"
-                aria-label="Adjuntar archivo"
+                title="Adjuntar imagen, PDF, proyecto .ZIP, TXT o CSV"
+                aria-label="Adjuntar archivo o proyecto ZIP"
                 className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/70 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 <Paperclip className="h-3.5 w-3.5" />

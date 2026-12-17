@@ -88,6 +88,8 @@ import {
   streamWebserviceChat,
 } from './lib/ollamaClient';
 import { downloadConversationMarkdown } from './lib/markdownExport';
+import { downloadConversationPdf } from './lib/pdfDeliverableGenerator';
+import { generateCorporateReportPdf } from './lib/corporateReportPdf';
 import {
   fetchPcWorkspaceSnapshot,
   savePcWorkspaceSnapshot,
@@ -2360,6 +2362,17 @@ export default function App() {
       try {
         let outboundPrompt = text || 'Analiza los archivos adjuntos.';
         const turnAttachments: ChatAttachment[] = attachments ? [...attachments] : [];
+        const hasZipContext =
+          turnAttachments.some((a) => a.kind === 'zip') ||
+          prunedHistory.some((m) => m.attachments?.some((a) => a.kind === 'zip'));
+        if (hasZipContext) {
+          outboundPrompt = [
+            outboundPrompt,
+            '',
+            '[MODO PROYECTO .ZIP AUTÓNOMO ACTIVO]',
+            'Se ha proporcionado un proyecto en formato .zip. Analiza su estructura y archivos fuente. Para cada archivo que crees, actualices o integres, entrega el código completo en un bloque Markdown indicando la ruta relativa exacta inmediatamente antes del bloque (ej. `**Archivo:** \\`src/ruta/archivo.ext\\``) o en la primera línea (`// filepath: src/ruta/archivo.ext`). El usuario podrá descargar el proyecto .zip ya actualizado con 1 clic.',
+          ].join('\n');
+        }
         const mcpGeneratedAttachments: ChatAttachment[] = [];
         const steps: WebAgentLogStep[] = [];
         const pushOrUpdateStep = (step: WebAgentLogStep) => {
@@ -3248,6 +3261,27 @@ export default function App() {
     downloadConversationMarkdown(activeSession, roles, activeRole);
   }, [activeRole, activeSession, roles]);
 
+  const handleExportActivePdf = useCallback(async () => {
+    if (!activeSession) return;
+    await downloadConversationPdf({
+      session: activeSession,
+      allRoles: roles,
+      activeRole,
+      logoSrc: activeLogoSrc,
+    });
+  }, [activeLogoSrc, activeRole, activeSession, roles]);
+
+  const handleDownloadCorporateReport = useCallback(async () => {
+    await generateCorporateReportPdf({
+      roles,
+      sessions,
+      boardroomProjects,
+      memories,
+      userProfile: activeUser,
+      logoSrc: activeLogoSrc,
+    });
+  }, [activeLogoSrc, activeUser, boardroomProjects, memories, roles, sessions]);
+
   const handleStopStreaming = useCallback(() => {
     abortControllerRef.current?.abort();
     setIsStreaming(false);
@@ -3337,6 +3371,8 @@ export default function App() {
             onSelectSession={handleSelectSession}
             onDeleteSession={handleDeleteSession}
             onExportActiveMarkdown={handleExportActiveMarkdown}
+            onExportActivePdf={handleExportActivePdf}
+            onDownloadCorporateReportPdf={handleDownloadCorporateReport}
             onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
             onNavigateView={setActiveView}
             onCloseSidebar={() => updateConfig({ sessionsSidebarOpen: false })}
@@ -3364,6 +3400,8 @@ export default function App() {
                 onSelectSession={handleSelectSession}
                 onDeleteSession={handleDeleteSession}
                 onExportActiveMarkdown={handleExportActiveMarkdown}
+                onExportActivePdf={handleExportActivePdf}
+                onDownloadCorporateReportPdf={handleDownloadCorporateReport}
                 onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
                 onNavigateView={setActiveView}
                 onCloseSidebar={() => setMobileSessionsOpen(false)}
@@ -3667,7 +3705,16 @@ export default function App() {
             />
           )}
 
-          {activeView === 'manual' && <ManualView logoSrc={activeLogoSrc} />}
+          {activeView === 'manual' && (
+            <ManualView
+              logoSrc={activeLogoSrc}
+              roles={roles}
+              sessions={sessions}
+              boardroomProjects={boardroomProjects}
+              memories={memories}
+              activeUser={activeUser}
+            />
+          )}
 
           {activeView === 'media' && (
             <MediaStudioView

@@ -596,8 +596,8 @@ export async function streamOllamaChat(params: {
             const atts = m.attachments || [];
             const extraText = atts
               .map((att) => {
-                if ((att.kind === 'text' || att.kind === 'csv') && att.textContent) {
-                  return `[Archivo adjunto: ${att.name} (${att.kind.toUpperCase()})]\n\`\`\`\n${att.textContent}\n\`\`\``;
+                if ((att.kind === 'text' || att.kind === 'csv' || att.kind === 'zip') && att.textContent) {
+                  return `[Archivo adjunto: ${att.name} (${att.kind.toUpperCase()})]\n${att.kind === 'zip' ? att.textContent : `\`\`\`\n${att.textContent}\n\`\`\``}`;
                 }
                 if (att.kind === 'pdf') {
                   return `[Documento PDF adjunto: ${att.name} — Para lectura visual nativa de PDFs usa el motor Gemini o el proxy del servidor]`;

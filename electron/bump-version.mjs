@@ -3,12 +3,40 @@ import path from 'node:path';
 
 const rootDir = process.cwd();
 const pkgPath = path.join(rootDir, 'package.json');
+const backupPkgPath = path.join(rootDir, 'electron', 'package.backup.json');
 const versionModulePath = path.join(rootDir, 'src', 'lib', 'appVersion.ts');
 
 const args = new Set(process.argv.slice(2));
 const skipBump =
   process.env.PIAGENT_SKIP_VERSION_BUMP === '1' || args.has('--sync-only');
 const bumpMinor = args.has('--minor');
+
+function atomicWriteUtf8(targetPath, content) {
+  const tmpPath = `${targetPath}.tmp`;
+  fs.writeFileSync(tmpPath, content, 'utf8');
+  fs.renameSync(tmpPath, targetPath);
+}
+
+function readPackageJsonSafe() {
+  try {
+    const raw = fs.readFileSync(pkgPath, 'utf8');
+    if (raw.trim()) {
+      return JSON.parse(raw);
+    }
+  } catch {
+    // Fall through to backup recovery
+  }
+
+  if (fs.existsSync(backupPkgPath)) {
+    const backupRaw = fs.readFileSync(backupPkgPath, 'utf8');
+    const parsedBackup = JSON.parse(backupRaw);
+    atomicWriteUtf8(pkgPath, `${JSON.stringify(parsedBackup, null, 2)}\n`);
+    console.warn('[version] package.json estaba vacio/corrupto; restaurado desde electron/package.backup.json.');
+    return parsedBackup;
+  }
+
+  throw new Error('package.json esta vacio o dañado y no existe electron/package.backup.json.');
+}
 
 function parseSemver(raw) {
   const match = String(raw || '').trim().match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -23,8 +51,7 @@ function parseSemver(raw) {
   return { major, minor, patch };
 }
 
-const pkgRaw = fs.readFileSync(pkgPath, 'utf8');
-const pkg = JSON.parse(pkgRaw);
+const pkg = readPackageJsonSafe();
 let ver = parseSemver(pkg.version);
 
 if (!skipBump) {
@@ -43,7 +70,17 @@ const displayLabel =
 
 if (pkg.version !== nextVersion) {
   pkg.version = nextVersion;
-  fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+  const serialized = `${JSON.stringify(pkg, null, 2)}\n`;
+  JSON.parse(serialized);
+  atomicWriteUtf8(pkgPath, serialized);
+}
+
+// Keep verified backup in sync atomically
+try {
+  const latestPkgRaw = `${JSON.stringify(pkg, null, 2)}\n`;
+  atomicWriteUtf8(backupPkgPath, latestPkgRaw);
+} catch {
+  // Non-fatal backup write warning
 }
 
 const tsContent = `// Auto-generated on compile/installer build by electron/bump-version.mjs
@@ -55,7 +92,7 @@ const prevTs = fs.existsSync(versionModulePath)
   ? fs.readFileSync(versionModulePath, 'utf8')
   : '';
 if (prevTs !== tsContent) {
-  fs.writeFileSync(versionModulePath, tsContent, 'utf8');
+  atomicWriteUtf8(versionModulePath, tsContent);
 }
 
 console.log(`[version] ${displayLabel} (${nextVersion})`);

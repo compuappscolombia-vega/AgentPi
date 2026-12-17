@@ -1,7 +1,8 @@
+import { MAX_ZIP_FILE_SIZE_BYTES, parseProjectZipFile } from './zipProjectEngine';
 import type { AttachmentKind, ChatAttachment } from '../types/pi';
 
 export const MAX_ATTACHMENTS_PER_MESSAGE = 5;
-export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per file
+export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per regular file
 const MAX_TEXT_CHARS = 120_000;
 
 const IMAGE_MIME_TYPES = new Set([
@@ -58,6 +59,16 @@ export function classifyAttachmentFile(file: File): {
 
   if (rawType === 'application/pdf' || ext === 'pdf') {
     return { kind: 'pdf', mimeType: 'application/pdf' };
+  }
+
+  if (
+    ext === 'zip' ||
+    rawType === 'application/zip' ||
+    rawType === 'application/x-zip-compressed' ||
+    rawType === 'application/x-zip' ||
+    rawType === 'multipart/x-zip'
+  ) {
+    return { kind: 'zip', mimeType: 'application/zip' };
   }
 
   if (
@@ -203,16 +214,32 @@ export async function parseAttachmentFile(file: File): Promise<ChatAttachment> {
   const classified = classifyAttachmentFile(file);
   if (!classified) {
     throw new Error(
-      `Formato no compatible (${file.name}). Usa imágenes (PNG/JPG/WEBP/GIF), PDF, TXT/texto o CSV.`,
+      `Formato no compatible (${file.name}). Usa imágenes (PNG/JPG/WEBP/GIF), PDF, TXT/texto, CSV o proyectos .ZIP.`,
     );
   }
-  if (file.size > MAX_FILE_SIZE_BYTES) {
+  const sizeLimit =
+    classified.kind === 'zip' ? MAX_ZIP_FILE_SIZE_BYTES : MAX_FILE_SIZE_BYTES;
+  if (file.size > sizeLimit) {
     throw new Error(
-      `El archivo "${file.name}" supera el límite de ${formatFileSize(MAX_FILE_SIZE_BYTES)}.`,
+      `El archivo "${file.name}" supera el límite de ${formatFileSize(sizeLimit)}.`,
     );
   }
 
   const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  if (classified.kind === 'zip') {
+    const parsedZip = await parseProjectZipFile(file, id);
+    return {
+      id,
+      name: file.name,
+      mimeType: 'application/zip',
+      sizeBytes: file.size,
+      kind: 'zip',
+      textContent: parsedZip.textContent,
+      previewMeta: parsedZip.previewMeta,
+      zipSummary: parsedZip.zipSummary,
+    };
+  }
 
   if (classified.kind === 'image') {
     const [base64Data, previewDataUrl] = await Promise.all([

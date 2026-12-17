@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cloud,
   Download,
+  FileArchive,
   FileSpreadsheet,
   FileText,
   KeyRound,
@@ -19,7 +20,15 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { PIAGENT_DISPLAY_VERSION } from '../lib/appVersion';
+import { generateCorporateReportPdf } from '../lib/corporateReportPdf';
 import { generatePiManualPdf, PI_ASSETS } from '../lib/pdfManualGenerator';
+import type {
+  AgentRole,
+  BoardroomProject,
+  ConversationSession,
+  MemoryItem,
+  UserProfile,
+} from '../types/pi';
 
 function ResilientPhoto({
   src,
@@ -61,9 +70,27 @@ function ResilientPhoto({
   );
 }
 
-export function ManualView({ logoSrc }: { logoSrc?: string }) {
+interface ManualViewProps {
+  logoSrc?: string;
+  roles?: AgentRole[];
+  sessions?: ConversationSession[];
+  boardroomProjects?: BoardroomProject[];
+  memories?: MemoryItem[];
+  activeUser?: UserProfile | null;
+}
+
+export function ManualView({
+  logoSrc,
+  roles = [],
+  sessions = [],
+  boardroomProjects = [],
+  memories = [],
+  activeUser = null,
+}: ManualViewProps) {
   const [downloading, setDownloading] = useState(false);
   const [downloadedOnce, setDownloadedOnce] = useState(false);
+  const [downloadingReport, setDownloadingReport] = useState(false);
+  const [reportDownloadedOnce, setReportDownloadedOnce] = useState(false);
   const activeLogo = logoSrc?.trim() || PI_ASSETS.wordmarkLogo;
 
   const handleDownloadPdf = async () => {
@@ -73,6 +100,23 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
       setDownloadedOnce(true);
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handleDownloadCorporateReport = async () => {
+    setDownloadingReport(true);
+    try {
+      await generateCorporateReportPdf({
+        roles,
+        sessions,
+        boardroomProjects,
+        memories,
+        userProfile: activeUser,
+        logoSrc: activeLogo,
+      });
+      setReportDownloadedOnce(true);
+    } finally {
+      setDownloadingReport(false);
     }
   };
 
@@ -94,25 +138,46 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
               Manual completo de configuración, Sala de Juntas, actualización y uso de {PIAGENT_DISPLAY_VERSION}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-              Aprende paso a paso cómo parametrizar tu bóveda privada, conectar N webservices y modelos locales <span className="font-mono">.gguf</span>, dirigir proyectos en <strong>Mesa Redonda - Sala de Juntas</strong> (con exportación <span className="font-mono">.md/.json</span>), explorar la Red Neuronal 3D, usar el Panel de Control 3D y <strong>actualizar PiAgent correctamente sin perder tus llaves ni datos</strong>.
+              Aprende paso a paso cómo parametrizar tu bóveda privada, conectar N webservices y modelos locales <span className="font-mono">.gguf</span>, dirigir proyectos en <strong>Mesa Redonda - Sala de Juntas</strong> (con exportación <span className="font-mono">.md/.json/.pdf</span>), entregar proyectos completos en <span className="font-mono">.zip</span>, generar reportes corporativos y <strong>actualizar PiAgent sin perder llaves ni datos</strong>.
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={downloading}
-            onClick={handleDownloadPdf}
-            className="pi-neon-subtle inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
-          >
-            {downloadedOnce && !downloading ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-            <span>
-              {downloading ? 'Generando PDF de 10 páginas...' : 'Descargar manual en PDF'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              disabled={downloadingReport}
+              onClick={handleDownloadCorporateReport}
+              title={`Generar reporte PDF corporativo consolidando ${memories.length} memorias y métricas de ${roles.length} roles`}
+              className="pi-neon-subtle inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-600/10 px-4 py-2.5 text-sm font-medium text-emerald-800 transition-colors hover:bg-emerald-600/20 disabled:opacity-50 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-200 dark:hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
+            >
+              {reportDownloadedOnce && !downloadingReport ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <Activity className="h-4 w-4" />
+              )}
+              <span>
+                {downloadingReport
+                  ? 'Consolidando reporte...'
+                  : 'Reporte Corporativo (.pdf)'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={handleDownloadPdf}
+              className="pi-neon-subtle inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+            >
+              {downloadedOnce && !downloading ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              <span>
+                {downloading ? 'Generando PDF...' : 'Descargar manual en PDF'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Hero Showcase: 3D Emblem + Workspace Visual */}
@@ -474,6 +539,59 @@ export function ManualView({ logoSrc }: { logoSrc?: string }) {
             </h3>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               Usa <span className="font-mono text-slate-900 dark:text-white">@Alias</span> (ej. <span className="font-mono text-slate-900 dark:text-white">@Frameo</span> o <span className="font-mono text-slate-900 dark:text-white">@Manto</span>) para invocar herramientas MCP en Conversación o Sala de Juntas, <span className="font-mono text-slate-900 dark:text-white">/rol [nombre]</span> para cambiar carril, <span className="font-mono text-slate-900 dark:text-white">/memoria [dato]</span> o <span className="font-mono text-slate-900 dark:text-white">/limpiar</span>.
+            </p>
+          </div>
+        </section>
+
+        {/* Autonomous Deliverables: Corporate PDF, Direct PDF Docs & .ZIP Project Engine */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="pi-neon-card rounded-xl p-5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-emerald-500" />
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  Reporte PDF Corporativo
+                </h2>
+              </div>
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {memories.length} mem · {roles.length} roles
+              </span>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Genera desde aquí o desde la barra de <strong>Historial</strong> un informe ejecutivo PDF consolidando todas tus memorias (categorías, prioridad y refuerzos), métricas de latencia y desempeño por rol y resumen de Sala de Juntas.
+            </p>
+            <button
+              type="button"
+              disabled={downloadingReport}
+              onClick={handleDownloadCorporateReport}
+              className="pi-neon-subtle mt-1 inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{downloadingReport ? 'Generando...' : 'Descargar Reporte (.pdf)'}</span>
+            </button>
+          </div>
+
+          <div className="pi-neon-card rounded-xl p-5 space-y-2">
+            <div className="flex items-center gap-2">
+              <FileText className="h-4 w-4 text-blue-600 dark:text-cyan-400" />
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Documentación PDF Autónoma
+              </h2>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Cada respuesta en <strong>Conversación</strong> y cada entrega o acta en <strong>Sala de Juntas</strong> integra un botón directo <strong>Descargar PDF</strong> que formatea títulos, tablas, listas y código en un documento profesional listo para entregar.
+            </p>
+          </div>
+
+          <div className="pi-neon-card rounded-xl p-5 space-y-2">
+            <div className="flex items-center gap-2">
+              <FileArchive className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Motor de Proyectos .ZIP
+              </h2>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Adjunta o arrastra un proyecto comprimido en <span className="font-mono">.zip</span>. PiAgent inspecciona el árbol de archivos, codifica o integra las mejoras respetando cada ruta y te entrega un botón <strong>Descargar Proyecto (.zip)</strong> (con opción de incluir <span className="font-mono">DOCUMENTACION_PIAGENT.pdf</span> dentro).
             </p>
           </div>
         </section>

@@ -171,7 +171,7 @@ function buildPcm16MonoWavBuffer(pcmBuffer: Buffer, sampleRate = 24000): Buffer 
 interface IncomingAttachment {
   name?: string;
   mimeType?: string;
-  kind?: 'image' | 'pdf' | 'text' | 'csv';
+  kind?: 'image' | 'pdf' | 'text' | 'csv' | 'zip';
   base64Data?: string;
   textContent?: string;
   previewMeta?: string;
@@ -281,9 +281,9 @@ function buildTextAndImagePayloadFromAttachments(msg: IncomingMessage): {
     ) {
       images.push({ mimeType: mime, base64Data: att.base64Data });
       extraBlocks.push(`[Imagen adjunta: ${safeName}]`);
-    } else if ((kind === 'text' || kind === 'csv') && att.textContent) {
+    } else if ((kind === 'text' || kind === 'csv' || kind === 'zip') && att.textContent) {
       extraBlocks.push(
-        `[Archivo adjunto: ${safeName} (${kind.toUpperCase()}${att.previewMeta ? ` · ${att.previewMeta}` : ''})]\n\`\`\`\n${String(att.textContent).slice(0, 120000)}\n\`\`\``,
+        `[Archivo adjunto: ${safeName} (${kind.toUpperCase()}${att.previewMeta ? ` · ${att.previewMeta}` : ''})]\n${kind === 'zip' ? String(att.textContent).slice(0, 120000) : `\`\`\`\n${String(att.textContent).slice(0, 120000)}\n\`\`\``}`,
       );
     } else if (kind === 'pdf') {
       const extracted = extractPdfTextFallback(att.base64Data);
@@ -369,7 +369,8 @@ function buildSystemInstruction(body: StreamRequestBody): string {
     `Tono de comunicación: ${roleTone}.`,
     `Estilo de respuesta: ${styleGuide}`,
     `Idioma: ${languageRule}`,
-    'Formato de código: Cuando generes código de programación, scripts, consultas SQL, configuraciones JSON/YAML o comandos de terminal, colócalo siempre en bloques Markdown con triple acento grave y su lenguaje (ej. ```python) separados del texto explicativo.',
+    'Formato de código y proyectos ZIP: Cuando generes código fuente, scripts, configuraciones o actualices archivos de un proyecto .zip, coloca cada archivo completo en su propio bloque Markdown (```lenguaje) indicando SIEMPRE la ruta relativa exacta inmediatamente antes del bloque (ej. `**Archivo:** \`src/App.tsx\``) o en la primera línea (`// filepath: src/App.tsx`) para que el empaquetador automático de PiAgent genere el .zip actualizado manteniendo la estructura intacta.',
+    'Documentación entregable en PDF: Cuando el usuario solicite documentación de procesos, especificaciones, arquitectura, actas o manuales en PDF, redacta el documento completo con encabezados Markdown claros (#, ##, ###), listas, tablas y bloques técnicos; el usuario podrá descargarlo directamente en PDF con un clic.',
     Array.isArray(body.roleConfig?.groupParticipants) &&
     body.roleConfig.groupParticipants.length >= 2
       ? `Mesa grupal interactiva activa: Participan el usuario y los roles [${body.roleConfig.groupParticipants.join(', ')}]. Cumple EXCLUSIVAMENTE tu rol "${roleTitle}" (no hables en nombre de otro rol ni adoptes su personalidad), pero SÍ responde al usuario e interactúa directamente con lo que acaban de decir los otros roles sobre el tema.`
@@ -633,9 +634,9 @@ async function startServer() {
             parts.push({
               text: `[Archivo adjunto ${att.kind === 'pdf' ? 'PDF' : 'imagen'}: ${safeName}]`,
             });
-          } else if ((att.kind === 'text' || att.kind === 'csv') && att.textContent) {
+          } else if ((att.kind === 'text' || att.kind === 'csv' || att.kind === 'zip') && att.textContent) {
             parts.push({
-              text: `[Archivo adjunto: ${safeName} (${att.kind.toUpperCase()}${att.previewMeta ? ` · ${att.previewMeta}` : ''})]\n\`\`\`\n${String(att.textContent).slice(0, 120000)}\n\`\`\``,
+              text: `[Archivo adjunto: ${safeName} (${att.kind.toUpperCase()}${att.previewMeta ? ` · ${att.previewMeta}` : ''})]\n${att.kind === 'zip' ? String(att.textContent).slice(0, 120000) : `\`\`\`\n${String(att.textContent).slice(0, 120000)}\n\`\`\``}`,
             });
           } else if (att.kind === 'pdf') {
             parts.push({

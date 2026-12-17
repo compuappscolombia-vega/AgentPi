@@ -516,7 +516,8 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     'Super Rol Director General PiAgent: Actívalo en 1 clic como tu mano derecha ejecutiva para auditar tareas, detectar riesgos, aprobar entregables (VºBº Director) y emitir veredictos consolidados.',
     'Chat multimodal de junta: Adjunta, arrastra o pega imágenes, fotos, PDF, TXT y CSV; crea imágenes, stickers, GIFs o videos MP4 directamente dentro de la reunión; investiga en Internet en vivo (o modo Auto-Web) y dicta por voz.',
     'Código descargable y voces por agente: Todo bloque de código entregado por los roles incluye botones de Copiar y Descargar archivo, y cada agente habla con su propia voz natural realista.',
-    'Exportación e Importación completa (.MD y .JSON): Desde la cabecera de la Sala de Juntas o desde Perfil → Respaldo, exporta e importa proyectos completos de Mesa Redonda (resumen ejecutivo, tabla de tareas y acta íntegra) en Markdown o JSON.',
+    'Exportación e Importación completa (.PDF, .MD y .JSON): Desde la cabecera de la Sala de Juntas o desde Perfil -> Respaldo, exporta en PDF corporativo, Markdown o JSON, e importa actas de Mesa Redonda.',
+    'Entregables autónomos PDF y .ZIP: Cada intervención de un especialista o del Director incluye descarga directa en PDF («Descargar PDF») y empaquetado automático de proyectos actualizados en .ZIP (incluyendo DOCUMENTACION_PIAGENT.pdf opcional).',
   ];
   for (const feat of boardroomFeatures) {
     y = writeBullet(doc, feat, 14, y, 182, 5.0);
@@ -548,7 +549,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('8. Conversación Multi-Rol (Mesa Grupal) y Exportación .MD', 14, 25);
+  doc.text('8. Conversación Multi-Rol (Mesa Grupal), PDF y Proyectos .ZIP', 14, 25);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.6);
@@ -563,19 +564,19 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   y += 5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12.5);
-  doc.text('9. Visión Multimodal, Sesiones desde el Chat y Exportación', 14, y);
+  doc.text('9. Proyectos .ZIP Autónomos, Documentación PDF y Reportes', 14, y);
   y += 6.5;
 
   const multimodalItems = [
     'Crear nueva sesión desde el chat: Pulsa «+ Nueva sesión» o elige un rol en «Con rol...» directamente en la barra superior de Conversación (sin depender de botones extra en el encabezado global).',
-    'Imágenes, PDF, TXT y CSV: Adjunta o pega archivos para análisis profundo con vista previa ampliable.',
-    'Web & Integrar: Búsqueda web en tiempo real e integraciones HTTP/REST guiadas por documentación.',
-    'Exportar chat (.md): Desde la columna izquierda de Sesiones (botón «Exportar chat (.md)»), descarga cualquier conversación completa con metadata de roles, modelo y latencia.',
+    'Imágenes, PDF, TXT, CSV y Proyectos .ZIP: Adjunta o arrastra un archivo .zip (hasta 20 MB) en Conversación o Sala de Juntas. PiAgent analiza su árbol de archivos y código fuente, preserva los binarios originales y entrega un .zip actualizado con tus cambios.',
+    'Documentación PDF Autónoma: Cualquier respuesta técnica o estratégica incluye el botón «Descargar PDF» para entregar manuales, especificaciones o reportes listos para distribución; además puedes generar el paquete «ZIP + Docs PDF» con DOCUMENTACION_PIAGENT.pdf incluido.',
+    'Reporte Corporativo PDF y Exportación de Chat (.pdf / .md): Desde Manual o desde el panel izquierdo de Historial, genera un Reporte Corporativo consolidado con todas las memorias y métricas de desempeño por rol, o exporta cualquier chat en .PDF o .MD.',
   ];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.4);
+  doc.setFontSize(9.3);
   for (const item of multimodalItems) {
-    y = writeBullet(doc, item, 14, y, 182);
+    y = writeBullet(doc, item, 14, y, 182, 4.7);
   }
   addPageFooter(doc);
 

@@ -22,10 +22,18 @@ if not exist ".env.local" (
   )
 )
 
+node -e "const fs=require('fs');try{const r=fs.readFileSync('package.json','utf8');if(!r.trim())throw new Error('empty');JSON.parse(r);}catch(e){if(fs.existsSync('electron/package.backup.json')){fs.copyFileSync('electron/package.backup.json','package.json');console.log('[RECUPERADO] package.json estaba vacio o danado y fue restaurado automaticamente.');}else{console.error('[ERROR] package.json esta vacio (0 bytes) o corrupto. Vuelve a descargar/extraer el proyecto completo.');process.exit(1);}}"
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
+
 if not exist "node_modules\electron" (
   echo [INFO] Instalando dependencias por primera vez...
   call npm install
   if errorlevel 1 (
+    call npm cache clean --force >nul 2>nul
+    if exist "package-lock.json" del /f /q "package-lock.json" >nul 2>nul
     call npm install --legacy-peer-deps
     if errorlevel 1 (
       echo [ERROR] No se pudieron instalar las dependencias.

@@ -12,6 +12,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileArchive,
   FileSpreadsheet,
   FileText,
   Film,
@@ -73,11 +74,17 @@ import {
   searchWeb,
 } from '../lib/webAgentEngine';
 import {
+  buildBoardroomMarkdown,
   downloadBoardroomJson,
   downloadBoardroomMarkdown,
   mergeImportedBoardroomProjects,
   parseBoardroomImportContent,
 } from '../lib/boardroomExport';
+import { downloadMarkdownDeliverablePdf } from '../lib/pdfDeliverableGenerator';
+import {
+  buildAndDownloadProjectZip,
+  extractProjectDeliverablesFromMarkdown,
+} from '../lib/zipProjectEngine';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
 import { VoiceWaveform } from './VoiceWaveform';
@@ -400,7 +407,12 @@ export function BoardroomView({
   const [webQueryInput, setWebQueryInput] = useState('');
   const [webSearching, setWebSearching] = useState(false);
   const [exportScope, setExportScope] = useState<'active' | 'all'>('active');
-  const [exportedFormat, setExportedFormat] = useState<'md' | 'json' | null>(null);
+  const [exportedFormat, setExportedFormat] = useState<'md' | 'json' | 'pdf' | null>(null);
+  const [pdfMsgExportedId, setPdfMsgExportedId] = useState<string | null>(null);
+  const [zipMsgStatus, setZipMsgStatus] = useState<{
+    msgId: string;
+    label: string;
+  } | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [atCursorPos, setAtCursorPos] = useState<number>(0);
   const [atSelectedIndex, setAtSelectedIndex] = useState<number>(0);
@@ -763,7 +775,7 @@ export function BoardroomView({
       `Estado del proyecto: ${PROJECT_STATUS_META[proj.status].label}`,
       `Objetivo / Resumen: ${proj.objective}`,
       `Participantes activos: ${participantRoles.map((r) => r.title).join(', ') || 'Equipo PiAgent'}`,
-      `Nota de formato: Cuando entregues código fuente, scripts o configuraciones, usa bloques Markdown con lenguaje explícito (\`\`\`tsx, \`\`\`python, etc.) para que el usuario pueda copiarlo o descargarlo en 1 clic.`,
+      `Nota de formato: Cuando entregues código fuente, scripts, configuraciones o actualices un proyecto .zip, usa bloques Markdown con lenguaje explícito indicando SIEMPRE la ruta relativa exacta antes del bloque (\`**Archivo:** \\\`ruta/archivo.ext\\\`\`) o en la primera línea (\`// filepath: ruta/archivo.ext\`) para empaquetado automático en .zip. Si solicitan documentación PDF, estructura con encabezados claros, listas y tablas.`,
       `Tablero de tareas y entregas:\n${taskLines}`,
     ].join('\n');
   };
@@ -1523,6 +1535,38 @@ export function BoardroomView({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  const mdContent = buildBoardroomMarkdown({
+                    projects: effectiveProjects,
+                    activeProject,
+                    roles,
+                    scope: exportScope,
+                  });
+                  void downloadMarkdownDeliverablePdf({
+                    title:
+                      exportScope === 'all'
+                        ? `Sala de Juntas · Consolidado (${effectiveProjects.length} proyectos)`
+                        : `Sala de Juntas · ${activeProject.name}`,
+                    subtitle: `${activeProject.tasks.length} tareas · ${activeProject.messages.length} intervenciones`,
+                    authorRole: 'Mesa Redonda - Sala de Juntas',
+                    content: mdContent,
+                  }).then(() => {
+                    setExportedFormat('pdf');
+                    window.setTimeout(() => setExportedFormat(null), 2000);
+                  });
+                }}
+                title="Generar y descargar resumen ejecutivo, tareas y acta completa de Sala de Juntas en PDF"
+                className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                {exportedFormat === 'pdf' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <FileText className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400" />
+                )}
+                <span>{exportedFormat === 'pdf' ? 'PDF listo' : 'Exportar .PDF'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => boardroomImportInputRef.current?.click()}
                 title="Importar proyectos y actas de Mesa Redonda desde archivos .JSON o .MD"
                 className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
@@ -2040,6 +2084,10 @@ export function BoardroomView({
                                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-500">
                                       <FileSpreadsheet className="h-4 w-4" />
                                     </span>
+                                  ) : att.kind === 'zip' ? (
+                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-violet-500/15 text-violet-500">
+                                      <FileArchive className="h-4 w-4" />
+                                    </span>
                                   ) : (
                                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-500">
                                       <FileText className="h-4 w-4" />
@@ -2165,81 +2213,176 @@ export function BoardroomView({
                           )}
                         </div>
 
-                        {/* Message Action Bar: Copy / Speak (distinct role voice) / Remember */}
-                        {m.content && (
-                          <div className="mt-2.5 flex flex-wrap items-center gap-3 border-t border-slate-200/60 pt-2 text-[11px] text-slate-500 dark:border-slate-800/70 dark:text-slate-400">
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyMessage(m.id, m.content)}
-                              className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
-                            >
-                              {copiedMsgId === m.id ? (
-                                <Check className="h-3 w-3 text-emerald-500" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                              <span>
-                                {copiedMsgId === m.id ? 'Copiado' : 'Copiar'}
-                              </span>
-                            </button>
+                        {/* Message Action Bar: Copy / Speak / Remember / PDF / ZIP */}
+                        {m.content && (() => {
+                          const deliverableFiles = extractProjectDeliverablesFromMarkdown(
+                            m.content,
+                          );
+                          const latestProjectZip = (() => {
+                            for (let i = activeProject.messages.length - 1; i >= 0; i--) {
+                              const found = activeProject.messages[i].attachments?.find(
+                                (a) => a.kind === 'zip',
+                              );
+                              if (found) return found;
+                            }
+                            return undefined;
+                          })();
 
-                            {onSpeakMessage && (
+                          return (
+                            <div className="mt-2.5 flex flex-wrap items-center gap-3 border-t border-slate-200/60 pt-2 text-[11px] text-slate-500 dark:border-slate-800/70 dark:text-slate-400">
                               <button
                                 type="button"
-                                title={`Escuchar con voz natural ${voiceProfile.label}`}
-                                onClick={() =>
-                                  isCurrentlySpeaking
-                                    ? onStopSpeaking?.()
-                                    : onSpeakMessage(m.content, m.id, {
-                                        role: roleObj,
-                                        speakerName: m.senderName,
-                                      })
-                                }
-                                className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
-                              >
-                                {isCurrentlySpeaking ? (
-                                  <VolumeX className="h-3 w-3 text-amber-500" />
-                                ) : (
-                                  <Volume2 className="h-3 w-3" />
-                                )}
-                                <span>
-                                  {isCurrentlySpeaking
-                                    ? 'Detener'
-                                    : `Escuchar (${voiceProfile.geminiVoice})`}
-                                </span>
-                                {isCurrentlySpeaking && audioLevels.length > 0 && (
-                                  <VoiceWaveform
-                                    levels={audioLevels}
-                                    mode="speaking"
-                                    compact
-                                  />
-                                )}
-                              </button>
-                            )}
-
-                            {onSaveMemory && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleSaveMem(
-                                    m.id,
-                                    `[${activeProject.name} · ${m.senderName}] ${m.content.slice(0, 170)}`,
-                                  )
-                                }
+                                onClick={() => void handleCopyMessage(m.id, m.content)}
                                 className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
                               >
-                                {savedMemId === m.id ? (
+                                {copiedMsgId === m.id ? (
                                   <Check className="h-3 w-3 text-emerald-500" />
                                 ) : (
-                                  <BookmarkPlus className="h-3 w-3" />
+                                  <Copy className="h-3 w-3" />
                                 )}
                                 <span>
-                                  {savedMemId === m.id ? 'Recordado' : 'Recordar'}
+                                  {copiedMsgId === m.id ? 'Copiado' : 'Copiar'}
                                 </span>
                               </button>
-                            )}
-                          </div>
-                        )}
+
+                              {onSpeakMessage && (
+                                <button
+                                  type="button"
+                                  title={`Escuchar con voz natural ${voiceProfile.label}`}
+                                  onClick={() =>
+                                    isCurrentlySpeaking
+                                      ? onStopSpeaking?.()
+                                      : onSpeakMessage(m.content, m.id, {
+                                          role: roleObj,
+                                          speakerName: m.senderName,
+                                        })
+                                  }
+                                  className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                                >
+                                  {isCurrentlySpeaking ? (
+                                    <VolumeX className="h-3 w-3 text-amber-500" />
+                                  ) : (
+                                    <Volume2 className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {isCurrentlySpeaking
+                                      ? 'Detener'
+                                      : `Escuchar (${voiceProfile.geminiVoice})`}
+                                  </span>
+                                  {isCurrentlySpeaking && audioLevels.length > 0 && (
+                                    <VoiceWaveform
+                                      levels={audioLevels}
+                                      mode="speaking"
+                                      compact
+                                    />
+                                  )}
+                                </button>
+                              )}
+
+                              {onSaveMemory && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSaveMem(
+                                      m.id,
+                                      `[${activeProject.name} · ${m.senderName}] ${m.content.slice(0, 170)}`,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
+                                >
+                                  {savedMemId === m.id ? (
+                                    <Check className="h-3 w-3 text-emerald-500" />
+                                  ) : (
+                                    <BookmarkPlus className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {savedMemId === m.id ? 'Recordado' : 'Recordar'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {!isUser && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void downloadMarkdownDeliverablePdf({
+                                      title: `${activeProject.name} · ${m.senderName}`,
+                                      subtitle: m.modelUsed ? `Modelo: ${m.modelUsed}` : undefined,
+                                      authorRole: m.senderName,
+                                      content: m.content,
+                                      timestamp: m.timestamp,
+                                    }).then(() => {
+                                      setPdfMsgExportedId(m.id);
+                                      window.setTimeout(
+                                        () =>
+                                          setPdfMsgExportedId((prev) =>
+                                            prev === m.id ? null : prev,
+                                          ),
+                                        2200,
+                                      );
+                                    });
+                                  }}
+                                  title="Descargar esta entrega o documentación directamente en PDF"
+                                  className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-900 dark:text-cyan-400 dark:hover:text-cyan-300 transition-colors"
+                                >
+                                  {pdfMsgExportedId === m.id ? (
+                                    <Check className="h-3 w-3 text-emerald-500" />
+                                  ) : (
+                                    <Download className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {pdfMsgExportedId === m.id ? 'PDF listo' : 'Descargar PDF'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {!isUser && deliverableFiles.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void buildAndDownloadProjectZip({
+                                      files: deliverableFiles,
+                                      baseZipAttachment: latestProjectZip,
+                                      projectName: activeProject.name,
+                                      includeDocumentationPdf: {
+                                        title: `${activeProject.name} · Documentación de Entrega`,
+                                        authorRole: m.senderName,
+                                        markdownContent: m.content,
+                                      },
+                                    }).then((res) => {
+                                      const label = res.mergedWithBase
+                                        ? `ZIP actualizado (${res.updatedCount} act · ${res.addedCount} nuevos)`
+                                        : `ZIP listo (${res.fileCount} arch)`;
+                                      setZipMsgStatus({ msgId: m.id, label });
+                                      window.setTimeout(
+                                        () =>
+                                          setZipMsgStatus((prev) =>
+                                            prev?.msgId === m.id ? null : prev,
+                                          ),
+                                        3000,
+                                      );
+                                    });
+                                  }}
+                                  title="Empaquetar archivos de código y DOCUMENTACION_PIAGENT.pdf en .zip"
+                                  className="inline-flex items-center gap-1 rounded border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700 hover:bg-violet-500/20 dark:text-violet-300 transition-colors"
+                                >
+                                  {zipMsgStatus?.msgId === m.id ? (
+                                    <Check className="h-3 w-3 text-emerald-500" />
+                                  ) : (
+                                    <FileArchive className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {zipMsgStatus?.msgId === m.id
+                                      ? zipMsgStatus.label
+                                      : latestProjectZip
+                                        ? `Proyecto actualizado .zip (${deliverableFiles.length})`
+                                        : `Entregable .zip + PDF (${deliverableFiles.length})`}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </article>
                     );
                   })
@@ -2567,7 +2710,7 @@ export function BoardroomView({
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept="image/png,image/jpeg,image/webp,image/gif,.pdf,application/pdf,.txt,.md,.log,.json,.yaml,.yml,.csv,.tsv,text/plain,text/csv"
+                  accept="image/png,image/jpeg,image/webp,image/gif,.pdf,application/pdf,.zip,application/zip,application/x-zip-compressed,.txt,.md,.log,.json,.yaml,.yml,.csv,.tsv,text/plain,text/csv"
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files?.length) {
@@ -2597,6 +2740,8 @@ export function BoardroomView({
                             />
                           ) : att.kind === 'csv' ? (
                             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
+                          ) : att.kind === 'zip' ? (
+                            <FileArchive className="h-3.5 w-3.5 text-violet-500" />
                           ) : (
                             <FileText className="h-3.5 w-3.5 text-amber-500" />
                           )}
@@ -2817,8 +2962,8 @@ export function BoardroomView({
                     }}
                     placeholder={
                       isDraggingFiles
-                        ? 'Suelta aquí fotos, imágenes, PDF, TXT o CSV para la junta...'
-                        : 'Escribe, pega fotos/imágenes, menciona un MCP con @ o dicta por voz...'
+                        ? 'Suelta aquí fotos, imágenes, PDF, proyectos .ZIP, TXT o CSV para la junta...'
+                        : 'Escribe, pega fotos/imágenes, adjunta proyectos .ZIP, menciona un MCP con @ o dicta por voz...'
                     }
                     className="w-full resize-none bg-transparent px-2 py-1 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
                   />
@@ -2839,10 +2984,11 @@ export function BoardroomView({
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={Boolean(runningRoleId)}
+                        title="Adjuntar imagen, PDF, proyecto .ZIP, TXT o CSV"
                         className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                       >
                         <Paperclip className="h-3.5 w-3.5" />
-                        <span>Img / Archivo</span>
+                        <span>Archivo / .ZIP</span>
                       </button>
 
                       {onToggleListening && (

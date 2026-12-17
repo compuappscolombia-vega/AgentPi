@@ -1,5 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Check, FileDown, PanelLeftClose, Search, Trash2, UserCircle2 } from 'lucide-react';
+import {
+  BarChart3,
+  Check,
+  FileDown,
+  FileText,
+  Loader2,
+  PanelLeftClose,
+  Search,
+  Trash2,
+  UserCircle2,
+} from 'lucide-react';
 import { ThemePicker } from './ThemePicker';
 import type {
   AgentRole,
@@ -20,6 +30,8 @@ interface SidebarProps {
   onSelectSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
   onExportActiveMarkdown: () => void;
+  onExportActivePdf?: () => Promise<void> | void;
+  onDownloadCorporateReportPdf?: () => Promise<void> | void;
   onSelectTheme: (theme: AppThemeId) => void;
   onNavigateView: (view: WorkspaceView) => void;
   onCloseSidebar?: () => void;
@@ -38,6 +50,8 @@ export function Sidebar({
   onSelectSession,
   onDeleteSession,
   onExportActiveMarkdown,
+  onExportActivePdf,
+  onDownloadCorporateReportPdf,
   onSelectTheme,
   onNavigateView,
   onCloseSidebar,
@@ -46,6 +60,10 @@ export function Sidebar({
 }: SidebarProps) {
   const [query, setQuery] = useState('');
   const [exportedMd, setExportedMd] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportedPdf, setExportedPdf] = useState(false);
+  const [exportingReport, setExportingReport] = useState(false);
+  const [exportedReport, setExportedReport] = useState(false);
 
   const filteredSessions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -62,6 +80,30 @@ export function Sidebar({
     onExportActiveMarkdown();
     setExportedMd(true);
     window.setTimeout(() => setExportedMd(false), 2000);
+  };
+
+  const handleExportPdfClick = async () => {
+    if (!onExportActivePdf || exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      await onExportActivePdf();
+      setExportedPdf(true);
+      window.setTimeout(() => setExportedPdf(false), 2200);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handleCorporateReportClick = async () => {
+    if (!onDownloadCorporateReportPdf || exportingReport) return;
+    setExportingReport(true);
+    try {
+      await onDownloadCorporateReportPdf();
+      setExportedReport(true);
+      window.setTimeout(() => setExportedReport(false), 2400);
+    } finally {
+      setExportingReport(false);
+    }
   };
 
   return (
@@ -117,19 +159,67 @@ export function Sidebar({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportMdClick}
-          title="Exportar conversación activa e información del rol a un archivo Markdown (.md)"
-          className="pi-neon-subtle flex w-full items-center justify-between rounded-md px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:text-slate-900 dark:text-slate-200 dark:hover:text-white"
-        >
-          <span>{exportedMd ? 'Markdown exportado' : 'Exportar chat (.md)'}</span>
-          {exportedMd ? (
-            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-          ) : (
-            <FileDown className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={handleExportMdClick}
+            title="Exportar conversación activa e información del rol a un archivo Markdown (.md)"
+            className="pi-neon-subtle flex items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:text-slate-900 dark:text-slate-200 dark:hover:text-white"
+          >
+            <span className="truncate">{exportedMd ? 'MD listo' : 'Chat (.md)'}</span>
+            {exportedMd ? (
+              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <FileDown className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />
+            )}
+          </button>
+
+          {onExportActivePdf && (
+            <button
+              type="button"
+              disabled={exportingPdf}
+              onClick={() => void handleExportPdfClick()}
+              title="Exportar conversación activa directamente en PDF"
+              className="pi-neon-subtle flex items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:text-slate-900 disabled:opacity-50 dark:text-slate-200 dark:hover:text-white"
+            >
+              <span className="truncate">
+                {exportingPdf ? 'PDF...' : exportedPdf ? 'PDF listo' : 'Chat (.pdf)'}
+              </span>
+              {exportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600 dark:text-cyan-400" />
+              ) : exportedPdf ? (
+                <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 shrink-0 text-rose-500 dark:text-rose-400" />
+              )}
+            </button>
           )}
-        </button>
+        </div>
+
+        {onDownloadCorporateReportPdf && (
+          <button
+            type="button"
+            disabled={exportingReport}
+            onClick={() => void handleCorporateReportClick()}
+            title="Generar y descargar Reporte PDF Corporativo consolidando todas las memorias y métricas de los roles"
+            className="pi-neon-subtle flex w-full items-center justify-between rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-1.5 text-xs font-medium text-emerald-800 transition-colors hover:bg-emerald-500/15 disabled:opacity-50 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
+          >
+            <span className="truncate">
+              {exportingReport
+                ? 'Generando reporte PDF...'
+                : exportedReport
+                  ? 'Reporte corporativo listo'
+                  : 'Reporte Corporativo (.pdf)'}
+            </span>
+            {exportingReport ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-500" />
+            ) : exportedReport ? (
+              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            ) : (
+              <BarChart3 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            )}
+          </button>
+        )}
       </div>
 
       {/* Session Search */}

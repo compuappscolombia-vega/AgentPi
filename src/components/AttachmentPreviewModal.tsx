@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  FileArchive,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
@@ -102,6 +103,8 @@ export function AttachmentPreviewModal({
               <ImageIcon className="h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-400" />
             ) : attachment.kind === 'csv' ? (
               <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            ) : attachment.kind === 'zip' ? (
+              <FileArchive className="h-4 w-4 shrink-0 text-violet-600 dark:text-violet-400" />
             ) : (
               <FileText className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             )}
@@ -227,6 +230,52 @@ export function AttachmentPreviewModal({
             <pre className="max-h-[68vh] overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-relaxed text-slate-800 whitespace-pre-wrap dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
               {attachment.textContent}
             </pre>
+          )}
+
+          {attachment.kind === 'zip' && (
+            <div className="space-y-3">
+              {attachment.zipSummary && (
+                <div className="grid grid-cols-3 gap-2.5 text-center">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-950">
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">Archivos totales</p>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white tabular-nums">
+                      {attachment.zipSummary.totalFiles}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-950">
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">Código / Config</p>
+                    <p className="text-sm font-semibold text-violet-600 dark:text-violet-400 tabular-nums">
+                      {attachment.zipSummary.sourceFiles}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-950">
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">Binarios / Assets</p>
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
+                      {attachment.zipSummary.binaryFiles}
+                    </p>
+                  </div>
+                </div>
+              )}
+              {attachment.zipSummary && attachment.zipSummary.topPaths.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
+                  <p className="mb-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    Estructura detectada en el archivo .ZIP
+                  </p>
+                  <div className="max-h-40 overflow-y-auto font-mono text-[11px] leading-relaxed text-slate-600 dark:text-slate-300 space-y-0.5">
+                    {attachment.zipSummary.topPaths.map((p) => (
+                      <div key={p} className="truncate">
+                        {p}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {attachment.textContent && (
+                <pre className="max-h-[45vh] overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-relaxed text-slate-800 whitespace-pre-wrap dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
+                  {attachment.textContent}
+                </pre>
+              )}
+            </div>
           )}
         </div>
       </div>

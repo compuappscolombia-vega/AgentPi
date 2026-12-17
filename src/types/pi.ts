@@ -227,7 +227,14 @@ export interface MemoryItem {
   lastUsedAt: number;
 }
 
-export type AttachmentKind = 'image' | 'pdf' | 'text' | 'csv';
+export type AttachmentKind = 'image' | 'pdf' | 'text' | 'csv' | 'zip';
+
+export interface ZipProjectSummary {
+  totalFiles: number;
+  sourceFiles: number;
+  binaryFiles: number;
+  topPaths: string[];
+}
 
 export interface ChatAttachment {
   id: string;
@@ -239,10 +246,12 @@ export interface ChatAttachment {
   base64Data?: string;
   /** Lightweight preview data URL for image rendering after reload */
   previewDataUrl?: string;
-  /** Decoded UTF-8 content for text/csv files */
+  /** Decoded UTF-8 content for text/csv/zip extracted source files */
   textContent?: string;
   /** Compact metadata label (e.g. "42 filas · 5 cols") */
   previewMeta?: string;
+  /** Structural summary for uploaded .zip projects */
+  zipSummary?: ZipProjectSummary;
 }
 
 export interface ChatMessage {
