@@ -34,28 +34,3 @@ await build({
   },
   logLevel: 'info',
 });
-
-await build({
-  entryPoints: [path.join(rootDir, 'cli', 'index.ts')],
-  outfile: path.join(outDir, 'piagent-cli.mjs'),
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  sourcemap: false,
-  minify: false,
-  external: [
-    'vite',
-    'tsx',
-    'electron',
-    'electron-builder',
-    'fsevents',
-  ],
-  banner: {
-    js: [
-      "import { createRequire as __piCreateRequire } from 'node:module';",
-      'const require = __piCreateRequire(import.meta.url);',
-    ].join('\n'),
-  },
-  logLevel: 'info',
-});

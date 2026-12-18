@@ -2,10 +2,14 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import type net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
-import type net from 'node:net';
-import type { AuthenticatedCliSession } from './systemVaultAuth.ts';
+import {
+  describeProviderSwitchOptions,
+  type AuthenticatedCliSession,
+} from './vaultBridge.ts';
+import type { AiProvider, MemoryCategory } from './types.ts';
 
 export interface CliToolDefinition {
   name: string;
@@ -55,22 +59,20 @@ export function isMediaCreationRequest(userText: string): boolean {
   const text = (userText || '').trim().toLowerCase();
   if (!text) return false;
 
-  // Exclude software development / code editing tasks that mention media UI or code
   const codingIntent =
-    /\b(código|codigo|archivo|componente|script|función|funcion|clase|módulo|modulo|api|endpoint|bug|error|tsx|typescript|javascript|python|html|css|react|compila|verifica|edita|refactoriza|programa|app|web|servidor|server)\b/i.test(
+    /\b(código|codigo|archivo|componente|script|función|funcion|clase|módulo|modulo|api|endpoint|bug|error|tsx|typescript|javascript|python|html|css|react|compila|verifica|edita|refactoriza|programa|app|web|sitio|página|pagina|servidor|server)\b/i.test(
       text,
     );
 
   const directMediaVerb =
     /\b(crea|crear|genera|generar|dibuja|dibujar|haz|hazme|diseña|diseñar|renderiza|renderizar|produce|producir|create|generate|draw|make|render)\b/i;
   const mediaNoun =
-    /\b(una imagen|un imagen|imágenes|imagenes|foto|fotografía|fotografia|ilustración|ilustracion|retrato|logo|icono|sticker|stickers|gif|gifs|animación|animacion|un video|una video|videos|vídeo|vídeos|clip de video|an image|a picture|a photo|a video|an animation)\b/i;
+    /\b(una imagen|un imagen|imágenes|imagenes|foto|fotografía|fotografia|ilustración|ilustracion|retrato|sticker|stickers|gif|gifs|animación|animacion|un video|una video|videos|vídeo|vídeos|clip de video|an image|a picture|a photo|a video|an animation)\b/i;
 
   if (directMediaVerb.test(text) && mediaNoun.test(text)) {
-    // Allow explicit coding request like "crea un componente React para subir una imagen"
     if (
       codingIntent &&
-      /\b(componente|subir|cargar|galería|galeria|viewer|visor|upload|input|html|css|react|archivo|endpoint|ruta|script)\b/i.test(
+      /\b(componente|subir|cargar|galería|galeria|viewer|visor|upload|input|html|css|react|archivo|endpoint|ruta|script|sitio|web)\b/i.test(
         text,
       )
     ) {
@@ -338,7 +340,7 @@ export const CLI_TOOL_DEFINITIONS: CliToolDefinition[] = [
   {
     name: 'run_command',
     description:
-      'Ejecuta comandos de terminal (compilar, pruebas, linters, git, scripts, instalar paquetes, automatizaciones).',
+      'Ejecuta comandos de terminal (compilar, crear sitios web/apps, pruebas, linters, git, scripts, instalar paquetes, automatizaciones).',
     parameters: {
       type: 'object',
       properties: {
@@ -388,6 +390,14 @@ export const CLI_TOOL_DEFINITIONS: CliToolDefinition[] = [
     },
   },
   {
+    name: 'list_roles',
+    description: 'Lista todos los roles especialistas disponibles en la cuenta del usuario.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
     name: 'switch_role',
     description: 'Cambia el rol especialista activo de PiAgent según la petición del usuario.',
     parameters: {
@@ -401,12 +411,37 @@ export const CLI_TOOL_DEFINITIONS: CliToolDefinition[] = [
       required: ['role_name_or_id'],
     },
   },
+  {
+    name: 'list_vault_connectors',
+    description:
+      'Lista qué credenciales (enmascaradas) y proveedores están configurados en la bóveda del sistema.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'switch_provider',
+    description:
+      'Cambia temporalmente el proveedor activo en esta sesión CLI (gemini, oneai, webservice, ollama).',
+    parameters: {
+      type: 'object',
+      properties: {
+        provider: {
+          type: 'string',
+          description: 'gemini | oneai | webservice | ollama',
+        },
+        connector_name_or_platform: {
+          type: 'string',
+          description: 'Opcional: nombre de conector guardado o plataforma (openai-compat, anthropic, lmstudio, openwebui).',
+        },
+      },
+      required: ['provider'],
+    },
+  },
 ];
 
-function walkFiles(
-  rootDir: string,
-  maxFiles = 2500,
-): string[] {
+function walkFiles(rootDir: string, maxFiles = 2500): string[] {
   const results: string[] = [];
   const stack = [rootDir];
 
@@ -803,10 +838,22 @@ export async function executeCliTool(
         ]);
         const cat = (
           validCats.has(rawCat) ? rawCat : 'conocimiento'
-        ) as AuthenticatedCliSession['memories'][number]['category'];
+        ) as MemoryCategory;
         notify('Guardando memoria en bóveda');
         const saved = ctx.session.saveMemoryToVault(content, cat);
         return { ok: saved, saved, category: cat, content };
+      }
+
+      case 'list_roles': {
+        return {
+          ok: true,
+          activeRoleId: ctx.session.activeRole.id,
+          roles: ctx.session.roles.map((r) => ({
+            id: r.id,
+            title: r.title,
+            domain: r.domain,
+          })),
+        };
       }
 
       case 'switch_role': {
@@ -826,6 +873,61 @@ export async function executeCliTool(
         ctx.session.updateActiveRoleInSession(found);
         notify(`Rol cambiado a ${found.title}`);
         return { ok: true, activeRole: found.title, domain: found.domain };
+      }
+
+      case 'list_vault_connectors': {
+        return {
+          ok: true,
+          activeProvider: ctx.session.config.aiProvider || 'gemini',
+          providers: describeProviderSwitchOptions(ctx.session),
+          savedConnectors: (ctx.session.config.savedConnectors || []).map((c) => ({
+            id: c.id,
+            name: c.name,
+            platform: c.platform,
+            model: c.model,
+          })),
+          configuredSecrets: ctx.session.secretsStatus
+            .filter((s) => s.configured)
+            .map((s) => ({ name: s.name, preview: s.maskedPreview })),
+        };
+      }
+
+      case 'switch_provider': {
+        const rawProv = String(args.provider || '').trim().toLowerCase();
+        const valid = new Set(['gemini', 'oneai', 'webservice', 'ollama']);
+        if (!valid.has(rawProv)) {
+          return { ok: false, error: 'Proveedor inválido. Usa gemini, oneai, webservice u ollama.' };
+        }
+        const patch: {
+          aiProvider: AiProvider;
+          activeSavedConnectorId?: string;
+          webservicePlatform?: typeof ctx.session.config.webservicePlatform;
+        } = {
+          aiProvider: rawProv as AiProvider,
+        };
+        const sub = String(args.connector_name_or_platform || '').trim().toLowerCase();
+        if (sub && rawProv === 'webservice') {
+          const saved = (ctx.session.config.savedConnectors || []).find(
+            (c) =>
+              c.name.toLowerCase().includes(sub) ||
+              c.platform.toLowerCase() === sub,
+          );
+          if (saved) {
+            patch.activeSavedConnectorId = saved.id;
+          } else if (
+            sub === 'anthropic' ||
+            sub === 'openai-compat' ||
+            sub === 'lmstudio' ||
+            sub === 'openwebui' ||
+            sub === 'custom-rest'
+          ) {
+            patch.activeSavedConnectorId = '';
+            patch.webservicePlatform = sub;
+          }
+        }
+        ctx.session.updateActiveProviderInSession(patch);
+        notify(`Proveedor cambiado a ${rawProv}`);
+        return { ok: true, activeProvider: rawProv, patch };
       }
 
       default:

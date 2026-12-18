@@ -1,0 +1,32 @@
+{
+  "name": "piagent-cli",
+  "private": true,
+  "version": "1.0.0",
+  "description": "PiAgentCLI — Agente autónomo conversacional de terminal conectado a la bóveda cifrada de PiAgent Desktop",
+  "author": "PiAgent",
+  "type": "module",
+  "bin": {
+    "piagent": "dist/piagent-cli.cjs"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "node dist/piagent-cli.cjs",
+    "lint": "tsc --noEmit",
+    "build": "node scripts/build-bundle.mjs",
+    "build:exe": "npm run build && node scripts/build-exe.mjs",
+    "build:installer": "npm run build:exe && node scripts/build-installer.mjs",
+    "pack:win": "npm run build:installer"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "dotenv": "^17.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "esbuild": "^0.28.0",
+    "postject": "^1.0.0-alpha.6",
+    "rcedit": "^5.0.2",
+    "tsx": "^4.21.0",
+    "typescript": "^5.8.3"
+  }
+}

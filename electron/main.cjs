@@ -658,13 +658,20 @@ app.whenReady().then(async () => {
     const bridgeDir =
       (process.env.PIAGENT_DATA_DIR || '').trim() || app.getPath('userData');
     const masterKeyB64 = getOrCreateMasterKeyBase64(bridgeDir);
-    process.stdout.write(
-      `__PI_BRIDGE_START__${JSON.stringify({
-        ok: Boolean(masterKeyB64),
-        userDataDir: bridgeDir,
-        masterKeyB64,
-      })}__PI_BRIDGE_END__\n`,
-    );
+    const payloadJson = JSON.stringify({
+      ok: Boolean(masterKeyB64),
+      userDataDir: bridgeDir,
+      masterKeyB64,
+    });
+    const outFile = (process.env.PIAGENT_CLI_BRIDGE_OUT || '').trim();
+    if (outFile) {
+      try {
+        fs.writeFileSync(outFile, payloadJson, { encoding: 'utf8', mode: 0o600 });
+      } catch {
+        // ignore write failure; stdout still carries payload
+      }
+    }
+    process.stdout.write(`__PI_BRIDGE_START__${payloadJson}__PI_BRIDGE_END__\n`);
     app.exit(0);
     return;
   }

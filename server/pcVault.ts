@@ -999,8 +999,73 @@ export function writeLocalWorkspaceSnapshot(
   const scopeKey = normalizeWorkspaceScopeKey(rawScope);
   const store = readWorkspaceStore();
   const now = Date.now();
-  store.scopes[scopeKey] = JSON.parse(serializedSnap);
+  const parsedSnap = JSON.parse(serializedSnap) as {
+    exportedProfile?: {
+      id?: string;
+      name?: string;
+      email?: string;
+      bio?: string;
+      preferredTheme?: string;
+      authSource?: 'local' | 'cloud';
+      photoURL?: string;
+      createdAt?: number;
+      lastLoginAt?: number;
+      localPasswordSalt?: string;
+      localPasswordHash?: string;
+    };
+  };
+
+  store.scopes[scopeKey] = parsedSnap;
   store.updatedAt = now;
+
+  const exp = parsedSnap?.exportedProfile;
+  let mergedAccounts = store.localAccounts ? [...store.localAccounts] : [];
+  let nextActiveProfileId = store.activeProfileId || null;
+
+  if (exp && typeof exp.id === 'string' && exp.id.trim() && typeof exp.email === 'string' && exp.email.trim()) {
+    const cleanId = exp.id.trim().slice(0, 120);
+    const existingIdx = mergedAccounts.findIndex(
+      (a) => a.profile.id === cleanId || a.profile.email.toLowerCase() === exp.email!.trim().toLowerCase(),
+    );
+    const existing = existingIdx >= 0 ? mergedAccounts[existingIdx] : undefined;
+    const upserted: StoredLocalAccountSummary = {
+      profile: {
+        id: cleanId,
+        name: typeof exp.name === 'string' && exp.name.trim() ? exp.name.trim().slice(0, 120) : existing?.profile.name || 'Usuario PiAgent',
+        email: exp.email.trim().slice(0, 254),
+        bio: typeof exp.bio === 'string' ? exp.bio.slice(0, 400) : existing?.profile.bio || '',
+        preferredTheme: typeof exp.preferredTheme === 'string' ? exp.preferredTheme.slice(0, 40) : existing?.profile.preferredTheme || 'silver',
+        createdAt: typeof exp.createdAt === 'number' ? exp.createdAt : existing?.profile.createdAt || now,
+        lastLoginAt: typeof exp.lastLoginAt === 'number' ? exp.lastLoginAt : now,
+        ...(exp.authSource === 'cloud' || exp.authSource === 'local'
+          ? { authSource: exp.authSource }
+          : existing?.profile.authSource
+            ? { authSource: existing.profile.authSource }
+            : {}),
+        ...(typeof exp.photoURL === 'string' && exp.photoURL.startsWith('https://')
+          ? { photoURL: exp.photoURL.slice(0, 500) }
+          : existing?.profile.photoURL
+            ? { photoURL: existing.profile.photoURL }
+            : {}),
+      },
+      salt:
+        typeof exp.localPasswordSalt === 'string' && exp.localPasswordSalt
+          ? exp.localPasswordSalt.slice(0, 256)
+          : existing?.salt || '',
+      passwordHash:
+        typeof exp.localPasswordHash === 'string' && exp.localPasswordHash
+          ? exp.localPasswordHash.slice(0, 256)
+          : existing?.passwordHash || '',
+    };
+
+    if (existingIdx >= 0) {
+      mergedAccounts[existingIdx] = upserted;
+    } else {
+      mergedAccounts.push(upserted);
+    }
+    mergedAccounts = sanitizeLocalAccountsList(mergedAccounts);
+    nextActiveProfileId = cleanId;
+  }
 
   atomicWritePrivateFile(
     getWorkspaceFilePath(),
@@ -1009,8 +1074,8 @@ export function writeLocalWorkspaceSnapshot(
         version: 1,
         updatedAt: store.updatedAt,
         scopes: store.scopes,
-        ...(store.localAccounts ? { localAccounts: store.localAccounts } : {}),
-        ...(store.activeProfileId ? { activeProfileId: store.activeProfileId } : {}),
+        ...(mergedAccounts.length > 0 ? { localAccounts: mergedAccounts } : {}),
+        ...(nextActiveProfileId ? { activeProfileId: nextActiveProfileId } : {}),
       },
       null,
       2,

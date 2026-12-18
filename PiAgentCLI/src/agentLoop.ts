@@ -1,10 +1,9 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, type Interactions } from '@google/genai';
 import {
-  getEffectiveChatConnector,
-  getEffectiveOllamaConfig,
-  resolveConnectorNetworkConfig,
-} from '../src/lib/connectorIsolation.ts';
-import type { AuthenticatedCliSession } from './systemVaultAuth.ts';
+  resolveActiveConnector,
+  resolveNetworkProxy,
+  type AuthenticatedCliSession,
+} from './vaultBridge.ts';
 import {
   CLI_TOOL_DEFINITIONS,
   executeCliTool,
@@ -30,7 +29,11 @@ export interface ResolvedCliProvider {
   customHeaders: Record<string, string>;
 }
 
-const MAX_TOOL_ITERATIONS = 24;
+const MAX_TOOL_ITERATIONS = 28;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function buildProxyAuthHeader(
   session: AuthenticatedCliSession,
@@ -48,33 +51,105 @@ export function resolveCliProvider(
   session: AuthenticatedCliSession,
 ): ResolvedCliProvider {
   const cfg = session.config;
-  const provider = cfg.aiProvider || 'gemini';
+  let provider = cfg.aiProvider || 'gemini';
   const proxyAuthHeader = buildProxyAuthHeader(session);
 
+  const globalProxyUrl = cfg.proxyEnabled
+    ? (cfg.corporateProxyUrl || session.getSecret('CORPORATE_PROXY_URL') || '').trim() || null
+    : null;
+
+  // Smart fallback when default Gemini has no key in vault, using any configured credential
+  let fallbackConnectorOverride: {
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+    label: string;
+    kind: 'openai-compat' | 'anthropic';
+  } | null = null;
+
+  if (provider === 'gemini' && !session.getSecret('GEMINI_API_KEY')) {
+    const oneAiKey =
+      session.getSecret('ONEAI_API_KEY') ||
+      session.getSecret('ONEAIAPIKEY_API_KEY');
+    if (oneAiKey) {
+      provider = 'oneai';
+    } else if (session.getSecret('OPENAI_API_KEY')) {
+      fallbackConnectorOverride = {
+        kind: 'openai-compat',
+        label: 'OpenAI (gpt-4o-mini)',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+        apiKey: session.getSecret('OPENAI_API_KEY'),
+      };
+    } else if (session.getSecret('DEEPSEEK_API_KEY')) {
+      fallbackConnectorOverride = {
+        kind: 'openai-compat',
+        label: 'DeepSeek (deepseek-chat)',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        apiKey: session.getSecret('DEEPSEEK_API_KEY'),
+      };
+    } else if (session.getSecret('GROQ_API_KEY')) {
+      fallbackConnectorOverride = {
+        kind: 'openai-compat',
+        label: 'Groq (llama-3.3-70b-versatile)',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        model: 'llama-3.3-70b-versatile',
+        apiKey: session.getSecret('GROQ_API_KEY'),
+      };
+    } else if (session.getSecret('OPENROUTER_API_KEY')) {
+      fallbackConnectorOverride = {
+        kind: 'openai-compat',
+        label: 'OpenRouter (openai/gpt-4o-mini)',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        model: 'openai/gpt-4o-mini',
+        apiKey: session.getSecret('OPENROUTER_API_KEY'),
+      };
+    } else if (session.getSecret('ANTHROPIC_API_KEY')) {
+      fallbackConnectorOverride = {
+        kind: 'anthropic',
+        label: 'Anthropic (claude-sonnet-4-20250514)',
+        baseUrl: 'https://api.anthropic.com',
+        model: 'claude-sonnet-4-20250514',
+        apiKey: session.getSecret('ANTHROPIC_API_KEY'),
+      };
+    }
+  }
+
+  if (fallbackConnectorOverride) {
+    return {
+      kind: fallbackConnectorOverride.kind,
+      label: fallbackConnectorOverride.label,
+      model: fallbackConnectorOverride.model,
+      baseUrl: fallbackConnectorOverride.baseUrl,
+      apiKey: fallbackConnectorOverride.apiKey,
+      proxyUrl: globalProxyUrl,
+      proxyAuthHeader,
+      customHeaders: {},
+    };
+  }
+
   if (provider === 'ollama') {
-    const ol = getEffectiveOllamaConfig(cfg);
-    const net = resolveConnectorNetworkConfig(cfg, {
-      proxyMode: ol.proxyMode,
-      proxyUrl: ol.proxyUrl,
-      headers: ol.headers,
+    const net = resolveNetworkProxy(cfg, {
+      proxyMode: cfg.ollamaProxyMode || 'direct',
+      proxyUrl: cfg.ollamaProxyUrl,
+      headers: cfg.ollamaHeaders,
     });
-    const proxyUrl =
-      net.proxyEnabled
-        ? net.proxyUrl || session.getSecret('CORPORATE_PROXY_URL') || null
-        : null;
-    const apiKey =
-      ol.secretEnvVar && ol.secretEnvVar !== 'NONE'
-        ? session.getSecret(ol.secretEnvVar)
-        : '';
+    const proxyUrl = net.proxyEnabled
+      ? net.proxyUrl || session.getSecret('CORPORATE_PROXY_URL') || null
+      : null;
+    const secretVar = (cfg.ollamaSecretEnvVar ?? 'OLLAMA_API_KEY').trim();
+    const apiKey = secretVar && secretVar !== 'NONE' ? session.getSecret(secretVar) : '';
     const customHeaders: Record<string, string> = {};
     for (const h of net.customHeaders) {
       if (h.name && h.value) customHeaders[h.name] = h.value;
     }
+    const model = (cfg.ollamaModel || 'llama3.2').trim();
     return {
       kind: 'ollama',
-      label: `Ollama (${ol.model})`,
-      model: ol.model || 'llama3.2',
-      baseUrl: (ol.baseUrl || 'http://localhost:11434').replace(/\/+$/, ''),
+      label: `Ollama (${model})`,
+      model,
+      baseUrl: (cfg.ollamaUrl || 'http://localhost:11434').replace(/\/+$/, ''),
       apiKey,
       proxyUrl,
       proxyAuthHeader,
@@ -83,17 +158,17 @@ export function resolveCliProvider(
   }
 
   if (provider === 'oneai' || provider === 'webservice') {
-    const conn = getEffectiveChatConnector(cfg);
+    const conn = resolveActiveConnector({ ...cfg, aiProvider: provider });
     const prof = conn.profile;
-    const net = resolveConnectorNetworkConfig(cfg, {
+    const net = resolveNetworkProxy(cfg, {
       proxyMode: prof.proxyMode,
       proxyUrl: prof.proxyUrl,
       headers: prof.headers,
     });
-    const proxyUrl =
-      net.proxyEnabled
-        ? net.proxyUrl || session.getSecret('CORPORATE_PROXY_URL') || null
-        : null;
+    const proxyUrl = net.proxyEnabled
+      ? net.proxyUrl || session.getSecret('CORPORATE_PROXY_URL') || null
+      : null;
+
     let apiKey = '';
     if (prof.secretEnvVar && prof.secretEnvVar !== 'NONE') {
       apiKey = session.getSecret(prof.secretEnvVar);
@@ -108,8 +183,7 @@ export function resolveCliProvider(
       if (h.name && h.value) customHeaders[h.name] = h.value;
     }
 
-    const platform = prof.platform;
-    if (platform === 'anthropic') {
+    if (prof.platform === 'anthropic') {
       return {
         kind: 'anthropic',
         label: `Anthropic (${prof.model})`,
@@ -122,7 +196,7 @@ export function resolveCliProvider(
       };
     }
 
-    if (platform === 'custom-rest') {
+    if (prof.platform === 'custom-rest') {
       return {
         kind: 'custom-rest',
         label: `REST (${prof.model})`,
@@ -138,7 +212,7 @@ export function resolveCliProvider(
 
     return {
       kind: 'openai-compat',
-      label: `${conn.scope === 'oneai' ? 'OneAI' : platform} (${prof.model})`,
+      label: `${conn.scope === 'oneai' ? 'OneAI' : prof.platform} (${prof.model})`,
       model: prof.model || 'gpt-4o-mini',
       baseUrl: (prof.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, ''),
       customPath: prof.customPath || '',
@@ -149,11 +223,7 @@ export function resolveCliProvider(
     };
   }
 
-  // Default: Gemini from user's system vault
   const geminiKey = session.getSecret('GEMINI_API_KEY');
-  const globalProxyUrl = cfg.proxyEnabled
-    ? (cfg.corporateProxyUrl || session.getSecret('CORPORATE_PROXY_URL') || '').trim() || null
-    : null;
   const geminiModel =
     cfg.reasoningMode === 'deep' ? 'gemini-4-neon' : 'gemini-4-hydrogen';
 
@@ -180,29 +250,29 @@ function buildCliSystemInstruction(
     .join('\n');
 
   const lines = [
-    `Eres PiAgentCLI, el asistente autónomo de línea de comandos de PiAgent.`,
+    'Eres PiAgentCLI, el asistente autónomo de terminal de PiAgent.',
     `Usuario autenticado: ${session.profile.name} (${session.profile.email}).`,
     `Rol activo: ${role.title} (${role.domain}).`,
     `Instrucciones del rol: ${role.instructions}`,
     `Tono: ${role.tone}.`,
     `Directorio de trabajo actual (cwd): ${cwd}.`,
     '',
-    'Capacidades y comportamiento:',
-    '- Conversa de forma natural, humana y directa en el idioma del usuario. Nunca exijas ni inventes comandos con barra (/comando) ni flags.',
-    '- Tienes herramientas reales sobre el sistema de archivos y terminal: leer archivos, crear archivos, editar código quirúrgicamente, borrar archivos, buscar texto/archivos, ejecutar comandos de compilación/pruebas/git/scripts, consultar la web y guardar memorias.',
-    '- Para tareas complejas o automáticas, ejecuta los pasos necesarios autónomamente usando herramientas: primero explora/lee lo necesario, luego implementa o edita, y finalmente VERIFICA ejecutando el compilador, linter o pruebas antes de confirmar el resultado.',
-    '- Sé honesto y preciso: reporta únicamente archivos, comandos y salidas reales que hayas observado.',
+    'Comportamiento y capacidades:',
+    '- Conversa de forma natural, clara y humana en el idioma del usuario. Nunca le pidas al usuario usar comandos con barra (/comando) ni sintaxis especial.',
+    '- Puedes resolver consultas generales, crear sitios web y aplicaciones completas, codificar, editar archivos quirúrgicamente, ejecutar comandos/scripts/servidores, verificar compilaciones y pruebas, buscar en la web, guardar memorias y cambiar de rol o proveedor.',
+    '- Ante tareas complejas o de desarrollo: explora el entorno con herramientas, implementa paso a paso, y VERIFICA ejecutando compilación, linter o pruebas antes de confirmar el resultado.',
+    '- Sé transparente y exacto: reporta únicamente archivos creados/editados y salidas reales de comandos.',
     '',
     'Restricción estricta de multimedia:',
-    '- En PiAgentCLI NO se pueden crear ni generar imágenes, ilustraciones, fotos, stickers, GIFs ni videos.',
-    '- Si el usuario pide crear o generar una imagen o un video, recházalo amablemente en lenguaje natural explicando que esa función solo está disponible en el Estudio Multimedia de PiAgent Desktop.',
+    '- En PiAgentCLI NO está permitido generar ni crear imágenes, fotos, ilustraciones, stickers, GIFs ni videos.',
+    '- Si el usuario solicita crear una imagen o un video, explícale amablemente en lenguaje natural que debe hacerlo desde el Estudio Multimedia de PiAgent Desktop.',
   ];
 
   if (session.config.userNotes?.trim()) {
-    lines.push('', `Notas permanentes del usuario:\n${session.config.userNotes.trim()}`);
+    lines.push('', `Notas del usuario:\n${session.config.userNotes.trim()}`);
   }
   if (topMemories) {
-    lines.push('', `Memorias relevantes de la bóveda:\n${topMemories}`);
+    lines.push('', `Memorias relevantes:\n${topMemories}`);
   }
 
   return lines.join('\n');
@@ -260,7 +330,7 @@ export class CliAgentRunner {
   async runUserTurn(userMessage: string): Promise<string> {
     if (isMediaCreationRequest(userMessage)) {
       const refusal =
-        'Desde PiAgentCLI no está disponible la creación de imágenes ni videos. Para generar contenido multimedia abre PiAgent Desktop y usa el Estudio Multimedia; aquí en la terminal puedo ayudarte con código, edición de archivos, verificación y tareas automáticas.';
+        'Desde PiAgentCLI no está permitido generar imágenes ni videos. Para crear contenido multimedia abre PiAgent Desktop y usa el Estudio Multimedia; aquí en la consola puedo ayudarte con consultas, sitios web, código, edición, verificación y automatizaciones.';
       this.history.push({ role: 'user', content: userMessage });
       this.history.push({ role: 'assistant', content: refusal });
       return refusal;
@@ -298,6 +368,12 @@ export class CliAgentRunner {
         userMessage,
         toolCtx,
       );
+    } else if (provider.kind === 'custom-rest') {
+      replyText = await this.runCustomRestTurn(
+        provider,
+        systemInstruction,
+        userMessage,
+      );
     } else {
       replyText = await this.runOpenAiCompatTurn(
         provider,
@@ -324,7 +400,7 @@ export class CliAgentRunner {
   ): Promise<string> {
     if (!provider.apiKey) {
       throw new Error(
-        'Tu bóveda de PiAgent no tiene configurada GEMINI_API_KEY. Agrégala en PiAgent Desktop (Panel de control → Llaves) o configura otro proveedor como Ollama/OpenAI/OneAI.',
+        'Tu bóveda de PiAgent Desktop aún no tiene configurada GEMINI_API_KEY. Agrégala en PiAgent Desktop (Panel de control → Llaves) o pide cambiar a otro proveedor configurado en tu bóveda.',
       );
     }
 
@@ -336,10 +412,38 @@ export class CliAgentRunner {
     });
     const tools = buildGeminiTools();
 
-    const executeLoop = async (
-      usePreviousId: boolean,
-    ): Promise<string> => {
-      const initialInput =
+    const createWithRetry = async (
+      params: Interactions.CreateModelInteractionParamsNonStreaming,
+    ): Promise<Interactions.Interaction> => {
+      const modelsToTry =
+        params.model === 'gemini-4-hydrogen'
+          ? ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']
+          : [params.model, 'gemini-4-hydrogen'];
+      let lastErr: unknown = null;
+      for (let i = 0; i < modelsToTry.length; i++) {
+        try {
+          return await ai.interactions.create({
+            ...params,
+            model: modelsToTry[i],
+            stream: false,
+          });
+        } catch (err) {
+          lastErr = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          const retryable = /\b(429|502|503|504|unavailable|overloaded|resource_exhausted|high demand)\b/i.test(
+            msg,
+          );
+          if (!retryable || i === modelsToTry.length - 1) {
+            throw err;
+          }
+          await sleep(500 * (i + 1));
+        }
+      }
+      throw lastErr;
+    };
+
+    const executeLoop = async (usePreviousId: boolean): Promise<string> => {
+      const initialInput: Interactions.CreateModelInteractionParamsNonStreaming['input'] =
         usePreviousId && this.geminiPreviousInteractionId
           ? userMessage
           : [
@@ -355,7 +459,7 @@ export class CliAgentRunner {
               },
             ];
 
-      let interaction = await ai.interactions.create({
+      let interaction = await createWithRetry({
         model: provider.model,
         input: initialInput,
         ...(usePreviousId && this.geminiPreviousInteractionId
@@ -369,12 +473,10 @@ export class CliAgentRunner {
 
       for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
         const calls = (interaction.steps ?? []).filter(
-          (step): step is Extract<typeof step, { type: 'function_call' }> =>
+          (step): step is Interactions.FunctionCallStep =>
             step.type === 'function_call',
         );
-        if (calls.length === 0) {
-          break;
-        }
+        if (calls.length === 0) break;
 
         const results = await Promise.all(
           calls.map(async (call) => {
@@ -392,18 +494,18 @@ export class CliAgentRunner {
           }),
         );
 
-        interaction = await ai.interactions.create({
+        interaction = await createWithRetry({
           model: provider.model,
           previous_interaction_id: interaction.id,
           input: results,
           system_instruction: buildCliSystemInstruction(this.session, this.cwd),
           tools,
         });
-        this.geminiPreviousInteractionId = interaction.id || this.geminiPreviousInteractionId;
+        this.geminiPreviousInteractionId =
+          interaction.id || this.geminiPreviousInteractionId;
       }
 
-      const out = (interaction.output_text || '').trim();
-      return out || 'Tarea completada.';
+      return (interaction.output_text || '').trim() || 'Tarea completada.';
     };
 
     try {
@@ -645,7 +747,6 @@ export class CliAgentRunner {
         }),
       });
 
-      // Fallback for Ollama models that don't support native tool calling
       if (!res.ok && res.status === 400 && /does not support tools/i.test(res.text)) {
         res = await outboundHttpRequest(chatUrl, {
           method: 'POST',
@@ -704,5 +805,69 @@ export class CliAgentRunner {
     }
 
     return 'Se alcanzó el límite de iteraciones automáticas. Pídeme continuar si falta algún paso.';
+  }
+
+  private async runCustomRestTurn(
+    provider: ResolvedCliProvider,
+    systemInstruction: string,
+    userMessage: string,
+  ): Promise<string> {
+    const base = (provider.baseUrl || '').replace(/\/+$/, '');
+    if (!base) throw new Error('Falta configurar la URL del webservice REST.');
+    const chatUrl = provider.customPath
+      ? `${base}/${provider.customPath.replace(/^\/+/, '')}`
+      : base;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...provider.customHeaders,
+    };
+    if (provider.apiKey) {
+      headers.Authorization = `Bearer ${provider.apiKey}`;
+    }
+    const res = await outboundHttpRequest(chatUrl, {
+      method: 'POST',
+      headers,
+      proxyUrl: provider.proxyUrl,
+      proxyAuthHeader: provider.proxyAuthHeader,
+      timeoutMs: 90000,
+      body: JSON.stringify({
+        model: provider.model,
+        system: systemInstruction,
+        prompt: userMessage,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          ...this.history,
+          { role: 'user', content: userMessage },
+        ],
+        stream: false,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`REST (${res.status}): ${res.text.slice(0, 400)}`);
+    }
+    try {
+      const parsed = JSON.parse(res.text) as {
+        response?: string;
+        text?: string;
+        output?: string;
+        answer?: string;
+        result?: string;
+        message?: { content?: string };
+        choices?: Array<{ message?: { content?: string }; text?: string }>;
+      };
+      return (
+        parsed.choices?.[0]?.message?.content ??
+        parsed.choices?.[0]?.text ??
+        parsed.message?.content ??
+        parsed.response ??
+        parsed.text ??
+        parsed.output ??
+        parsed.answer ??
+        parsed.result ??
+        res.text
+      ).trim();
+    } catch {
+      return res.text.trim();
+    }
   }
 }

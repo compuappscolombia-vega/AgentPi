@@ -4,13 +4,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { CliAgentRunner } from './agentLoop.ts';
-import { authenticateWithSystemVault } from './systemVaultAuth.ts';
 import {
+  configureConsoleUtf8,
+  createSpinner,
+  pauseBeforeExit,
   printAgentError,
   printAssistantReply,
   printCliSessionHeader,
+  printPiLogo,
   printToolStep,
 } from './ui.ts';
+import { authenticateWithDesktopVault } from './vaultBridge.ts';
+
+configureConsoleUtf8();
 
 function loadOptionalEnvForCwd(): void {
   const envFile = path.resolve(process.cwd(), '.env');
@@ -32,8 +38,23 @@ function isNaturalExitPhrase(input: string): boolean {
   );
 }
 
+process.on('uncaughtException', async (err) => {
+  printAgentError(err instanceof Error ? err.message : String(err));
+  await pauseBeforeExit();
+  process.exit(1);
+});
+
+process.on('unhandledRejection', async (reason) => {
+  printAgentError(reason instanceof Error ? reason.message : String(reason));
+  await pauseBeforeExit();
+  process.exit(1);
+});
+
 async function main(): Promise<void> {
   loadOptionalEnvForCwd();
+  if (process.stdin.isTTY || process.stdout.isTTY) {
+    printPiLogo();
+  }
 
   const args = process.argv.slice(2);
   let emailOpt: string | undefined;
@@ -50,28 +71,51 @@ async function main(): Promise<void> {
     }
   }
 
-  const session = await authenticateWithSystemVault({ email: emailOpt });
+  let session;
+  try {
+    session = await authenticateWithDesktopVault({ email: emailOpt });
+  } catch (err) {
+    printAgentError(err instanceof Error ? err.message : String(err));
+    await pauseBeforeExit();
+    process.exit(1);
+  }
+
   const cwd = process.cwd();
+  let activeSpinner: ReturnType<typeof createSpinner> | null = null;
+
   const runner = new CliAgentRunner({
     session,
     cwd,
-    onToolEvent: (label) => printToolStep(label),
+    onToolEvent: (label) => {
+      activeSpinner?.stop();
+      printToolStep(label);
+      activeSpinner = createSpinner('Procesando...');
+    },
   });
 
   printCliSessionHeader(session, runner.getProviderLabel(), cwd);
 
-  // If the user passed an initial natural-language request on launch, run it immediately
+  const runPrompt = async (text: string): Promise<boolean> => {
+    activeSpinner = createSpinner('Pensando...');
+    try {
+      const reply = await runner.runUserTurn(text);
+      activeSpinner.stop();
+      activeSpinner = null;
+      printAssistantReply(reply);
+      return true;
+    } catch (err) {
+      activeSpinner?.stop();
+      activeSpinner = null;
+      printAgentError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  };
+
   const initialPrompt = promptParts.join(' ').trim();
   if (initialPrompt) {
-    try {
-      const reply = await runner.runUserTurn(initialPrompt);
-      printAssistantReply(reply);
-    } catch (err) {
-      printAgentError(err instanceof Error ? err.message : String(err));
-      process.exit(1);
-    }
+    const ok = await runPrompt(initialPrompt);
     if (!process.stdin.isTTY) {
-      return;
+      process.exit(ok ? 0 : 1);
     }
   }
 
@@ -82,6 +126,7 @@ async function main(): Promise<void> {
   });
 
   rl.on('SIGINT', () => {
+    activeSpinner?.stop();
     console.log('\n\x1b[90mSesión de PiAgentCLI finalizada.\x1b[0m\n');
     rl.close();
     process.exit(0);
@@ -93,7 +138,6 @@ async function main(): Promise<void> {
       try {
         line = await rl.question('\x1b[32mTú ›\x1b[0m ');
       } catch {
-        // EOF (Ctrl+D)
         break;
       }
 
@@ -101,23 +145,21 @@ async function main(): Promise<void> {
       if (!trimmed) continue;
 
       if (isNaturalExitPhrase(trimmed)) {
-        console.log('\x1b[90mHasta pronto. Tu bóveda y sesión quedaron cerradas de forma segura.\x1b[0m\n');
+        console.log(
+          '\x1b[90mHasta pronto. Tu bóveda y sesión quedaron cerradas de forma segura.\x1b[0m\n',
+        );
         break;
       }
 
-      try {
-        const reply = await runner.runUserTurn(trimmed);
-        printAssistantReply(reply);
-      } catch (err) {
-        printAgentError(err instanceof Error ? err.message : String(err));
-      }
+      await runPrompt(trimmed);
     }
   } finally {
     rl.close();
   }
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   printAgentError(err instanceof Error ? err.message : String(err));
+  await pauseBeforeExit();
   process.exit(1);
 });
