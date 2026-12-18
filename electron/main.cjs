@@ -23,10 +23,16 @@ let serverProcess = null;
 let isQuitting = false;
 let desktopUserDataDir = '';
 
-const singleInstanceLock = app.requestSingleInstanceLock();
+const isCliVaultBridge =
+  process.argv.includes('--pi-cli-vault-bridge') ||
+  process.env.PIAGENT_CLI_VAULT_BRIDGE === '1';
+
+const singleInstanceLock = isCliVaultBridge
+  ? true
+  : app.requestSingleInstanceLock();
 if (!singleInstanceLock) {
   app.quit();
-} else {
+} else if (!isCliVaultBridge) {
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -648,6 +654,21 @@ function registerDesktopIpcHandlers() {
 }
 
 app.whenReady().then(async () => {
+  if (isCliVaultBridge) {
+    const bridgeDir =
+      (process.env.PIAGENT_DATA_DIR || '').trim() || app.getPath('userData');
+    const masterKeyB64 = getOrCreateMasterKeyBase64(bridgeDir);
+    process.stdout.write(
+      `__PI_BRIDGE_START__${JSON.stringify({
+        ok: Boolean(masterKeyB64),
+        userDataDir: bridgeDir,
+        masterKeyB64,
+      })}__PI_BRIDGE_END__\n`,
+    );
+    app.exit(0);
+    return;
+  }
+
   const cleanUa = getCleanDesktopUserAgent();
   app.userAgentFallback = cleanUa;
   session.defaultSession.setUserAgent(cleanUa);

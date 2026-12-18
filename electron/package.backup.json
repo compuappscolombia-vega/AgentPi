@@ -6,9 +6,14 @@
   "author": "PiAgent",
   "type": "module",
   "main": "electron/main.cjs",
+  "bin": {
+    "piagent": "dist-desktop/piagent-cli.mjs"
+  },
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
+    "cli": "tsx cli/index.ts",
+    "cli:build": "node electron/build-server.mjs",
     "build": "node electron/bump-version.mjs && vite build",
     "preview": "vite preview",
     "clean": "node -e \"import('node:fs').then(fs=>{for(const p of ['dist','dist-desktop','release','server.js'])fs.rmSync(p,{recursive:true,force:true})})\"",

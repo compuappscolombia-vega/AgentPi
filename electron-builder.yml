@@ -19,11 +19,14 @@ files:
   - "!src/**"
   - "!server/**"
   - "!server.ts"
+  - "!cli/**"
 extraResources:
   - from: dist
     to: dist
   - from: dist-desktop
     to: dist-desktop
+  - from: cli/bin
+    to: cli
 win:
   icon: electron/icon.ico
   target:
