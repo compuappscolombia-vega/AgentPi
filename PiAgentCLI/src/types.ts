@@ -97,6 +97,7 @@ export interface StoredLocalAccountSummary {
 
 export interface PiControlConfig {
   aiProvider?: AiProvider;
+  geminiModel?: string;
   ollamaUrl?: string;
   ollamaModel?: string;
   ollamaSecretEnvVar?: string;

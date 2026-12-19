@@ -30,9 +30,61 @@ export interface ResolvedCliProvider {
 }
 
 const MAX_TOOL_ITERATIONS = 28;
+const TRANSIENT_ERROR_RE =
+  /\b(429|502|503|504|unavailable|overloaded|resource_exhausted|high demand|timeout|econnreset|etimedout|fetch failed)\b/i;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function isTransientProviderError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return TRANSIENT_ERROR_RE.test(msg);
+}
+
+export function isModelOrProviderError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    TRANSIENT_ERROR_RE.test(msg) ||
+    /\b(400|401|403|404|model|api key|llave|clave|proveedor|webservice|anthropic|ollama|rest|not found|unauthorized|forbidden|quota|rate limit)\b/i.test(
+      msg,
+    )
+  );
+}
+
+async function httpWithTransientRetry(
+  url: string,
+  options: Parameters<typeof outboundHttpRequest>[1],
+  onRetry?: (label: string) => void,
+  maxRetries = 2,
+): Promise<Awaited<ReturnType<typeof outboundHttpRequest>>> {
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await outboundHttpRequest(url, options);
+      if (
+        !res.ok &&
+        (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) &&
+        attempt < maxRetries
+      ) {
+        const delayMs = 800 * (attempt + 1);
+        onRetry?.(`Proveedor ocupado (${res.status}), reintentando en ${delayMs}ms (${attempt + 1}/${maxRetries})...`);
+        await sleep(delayMs);
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries && isTransientProviderError(err)) {
+        const delayMs = 800 * (attempt + 1);
+        onRetry?.(`Error de red temporal, reintentando en ${delayMs}ms (${attempt + 1}/${maxRetries})...`);
+        await sleep(delayMs);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 function buildProxyAuthHeader(
@@ -68,51 +120,68 @@ export function resolveCliProvider(
   } | null = null;
 
   if (provider === 'gemini' && !session.getSecret('GEMINI_API_KEY')) {
-    const oneAiKey =
-      session.getSecret('ONEAI_API_KEY') ||
-      session.getSecret('ONEAIAPIKEY_API_KEY');
-    if (oneAiKey) {
-      provider = 'oneai';
-    } else if (session.getSecret('OPENAI_API_KEY')) {
+    const readySaved = (cfg.savedConnectors || []).find((sc) => {
+      const envVar = (sc.secretEnvVar || '').trim().toUpperCase();
+      return envVar === 'NONE' || Boolean(session.getSecret(envVar));
+    });
+    if (readySaved) {
       fallbackConnectorOverride = {
-        kind: 'openai-compat',
-        label: 'OpenAI (gpt-4o-mini)',
-        baseUrl: 'https://api.openai.com/v1',
-        model: 'gpt-4o-mini',
-        apiKey: session.getSecret('OPENAI_API_KEY'),
+        kind: readySaved.platform === 'anthropic' ? 'anthropic' : 'openai-compat',
+        label: `${readySaved.name} · ${readySaved.platform} (${readySaved.model})`,
+        baseUrl: readySaved.baseUrl,
+        model: readySaved.model,
+        apiKey:
+          readySaved.secretEnvVar && readySaved.secretEnvVar !== 'NONE'
+            ? session.getSecret(readySaved.secretEnvVar)
+            : '',
       };
-    } else if (session.getSecret('DEEPSEEK_API_KEY')) {
-      fallbackConnectorOverride = {
-        kind: 'openai-compat',
-        label: 'DeepSeek (deepseek-chat)',
-        baseUrl: 'https://api.deepseek.com/v1',
-        model: 'deepseek-chat',
-        apiKey: session.getSecret('DEEPSEEK_API_KEY'),
-      };
-    } else if (session.getSecret('GROQ_API_KEY')) {
-      fallbackConnectorOverride = {
-        kind: 'openai-compat',
-        label: 'Groq (llama-3.3-70b-versatile)',
-        baseUrl: 'https://api.groq.com/openai/v1',
-        model: 'llama-3.3-70b-versatile',
-        apiKey: session.getSecret('GROQ_API_KEY'),
-      };
-    } else if (session.getSecret('OPENROUTER_API_KEY')) {
-      fallbackConnectorOverride = {
-        kind: 'openai-compat',
-        label: 'OpenRouter (openai/gpt-4o-mini)',
-        baseUrl: 'https://openrouter.ai/api/v1',
-        model: 'openai/gpt-4o-mini',
-        apiKey: session.getSecret('OPENROUTER_API_KEY'),
-      };
-    } else if (session.getSecret('ANTHROPIC_API_KEY')) {
-      fallbackConnectorOverride = {
-        kind: 'anthropic',
-        label: 'Anthropic (claude-sonnet-4-20250514)',
-        baseUrl: 'https://api.anthropic.com',
-        model: 'claude-sonnet-4-20250514',
-        apiKey: session.getSecret('ANTHROPIC_API_KEY'),
-      };
+    } else {
+      const oneAiKey =
+        session.getSecret('ONEAI_API_KEY') ||
+        session.getSecret('ONEAIAPIKEY_API_KEY');
+      if (oneAiKey) {
+        provider = 'oneai';
+      } else if (session.getSecret('OPENAI_API_KEY')) {
+        fallbackConnectorOverride = {
+          kind: 'openai-compat',
+          label: 'OpenAI (gpt-4o-mini)',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4o-mini',
+          apiKey: session.getSecret('OPENAI_API_KEY'),
+        };
+      } else if (session.getSecret('DEEPSEEK_API_KEY')) {
+        fallbackConnectorOverride = {
+          kind: 'openai-compat',
+          label: 'DeepSeek (deepseek-chat)',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          apiKey: session.getSecret('DEEPSEEK_API_KEY'),
+        };
+      } else if (session.getSecret('GROQ_API_KEY')) {
+        fallbackConnectorOverride = {
+          kind: 'openai-compat',
+          label: 'Groq (llama-3.3-70b-versatile)',
+          baseUrl: 'https://api.groq.com/openai/v1',
+          model: 'llama-3.3-70b-versatile',
+          apiKey: session.getSecret('GROQ_API_KEY'),
+        };
+      } else if (session.getSecret('OPENROUTER_API_KEY')) {
+        fallbackConnectorOverride = {
+          kind: 'openai-compat',
+          label: 'OpenRouter (openai/gpt-4o-mini)',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          model: 'openai/gpt-4o-mini',
+          apiKey: session.getSecret('OPENROUTER_API_KEY'),
+        };
+      } else if (session.getSecret('ANTHROPIC_API_KEY')) {
+        fallbackConnectorOverride = {
+          kind: 'anthropic',
+          label: 'Anthropic (claude-sonnet-4-20250514)',
+          baseUrl: 'https://api.anthropic.com',
+          model: 'claude-sonnet-4-20250514',
+          apiKey: session.getSecret('ANTHROPIC_API_KEY'),
+        };
+      }
     }
   }
 
@@ -183,10 +252,12 @@ export function resolveCliProvider(
       if (h.name && h.value) customHeaders[h.name] = h.value;
     }
 
+    const namePrefix = conn.savedConnector ? `${conn.savedConnector.name} · ` : '';
+
     if (prof.platform === 'anthropic') {
       return {
         kind: 'anthropic',
-        label: `Anthropic (${prof.model})`,
+        label: `${namePrefix}Anthropic (${prof.model})`,
         model: prof.model || 'claude-sonnet-4-20250514',
         baseUrl: (prof.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, ''),
         apiKey,
@@ -199,7 +270,7 @@ export function resolveCliProvider(
     if (prof.platform === 'custom-rest') {
       return {
         kind: 'custom-rest',
-        label: `REST (${prof.model})`,
+        label: `${namePrefix}REST (${prof.model})`,
         model: prof.model || 'default',
         baseUrl: (prof.baseUrl || '').replace(/\/+$/, ''),
         customPath: prof.customPath || '',
@@ -212,7 +283,7 @@ export function resolveCliProvider(
 
     return {
       kind: 'openai-compat',
-      label: `${conn.scope === 'oneai' ? 'OneAI' : prof.platform} (${prof.model})`,
+      label: `${namePrefix}${conn.scope === 'oneai' ? 'OneAI' : prof.platform} (${prof.model})`,
       model: prof.model || 'gpt-4o-mini',
       baseUrl: (prof.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, ''),
       customPath: prof.customPath || '',
@@ -225,7 +296,8 @@ export function resolveCliProvider(
 
   const geminiKey = session.getSecret('GEMINI_API_KEY');
   const geminiModel =
-    cfg.reasoningMode === 'deep' ? 'gemini-4-neon' : 'gemini-4-hydrogen';
+    (cfg.geminiModel || '').trim() ||
+    (cfg.reasoningMode === 'deep' ? 'gemini-4-neon' : 'gemini-4-hydrogen');
 
   return {
     kind: 'gemini',
@@ -259,7 +331,7 @@ function buildCliSystemInstruction(
     '',
     'Comportamiento y capacidades:',
     '- Conversa de forma natural, clara y humana en el idioma del usuario. Nunca le pidas al usuario usar comandos con barra (/comando) ni sintaxis especial.',
-    '- Puedes resolver consultas generales, crear sitios web y aplicaciones completas, codificar, editar archivos quirúrgicamente, ejecutar comandos/scripts/servidores, verificar compilaciones y pruebas, buscar en la web, guardar memorias y cambiar de rol o proveedor.',
+    '- Puedes resolver consultas generales, crear sitios web y aplicaciones completas, codificar, editar archivos quirúrgicamente, ejecutar comandos/scripts/servidores, verificar compilaciones y pruebas, buscar en la web, guardar memorias, cambiar de rol, descubrir y cambiar modelos, agregar/editar/eliminar webservices, guardar llaves cifradas y configurar el proxy.',
     '- Ante tareas complejas o de desarrollo: explora el entorno con herramientas, implementa paso a paso, y VERIFICA ejecutando compilación, linter o pruebas antes de confirmar el resultado.',
     '- Sé transparente y exacto: reporta únicamente archivos creados/editados y salidas reales de comandos.',
     '',
@@ -373,6 +445,7 @@ export class CliAgentRunner {
         provider,
         systemInstruction,
         userMessage,
+        toolCtx,
       );
     } else {
       replyText = await this.runOpenAiCompatTurn(
@@ -415,28 +488,25 @@ export class CliAgentRunner {
     const createWithRetry = async (
       params: Interactions.CreateModelInteractionParamsNonStreaming,
     ): Promise<Interactions.Interaction> => {
-      const modelsToTry =
-        params.model === 'gemini-4-hydrogen'
-          ? ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']
-          : [params.model, 'gemini-4-hydrogen'];
+      const maxRetries = 2;
       let lastErr: unknown = null;
-      for (let i = 0; i < modelsToTry.length; i++) {
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
           return await ai.interactions.create({
             ...params,
-            model: modelsToTry[i],
+            model: params.model,
             stream: false,
           });
         } catch (err) {
           lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          const retryable = /\b(429|502|503|504|unavailable|overloaded|resource_exhausted|high demand)\b/i.test(
-            msg,
-          );
-          if (!retryable || i === modelsToTry.length - 1) {
+          if (!isTransientProviderError(err) || attempt === maxRetries) {
             throw err;
           }
-          await sleep(500 * (i + 1));
+          const delayMs = 800 * (attempt + 1);
+          toolCtx.onToolEvent?.(
+            `Modelo ocupado, reintentando ${params.model} en ${delayMs}ms (${attempt + 1}/${maxRetries})...`,
+          );
+          await sleep(delayMs);
         }
       }
       throw lastErr;
@@ -535,9 +605,11 @@ export class CliAgentRunner {
     const base = (provider.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const chatUrl = provider.customPath
       ? `${base}/${provider.customPath.replace(/^\/+/, '')}`
-      : /\/v\d+$/i.test(base)
-        ? `${base}/chat/completions`
-        : `${base}/v1/chat/completions`;
+      : /\/chat\/completions$/i.test(base)
+        ? base
+        : /\/openai$/i.test(base) || /\/v\d+(beta|alpha)?$/i.test(base)
+          ? `${base}/chat/completions`
+          : `${base}/v1/chat/completions`;
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -555,20 +627,24 @@ export class CliAgentRunner {
     const tools = buildOpenAiTools();
 
     for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
-      const res = await outboundHttpRequest(chatUrl, {
-        method: 'POST',
-        headers,
-        proxyUrl: provider.proxyUrl,
-        proxyAuthHeader: provider.proxyAuthHeader,
-        timeoutMs: 90000,
-        body: JSON.stringify({
-          model: provider.model,
-          messages,
-          tools,
-          tool_choice: 'auto',
-          stream: false,
-        }),
-      });
+      const res = await httpWithTransientRetry(
+        chatUrl,
+        {
+          method: 'POST',
+          headers,
+          proxyUrl: provider.proxyUrl,
+          proxyAuthHeader: provider.proxyAuthHeader,
+          timeoutMs: 90000,
+          body: JSON.stringify({
+            model: provider.model,
+            messages,
+            tools,
+            tool_choice: 'auto',
+            stream: false,
+          }),
+        },
+        toolCtx.onToolEvent,
+      );
 
       if (!res.ok) {
         throw new Error(`El proveedor (${res.status}) respondió: ${res.text.slice(0, 400)}`);
@@ -648,20 +724,24 @@ export class CliAgentRunner {
     const tools = buildAnthropicTools();
 
     for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
-      const res = await outboundHttpRequest(chatUrl, {
-        method: 'POST',
-        headers,
-        proxyUrl: provider.proxyUrl,
-        proxyAuthHeader: provider.proxyAuthHeader,
-        timeoutMs: 90000,
-        body: JSON.stringify({
-          model: provider.model,
-          max_tokens: 4096,
-          system: systemInstruction,
-          messages,
-          tools,
-        }),
-      });
+      const res = await httpWithTransientRetry(
+        chatUrl,
+        {
+          method: 'POST',
+          headers,
+          proxyUrl: provider.proxyUrl,
+          proxyAuthHeader: provider.proxyAuthHeader,
+          timeoutMs: 90000,
+          body: JSON.stringify({
+            model: provider.model,
+            max_tokens: 4096,
+            system: systemInstruction,
+            messages,
+            tools,
+          }),
+        },
+        toolCtx.onToolEvent,
+      );
 
       if (!res.ok) {
         throw new Error(`Anthropic (${res.status}): ${res.text.slice(0, 400)}`);
@@ -733,22 +813,9 @@ export class CliAgentRunner {
     const tools = buildOpenAiTools();
 
     for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
-      let res = await outboundHttpRequest(chatUrl, {
-        method: 'POST',
-        headers,
-        proxyUrl: provider.proxyUrl,
-        proxyAuthHeader: provider.proxyAuthHeader,
-        timeoutMs: 120000,
-        body: JSON.stringify({
-          model: provider.model,
-          messages,
-          tools,
-          stream: false,
-        }),
-      });
-
-      if (!res.ok && res.status === 400 && /does not support tools/i.test(res.text)) {
-        res = await outboundHttpRequest(chatUrl, {
+      let res = await httpWithTransientRetry(
+        chatUrl,
+        {
           method: 'POST',
           headers,
           proxyUrl: provider.proxyUrl,
@@ -757,9 +824,30 @@ export class CliAgentRunner {
           body: JSON.stringify({
             model: provider.model,
             messages,
+            tools,
             stream: false,
           }),
-        });
+        },
+        toolCtx.onToolEvent,
+      );
+
+      if (!res.ok && res.status === 400 && /does not support tools/i.test(res.text)) {
+        res = await httpWithTransientRetry(
+          chatUrl,
+          {
+            method: 'POST',
+            headers,
+            proxyUrl: provider.proxyUrl,
+            proxyAuthHeader: provider.proxyAuthHeader,
+            timeoutMs: 120000,
+            body: JSON.stringify({
+              model: provider.model,
+              messages,
+              stream: false,
+            }),
+          },
+          toolCtx.onToolEvent,
+        );
       }
 
       if (!res.ok) {
@@ -811,6 +899,7 @@ export class CliAgentRunner {
     provider: ResolvedCliProvider,
     systemInstruction: string,
     userMessage: string,
+    toolCtx: CliToolContext,
   ): Promise<string> {
     const base = (provider.baseUrl || '').replace(/\/+$/, '');
     if (!base) throw new Error('Falta configurar la URL del webservice REST.');
@@ -824,24 +913,28 @@ export class CliAgentRunner {
     if (provider.apiKey) {
       headers.Authorization = `Bearer ${provider.apiKey}`;
     }
-    const res = await outboundHttpRequest(chatUrl, {
-      method: 'POST',
-      headers,
-      proxyUrl: provider.proxyUrl,
-      proxyAuthHeader: provider.proxyAuthHeader,
-      timeoutMs: 90000,
-      body: JSON.stringify({
-        model: provider.model,
-        system: systemInstruction,
-        prompt: userMessage,
-        messages: [
-          { role: 'system', content: systemInstruction },
-          ...this.history,
-          { role: 'user', content: userMessage },
-        ],
-        stream: false,
-      }),
-    });
+    const res = await httpWithTransientRetry(
+      chatUrl,
+      {
+        method: 'POST',
+        headers,
+        proxyUrl: provider.proxyUrl,
+        proxyAuthHeader: provider.proxyAuthHeader,
+        timeoutMs: 90000,
+        body: JSON.stringify({
+          model: provider.model,
+          system: systemInstruction,
+          prompt: userMessage,
+          messages: [
+            { role: 'system', content: systemInstruction },
+            ...this.history,
+            { role: 'user', content: userMessage },
+          ],
+          stream: false,
+        }),
+      },
+      toolCtx.onToolEvent,
+    );
     if (!res.ok) {
       throw new Error(`REST (${res.status}): ${res.text.slice(0, 400)}`);
     }

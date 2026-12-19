@@ -203,6 +203,7 @@ interface EncryptedVaultEnvelope {
 interface DecryptedVaultAll {
   scopedSecrets: Record<string, Record<string, VaultSecretEntry>>;
   legacyUnscoped: Record<string, VaultSecretEntry>;
+  matchedKey?: Buffer | null;
 }
 
 interface WorkspaceDiskStore {
@@ -240,7 +241,18 @@ export interface AuthenticatedCliSession {
   snapshot: PiLocalSnapshot | null;
   secretsStatus: VaultSecretStatus[];
   getSecret: (envName: string) => string;
+  saveSecretToVault: (
+    envName: string,
+    value: string,
+  ) => { ok: boolean; name?: string; maskedPreview?: string; error?: string };
+  deleteSecretFromVault: (envName: string) => { ok: boolean; error?: string };
   saveMemoryToVault: (content: string, category?: MemoryCategory) => boolean;
+  persistConfigToDisk: () => boolean;
+  setActiveModelInSession: (model: string) => boolean;
+  upsertSavedConnector: (connector: ApiConnectorProfile, activate?: boolean) => boolean;
+  deleteSavedConnector: (
+    idOrName: string,
+  ) => { ok: boolean; removedName?: string; error?: string };
   updateActiveRoleInSession: (role: AgentRole) => void;
   updateActiveProviderInSession: (patch: Partial<PiControlConfig>) => void;
 }
@@ -794,6 +806,7 @@ function decryptAllVaultScopes(
             legacyUnscoped: sanitizeSecretBucket(
               payload.version === 1 ? payload.secrets : payload.legacyUnscoped,
             ),
+            matchedKey: key,
           };
           if (payload.scopedSecrets && typeof payload.scopedSecrets === 'object') {
             for (const [scopeKey, bucket] of Object.entries(payload.scopedSecrets)) {
@@ -813,7 +826,53 @@ function decryptAllVaultScopes(
     }
   }
 
-  return empty;
+  return {
+    ...empty,
+    matchedKey: candidateKeys[0] || null,
+  };
+}
+
+function writeEncryptedVaultPayload(
+  dataDir: string,
+  key: Buffer,
+  payload: DecryptedVaultAll,
+): boolean {
+  try {
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const secretsFile = path.join(dataDir, 'secrets.vault.enc');
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(VAULT_AAD);
+    const diskPayload = {
+      version: 2,
+      scopedSecrets: payload.scopedSecrets,
+      legacyUnscoped: payload.legacyUnscoped,
+    };
+    const plaintext = Buffer.from(JSON.stringify(diskPayload), 'utf8');
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const envelope: EncryptedVaultEnvelope = {
+      version: 1,
+      algorithm: 'aes-256-gcm',
+      updatedAt: Date.now(),
+      iv: iv.toString('base64'),
+      tag: tag.toString('base64'),
+      ciphertext: ciphertext.toString('base64'),
+    };
+    if (fs.existsSync(secretsFile)) {
+      try {
+        fs.copyFileSync(secretsFile, `${secretsFile}.bak`);
+      } catch {
+        // non-fatal backup failure
+      }
+    }
+    const tmpPath = `${secretsFile}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2), { mode: 0o600 });
+    fs.renameSync(tmpPath, secretsFile);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function scanElectronLocalStorageAccounts(dataDir: string): {
@@ -1402,41 +1461,169 @@ export async function authenticateWithDesktopVault(options?: {
     ? [...snapshot.memories]
     : [];
 
-  const scopedSecrets = sys.decryptedVault.scopedSecrets[userScope] || Object.create(null);
-  const decryptedSecrets =
-    Object.keys(scopedSecrets).length > 0
-      ? scopedSecrets
-      : sys.decryptedVault.legacyUnscoped;
+  const scopedSecrets: Record<string, VaultSecretEntry> = sys.decryptedVault.scopedSecrets[userScope]
+    ? { ...sys.decryptedVault.scopedSecrets[userScope] }
+    : Object.create(null);
+  const usingScopedBucket = Object.keys(scopedSecrets).length > 0;
+  const decryptedSecrets: Record<string, VaultSecretEntry> = usingScopedBucket
+    ? scopedSecrets
+    : { ...sys.decryptedVault.legacyUnscoped };
 
-  const orderedSecretNames = Array.from(
-    new Set([...TRACKED_SECRET_NAMES, ...Object.keys(decryptedSecrets)]),
-  );
-
-  const secretsStatus: VaultSecretStatus[] = orderedSecretNames.map((name) => {
-    const entry = decryptedSecrets[name];
-    if (entry?.value) {
+  const rebuildSecretsStatus = (): VaultSecretStatus[] => {
+    const orderedSecretNames = Array.from(
+      new Set([...TRACKED_SECRET_NAMES, ...Object.keys(decryptedSecrets)]),
+    );
+    return orderedSecretNames.map((name) => {
+      const entry = decryptedSecrets[name];
+      if (entry?.value) {
+        return {
+          name,
+          configured: true,
+          source: 'vault',
+          maskedPreview:
+            name === 'CORPORATE_PROXY_URL' ? entry.value : maskSecret(entry.value),
+          updatedAt: entry.updatedAt,
+        };
+      }
       return {
         name,
-        configured: true,
-        source: 'vault',
-        maskedPreview:
-          name === 'CORPORATE_PROXY_URL' ? entry.value : maskSecret(entry.value),
-        updatedAt: entry.updatedAt,
+        configured: false,
+        source: 'none',
+        maskedPreview: '',
+        updatedAt: null,
       };
-    }
-    return {
-      name,
-      configured: false,
-      source: 'none',
-      maskedPreview: '',
-      updatedAt: null,
+    });
+  };
+
+  let currentSnapshot: PiLocalSnapshot | null = snapshot;
+  const masterKeyForWrite: Buffer | null = sys.decryptedVault.matchedKey || null;
+
+  const persistWorkspace = (): boolean => {
+    const now = Date.now();
+    const baseSnap: PiLocalSnapshot = currentSnapshot || {
+      version: 2,
+      exportedAt: now,
+      activeRoleId: activeRole.id,
+      roles,
+      memories: [],
+      config,
     };
-  });
+    const updatedSnapshot: PiLocalSnapshot = {
+      ...baseSnap,
+      exportedAt: now,
+      activeRoleId: activeRole.id,
+      roles,
+      memories: memories.slice(0, 300),
+      config: {
+        ...config,
+        connectorProfilesByKey: {
+          ...DEFAULT_CONNECTOR_PROFILES,
+          ...(config.connectorProfilesByKey || {}),
+        },
+        savedConnectors: Array.isArray(config.savedConnectors)
+          ? [...config.savedConnectors]
+          : [],
+      },
+    };
+    currentSnapshot = updatedSnapshot;
+    session.snapshot = updatedSnapshot;
+    return writeWorkspaceSnapshotToDisk(sys.dataDir, userScope, updatedSnapshot);
+  };
 
   const getSecret = (envName: string): string => {
     const clean = (envName || '').trim().toUpperCase();
     if (!clean || clean === 'NONE') return '';
     return decryptedSecrets[clean]?.value || '';
+  };
+
+  const saveSecretToVault = (
+    rawEnvName: string,
+    rawValue: string,
+  ): { ok: boolean; name?: string; maskedPreview?: string; error?: string } => {
+    const name = (rawEnvName || '').trim().toUpperCase();
+    if (!name || !SAFE_VAULT_KEY_REGEX.test(name)) {
+      return {
+        ok: false,
+        error:
+          'Nombre de llave inválido. Usa solo mayúsculas, números y guion bajo (ej. OPENAI_API_KEY, GROQ_API_KEY, MI_API_KEY).',
+      };
+    }
+    const cleanVal = (rawValue || '').replace(/[\r\n]/g, '').trim();
+    if (!cleanVal) {
+      return { ok: false, error: 'El valor de la credencial no puede estar vacío.' };
+    }
+    if (name === 'CORPORATE_PROXY_URL') {
+      try {
+        const u = new URL(cleanVal);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+          return { ok: false, error: 'La URL del proxy debe usar http:// o https://.' };
+        }
+      } catch {
+        return { ok: false, error: 'URL de proxy inválida.' };
+      }
+    }
+
+    const now = Date.now();
+    decryptedSecrets[name] = { value: cleanVal, updatedAt: now };
+
+    if (!masterKeyForWrite) {
+      session.secretsStatus = rebuildSecretsStatus();
+      return {
+        ok: true,
+        name,
+        maskedPreview: name === 'CORPORATE_PROXY_URL' ? cleanVal : maskSecret(cleanVal),
+        error: 'Guardada en esta sesión (no se encontró llave maestra para persistir en secrets.vault.enc).',
+      };
+    }
+
+    // Re-read current vault from disk so we don't overwrite other users' buckets
+    const latestVault = decryptAllVaultScopes(sys.dataDir, sys.bridgeMasterB64);
+    const targetBucket = latestVault.scopedSecrets[userScope]
+      ? { ...latestVault.scopedSecrets[userScope] }
+      : Object.create(null);
+    targetBucket[name] = { value: cleanVal, updatedAt: now };
+    latestVault.scopedSecrets[userScope] = targetBucket;
+
+    const written = writeEncryptedVaultPayload(
+      sys.dataDir,
+      latestVault.matchedKey || masterKeyForWrite,
+      latestVault,
+    );
+    session.secretsStatus = rebuildSecretsStatus();
+    if (!written) {
+      return {
+        ok: false,
+        error: 'No se pudo escribir en secrets.vault.enc. Verifica permisos del directorio.',
+      };
+    }
+    return {
+      ok: true,
+      name,
+      maskedPreview: name === 'CORPORATE_PROXY_URL' ? cleanVal : maskSecret(cleanVal),
+    };
+  };
+
+  const deleteSecretFromVault = (
+    rawEnvName: string,
+  ): { ok: boolean; error?: string } => {
+    const name = (rawEnvName || '').trim().toUpperCase();
+    if (!name || !SAFE_VAULT_KEY_REGEX.test(name)) {
+      return { ok: false, error: 'Nombre de llave inválido.' };
+    }
+    delete decryptedSecrets[name];
+    if (masterKeyForWrite) {
+      const latestVault = decryptAllVaultScopes(sys.dataDir, sys.bridgeMasterB64);
+      if (latestVault.scopedSecrets[userScope]) {
+        delete latestVault.scopedSecrets[userScope][name];
+      }
+      writeEncryptedVaultPayload(
+        sys.dataDir,
+        latestVault.matchedKey || masterKeyForWrite,
+        latestVault,
+      );
+    }
+    session.secretsStatus = rebuildSecretsStatus();
+    return { ok: true };
   };
 
   const saveMemoryToVault = (
@@ -1459,22 +1646,130 @@ export async function authenticateWithDesktopVault(options?: {
       lastUsedAt: now,
     };
     memories.unshift(item);
+    return persistWorkspace();
+  };
 
-    const baseSnap: PiLocalSnapshot = snapshot || {
-      version: 2,
-      exportedAt: now,
-      activeRoleId: activeRole.id,
-      roles,
-      memories: [],
-      config,
+  const setActiveModelInSession = (rawModel: string): boolean => {
+    const model = (rawModel || '').trim();
+    if (!model) return false;
+    const provider = config.aiProvider || 'gemini';
+
+    if (provider === 'ollama') {
+      config.ollamaModel = model;
+      return persistWorkspace();
+    }
+
+    if (provider === 'gemini') {
+      config.geminiModel = model;
+      return persistWorkspace();
+    }
+
+    if (provider === 'oneai') {
+      if (!config.connectorProfilesByKey) {
+        config.connectorProfilesByKey = { ...DEFAULT_CONNECTOR_PROFILES };
+      }
+      const prev = getConnectorConfig(config, 'oneai');
+      config.connectorProfilesByKey.oneai = {
+        ...prev,
+        model,
+        discoveredModels: Array.from(new Set([model, ...(prev.discoveredModels || [])])).slice(0, 80),
+      };
+      return persistWorkspace();
+    }
+
+    // webservice
+    if (config.activeSavedConnectorId) {
+      const list = Array.isArray(config.savedConnectors) ? [...config.savedConnectors] : [];
+      const idx = list.findIndex((c) => c.id === config.activeSavedConnectorId);
+      if (idx >= 0) {
+        list[idx] = {
+          ...list[idx],
+          model,
+          discoveredModels: Array.from(
+            new Set([model, ...(list[idx].discoveredModels || [])]),
+          ).slice(0, 80),
+        };
+        config.savedConnectors = list;
+        config.webserviceModel = model;
+        return persistWorkspace();
+      }
+    }
+
+    const wsKey =
+      config.webservicePlatform && config.webservicePlatform !== 'oneai'
+        ? config.webservicePlatform
+        : 'openai-compat';
+    if (!config.connectorProfilesByKey) {
+      config.connectorProfilesByKey = { ...DEFAULT_CONNECTOR_PROFILES };
+    }
+    const prev = getConnectorConfig(config, wsKey);
+    config.connectorProfilesByKey[wsKey] = {
+      ...prev,
+      model,
+      discoveredModels: Array.from(new Set([model, ...(prev.discoveredModels || [])])).slice(0, 80),
+    };
+    config.webserviceModel = model;
+    return persistWorkspace();
+  };
+
+  const upsertSavedConnector = (
+    connector: ApiConnectorProfile,
+    activate = true,
+  ): boolean => {
+    const list = Array.isArray(config.savedConnectors) ? [...config.savedConnectors] : [];
+    const idx = list.findIndex(
+      (c) => c.id === connector.id || c.name.toLowerCase() === connector.name.toLowerCase(),
+    );
+    const savedItem: ApiConnectorProfile = {
+      ...connector,
+      id: idx >= 0 ? list[idx].id : connector.id || `conn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      baseUrl: connector.baseUrl.trim().replace(/\/+$/, ''),
+      model: connector.model.trim(),
+      secretEnvVar: (connector.secretEnvVar ?? 'WEBSERVICE_API_KEY').trim(),
+      customPath: (connector.customPath || '').trim(),
+      proxyMode: connector.proxyMode || 'inherit',
+      proxyUrl: (connector.proxyUrl || '').trim(),
+      headers: Array.isArray(connector.headers) ? connector.headers : [],
+      createdAt: idx >= 0 ? list[idx].createdAt : connector.createdAt || Date.now(),
     };
 
-    const updatedSnapshot: PiLocalSnapshot = {
-      ...baseSnap,
-      exportedAt: now,
-      memories: memories.slice(0, 300),
-    };
-    return writeWorkspaceSnapshotToDisk(sys.dataDir, userScope, updatedSnapshot);
+    if (idx >= 0) {
+      list[idx] = savedItem;
+    } else {
+      list.push(savedItem);
+    }
+    config.savedConnectors = list;
+
+    if (activate) {
+      config.aiProvider = 'webservice';
+      config.activeSavedConnectorId = savedItem.id;
+      config.webservicePlatform = savedItem.platform;
+      config.webserviceUrl = savedItem.baseUrl;
+      config.webserviceModel = savedItem.model;
+      config.webserviceSecretEnvVar = savedItem.secretEnvVar;
+      config.webserviceCustomPath = savedItem.customPath || '';
+    }
+    return persistWorkspace();
+  };
+
+  const deleteSavedConnector = (
+    idOrName: string,
+  ): { ok: boolean; removedName?: string; error?: string } => {
+    const query = (idOrName || '').trim().toLowerCase();
+    const list = Array.isArray(config.savedConnectors) ? [...config.savedConnectors] : [];
+    const idx = list.findIndex(
+      (c) => c.id.toLowerCase() === query || c.name.toLowerCase() === query,
+    );
+    if (idx < 0) {
+      return { ok: false, error: 'No se encontró ese webservice guardado.' };
+    }
+    const [removed] = list.splice(idx, 1);
+    config.savedConnectors = list;
+    if (config.activeSavedConnectorId === removed.id) {
+      config.activeSavedConnectorId = '';
+    }
+    persistWorkspace();
+    return { ok: true, removedName: removed.name };
   };
 
   const session: AuthenticatedCliSession = {
@@ -1486,16 +1781,24 @@ export async function authenticateWithDesktopVault(options?: {
     roles,
     activeRole,
     memories,
-    snapshot,
-    secretsStatus,
+    snapshot: currentSnapshot,
+    secretsStatus: rebuildSecretsStatus(),
     getSecret,
+    saveSecretToVault,
+    deleteSecretFromVault,
     saveMemoryToVault,
+    persistConfigToDisk: persistWorkspace,
+    setActiveModelInSession,
+    upsertSavedConnector,
+    deleteSavedConnector,
     updateActiveRoleInSession: (role: AgentRole) => {
       activeRole = role;
       session.activeRole = role;
+      persistWorkspace();
     },
     updateActiveProviderInSession: (patch: Partial<PiControlConfig>) => {
       Object.assign(session.config, patch);
+      persistWorkspace();
     },
   };
 

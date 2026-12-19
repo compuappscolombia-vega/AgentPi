@@ -9,7 +9,18 @@ import {
   describeProviderSwitchOptions,
   type AuthenticatedCliSession,
 } from './vaultBridge.ts';
-import type { AiProvider, MemoryCategory } from './types.ts';
+import {
+  discoverModelsForActiveSession,
+  getActiveEndpointDescriptor,
+  listAllWebservices,
+} from './modelManager.ts';
+import type {
+  AiProvider,
+  ApiConnectorProfile,
+  ConnectorProxyMode,
+  MemoryCategory,
+  WebservicePlatform,
+} from './types.ts';
 
 export interface CliToolDefinition {
   name: string;
@@ -423,7 +434,7 @@ export const CLI_TOOL_DEFINITIONS: CliToolDefinition[] = [
   {
     name: 'switch_provider',
     description:
-      'Cambia temporalmente el proveedor activo en esta sesión CLI (gemini, oneai, webservice, ollama).',
+      'Cambia y guarda el proveedor o webservice activo (gemini, oneai, webservice, ollama) y opcionalmente su modelo.',
     parameters: {
       type: 'object',
       properties: {
@@ -433,10 +444,117 @@ export const CLI_TOOL_DEFINITIONS: CliToolDefinition[] = [
         },
         connector_name_or_platform: {
           type: 'string',
-          description: 'Opcional: nombre de conector guardado o plataforma (openai-compat, anthropic, lmstudio, openwebui).',
+          description: 'Opcional: nombre o ID de conector guardado o plataforma (openai-compat, anthropic, lmstudio, openwebui, custom-rest).',
+        },
+        model: {
+          type: 'string',
+          description: 'Opcional: ID del modelo a activar.',
         },
       },
       required: ['provider'],
+    },
+  },
+  {
+    name: 'list_available_models',
+    description:
+      'Consulta en vivo los modelos disponibles en el endpoint/proveedor activo (o caché si está offline).',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'switch_model',
+    description:
+      'Cambia y guarda el modelo activo en el proveedor o webservice actual.',
+    parameters: {
+      type: 'object',
+      properties: {
+        model: {
+          type: 'string',
+          description: 'ID exacto del modelo a utilizar.',
+        },
+      },
+      required: ['model'],
+    },
+  },
+  {
+    name: 'add_webservice',
+    description:
+      'Registra y opcionalmente activa un nuevo webservice/conector de IA en workspace.json.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Nombre visible del conector.' },
+        platform: {
+          type: 'string',
+          description: 'openai-compat | anthropic | oneai | lmstudio | openwebui | custom-rest',
+        },
+        base_url: { type: 'string', description: 'URL base HTTP/HTTPS del endpoint.' },
+        model: { type: 'string', description: 'ID del modelo inicial.' },
+        secret_env_var: {
+          type: 'string',
+          description: 'Variable de bóveda (ej. OPENAI_API_KEY, GROQ_API_KEY o NONE).',
+        },
+        custom_path: { type: 'string', description: 'Ruta personalizada opcional.' },
+        proxy_mode: { type: 'string', description: 'inherit | direct | custom' },
+        proxy_url: { type: 'string', description: 'URL de proxy si proxy_mode=custom.' },
+        activate: { type: 'boolean', description: 'Si es true, lo activa de inmediato (por defecto true).' },
+      },
+      required: ['name', 'platform', 'base_url', 'model'],
+    },
+  },
+  {
+    name: 'update_webservice',
+    description: 'Actualiza un webservice personalizado guardado por ID o nombre.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id_or_name: { type: 'string', description: 'ID o nombre del webservice guardado.' },
+        name: { type: 'string' },
+        base_url: { type: 'string' },
+        model: { type: 'string' },
+        secret_env_var: { type: 'string' },
+        custom_path: { type: 'string' },
+        proxy_mode: { type: 'string' },
+        proxy_url: { type: 'string' },
+      },
+      required: ['id_or_name'],
+    },
+  },
+  {
+    name: 'delete_webservice',
+    description: 'Elimina un webservice personalizado guardado por ID o nombre.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id_or_name: { type: 'string', description: 'ID o nombre del webservice a eliminar.' },
+      },
+      required: ['id_or_name'],
+    },
+  },
+  {
+    name: 'save_vault_secret',
+    description: 'Guarda o actualiza una API key cifrada en secrets.vault.enc.',
+    parameters: {
+      type: 'object',
+      properties: {
+        env_name: { type: 'string', description: 'Nombre de variable en mayúsculas (ej. OPENAI_API_KEY).' },
+        value: { type: 'string', description: 'Valor secreto a cifrar y guardar.' },
+      },
+      required: ['env_name', 'value'],
+    },
+  },
+  {
+    name: 'configure_proxy',
+    description: 'Activa, desactiva o actualiza la configuración global de proxy de red.',
+    parameters: {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean', description: 'true para activar, false para desactivar.' },
+        proxy_url: { type: 'string', description: 'URL HTTP/HTTPS del proxy.' },
+      },
+      required: ['enabled'],
     },
   },
 ];
@@ -876,15 +994,27 @@ export async function executeCliTool(
       }
 
       case 'list_vault_connectors': {
+        const activeDesc = getActiveEndpointDescriptor(ctx.session);
         return {
           ok: true,
           activeProvider: ctx.session.config.aiProvider || 'gemini',
+          activeModel: activeDesc.model,
+          activeBaseUrl: activeDesc.baseUrl,
+          activeSavedConnectorId: ctx.session.config.activeSavedConnectorId || '',
+          proxyEnabled: Boolean(ctx.session.config.proxyEnabled),
+          corporateProxyUrl: ctx.session.config.corporateProxyUrl || '',
           providers: describeProviderSwitchOptions(ctx.session),
-          savedConnectors: (ctx.session.config.savedConnectors || []).map((c) => ({
-            id: c.id,
-            name: c.name,
-            platform: c.platform,
-            model: c.model,
+          webservices: listAllWebservices(ctx.session).map((w) => ({
+            id: w.id,
+            label: w.label,
+            provider: w.provider,
+            platform: w.platform,
+            baseUrl: w.baseUrl,
+            model: w.model,
+            secretEnvVar: w.secretEnvVar,
+            hasKey: w.hasKey,
+            active: w.active,
+            proxyMode: w.proxyMode,
           })),
           configuredSecrets: ctx.session.secretsStatus
             .filter((s) => s.configured)
@@ -901,7 +1031,11 @@ export async function executeCliTool(
         const patch: {
           aiProvider: AiProvider;
           activeSavedConnectorId?: string;
-          webservicePlatform?: typeof ctx.session.config.webservicePlatform;
+          webservicePlatform?: WebservicePlatform;
+          webserviceUrl?: string;
+          webserviceModel?: string;
+          webserviceSecretEnvVar?: string;
+          webserviceCustomPath?: string;
         } = {
           aiProvider: rawProv as AiProvider,
         };
@@ -909,11 +1043,17 @@ export async function executeCliTool(
         if (sub && rawProv === 'webservice') {
           const saved = (ctx.session.config.savedConnectors || []).find(
             (c) =>
+              c.id.toLowerCase() === sub ||
               c.name.toLowerCase().includes(sub) ||
               c.platform.toLowerCase() === sub,
           );
           if (saved) {
             patch.activeSavedConnectorId = saved.id;
+            patch.webservicePlatform = saved.platform;
+            patch.webserviceUrl = saved.baseUrl;
+            patch.webserviceModel = saved.model;
+            patch.webserviceSecretEnvVar = saved.secretEnvVar;
+            patch.webserviceCustomPath = saved.customPath || '';
           } else if (
             sub === 'anthropic' ||
             sub === 'openai-compat' ||
@@ -924,10 +1064,148 @@ export async function executeCliTool(
             patch.activeSavedConnectorId = '';
             patch.webservicePlatform = sub;
           }
+        } else if (rawProv !== 'webservice') {
+          patch.activeSavedConnectorId = '';
         }
         ctx.session.updateActiveProviderInSession(patch);
-        notify(`Proveedor cambiado a ${rawProv}`);
-        return { ok: true, activeProvider: rawProv, patch };
+        const requestedModel = String(args.model || '').trim();
+        if (requestedModel) {
+          ctx.session.setActiveModelInSession(requestedModel);
+        }
+        const after = getActiveEndpointDescriptor(ctx.session);
+        notify(`Proveedor cambiado a ${after.label} (${after.model})`);
+        return {
+          ok: true,
+          activeProvider: rawProv,
+          label: after.label,
+          activeModel: after.model,
+          baseUrl: after.baseUrl,
+        };
+      }
+
+      case 'list_available_models': {
+        notify('Consultando modelos disponibles en el endpoint');
+        const res = await discoverModelsForActiveSession(ctx.session);
+        return {
+          ok: res.ok,
+          source: res.source,
+          endpoint: res.endpoint,
+          count: res.models.length,
+          models: res.models,
+          ...(res.error ? { error: res.error } : {}),
+        };
+      }
+
+      case 'switch_model': {
+        const model = String(args.model || '').trim();
+        if (!model) return { ok: false, error: 'Debes indicar el ID del modelo.' };
+        const saved = ctx.session.setActiveModelInSession(model);
+        notify(`Modelo cambiado a ${model}`);
+        return { ok: saved, activeModel: model };
+      }
+
+      case 'add_webservice': {
+        const name = String(args.name || '').trim();
+        const rawPlat = String(args.platform || '').trim().toLowerCase();
+        const validPlats = new Set<WebservicePlatform>([
+          'openai-compat',
+          'anthropic',
+          'oneai',
+          'lmstudio',
+          'openwebui',
+          'custom-rest',
+        ]);
+        if (!name) return { ok: false, error: 'name es obligatorio.' };
+        if (!validPlats.has(rawPlat as WebservicePlatform)) {
+          return { ok: false, error: 'platform inválida.' };
+        }
+        const baseUrl = String(args.base_url || '').trim().replace(/\/+$/, '');
+        if (!/^https?:\/\//i.test(baseUrl)) {
+          return { ok: false, error: 'base_url debe comenzar con http:// o https://.' };
+        }
+        const model = String(args.model || '').trim();
+        if (!model) return { ok: false, error: 'model es obligatorio.' };
+        const proxyModeRaw = String(args.proxy_mode || 'inherit').trim().toLowerCase();
+        const proxyMode: ConnectorProxyMode =
+          proxyModeRaw === 'direct' || proxyModeRaw === 'custom' ? proxyModeRaw : 'inherit';
+        const activate = args.activate !== false;
+        const connector: ApiConnectorProfile = {
+          id: `conn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name,
+          platform: rawPlat as WebservicePlatform,
+          baseUrl,
+          model,
+          secretEnvVar: String(args.secret_env_var || 'WEBSERVICE_API_KEY').trim().toUpperCase(),
+          customPath: String(args.custom_path || '').trim(),
+          proxyMode,
+          proxyUrl: String(args.proxy_url || '').trim(),
+          headers: [],
+          createdAt: Date.now(),
+        };
+        const saved = ctx.session.upsertSavedConnector(connector, activate);
+        notify(`Webservice "${name}" guardado${activate ? ' y activado' : ''}`);
+        return { ok: saved, connector: { id: connector.id, name, platform: rawPlat, baseUrl, model, activated: activate } };
+      }
+
+      case 'update_webservice': {
+        const q = String(args.id_or_name || '').trim().toLowerCase();
+        const existing = (ctx.session.config.savedConnectors || []).find(
+          (c) => c.id.toLowerCase() === q || c.name.toLowerCase() === q,
+        );
+        if (!existing) {
+          return { ok: false, error: 'No se encontró el webservice guardado.' };
+        }
+        const updated: ApiConnectorProfile = {
+          ...existing,
+          ...(args.name ? { name: String(args.name).trim() } : {}),
+          ...(args.base_url ? { baseUrl: String(args.base_url).trim().replace(/\/+$/, '') } : {}),
+          ...(args.model ? { model: String(args.model).trim() } : {}),
+          ...(args.secret_env_var
+            ? { secretEnvVar: String(args.secret_env_var).trim().toUpperCase() }
+            : {}),
+          ...(args.custom_path !== undefined ? { customPath: String(args.custom_path).trim() } : {}),
+          ...(args.proxy_mode === 'direct' || args.proxy_mode === 'custom' || args.proxy_mode === 'inherit'
+            ? { proxyMode: args.proxy_mode }
+            : {}),
+          ...(args.proxy_url !== undefined ? { proxyUrl: String(args.proxy_url).trim() } : {}),
+        };
+        const activate = ctx.session.config.activeSavedConnectorId === existing.id;
+        ctx.session.upsertSavedConnector(updated, activate);
+        notify(`Webservice "${updated.name}" actualizado`);
+        return { ok: true, connector: updated };
+      }
+
+      case 'delete_webservice': {
+        const res = ctx.session.deleteSavedConnector(String(args.id_or_name || ''));
+        if (res.ok) notify(`Webservice "${res.removedName}" eliminado`);
+        return res;
+      }
+
+      case 'save_vault_secret': {
+        const res = ctx.session.saveSecretToVault(
+          String(args.env_name || ''),
+          String(args.value || ''),
+        );
+        if (res.ok) notify(`Credencial ${res.name} guardada cifrada`);
+        return res;
+      }
+
+      case 'configure_proxy': {
+        const enabled = Boolean(args.enabled);
+        const proxyUrl = String(args.proxy_url || '').trim();
+        if (enabled && proxyUrl && !/^https?:\/\//i.test(proxyUrl)) {
+          return { ok: false, error: 'proxy_url debe iniciar con http:// o https://.' };
+        }
+        ctx.session.updateActiveProviderInSession({
+          proxyEnabled: enabled,
+          ...(proxyUrl ? { corporateProxyUrl: proxyUrl } : {}),
+        });
+        notify(enabled ? `Proxy global activado (${proxyUrl || 'actual'})` : 'Proxy global desactivado');
+        return {
+          ok: true,
+          proxyEnabled: enabled,
+          corporateProxyUrl: ctx.session.config.corporateProxyUrl || '',
+        };
       }
 
       default:
