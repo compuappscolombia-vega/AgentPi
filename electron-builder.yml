@@ -1,6 +1,8 @@
 appId: com.piagent.desktop
 productName: PiAgent
 copyright: Copyright © 2026 PiAgent
+npmRebuild: false
+buildDependenciesFromSource: false
 publish:
   provider: github
   owner: compuappscolombia-vega
@@ -14,11 +16,41 @@ files:
   - electron/icon.png
   - electron/icon.ico
   - package.json
+  - "!node_modules/**/*"
+  - "node_modules/electron-updater/**"
+  - "node_modules/builder-util-runtime/**"
+  - "node_modules/fs-extra/**"
+  - "node_modules/graceful-fs/**"
+  - "node_modules/jsonfile/**"
+  - "node_modules/universalify/**"
+  - "node_modules/js-yaml/**"
+  - "node_modules/argparse/**"
+  - "node_modules/lazy-val/**"
+  - "node_modules/lodash.escaperegexp/**"
+  - "node_modules/lodash.isequal/**"
+  - "node_modules/debug/**"
+  - "node_modules/ms/**"
+  - "node_modules/sax/**"
+  - "node_modules/semver/**"
+  - "node_modules/tiny-typed-emitter/**"
+  - "!PiAgentCLI/**"
   - "!dist-desktop/**"
   - "!dist/**"
   - "!src/**"
   - "!server/**"
   - "!server.ts"
+  - "!public/**"
+  - "!release/**"
+  - "!.github/**"
+  - "!.env*"
+  - "!*.bat"
+  - "!*.md"
+  - "!security_spec.md"
+  - "!firebase-*.json"
+  - "!firestore.rules"
+  - "!eslint.config.mjs"
+  - "!tsconfig*.json"
+  - "!vite.config.*"
 extraResources:
   - from: dist
     to: dist
@@ -26,6 +58,8 @@ extraResources:
     to: dist-desktop
 win:
   icon: electron/icon.ico
+  forceCodeSigning: false
+  verifyUpdateCodeSignature: false
   target:
     - target: nsis
       arch:

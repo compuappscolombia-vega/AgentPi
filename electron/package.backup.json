@@ -16,7 +16,7 @@
     "desktop:build-server": "node electron/build-server.mjs",
     "desktop:build": "npm run build && npm run desktop:build-server",
     "desktop:dev": "node electron/dev.mjs",
-    "desktop:pack:win": "npm run desktop:build && electron-builder --win",
+    "desktop:pack:win": "npm run desktop:build && node electron/build-win-exe.mjs",
     "desktop:pack:mac": "npm run desktop:build && electron-builder --mac",
     "desktop:pack:linux": "npm run desktop:build && electron-builder --linux",
     "desktop:pack": "npm run desktop:build && electron-builder"
