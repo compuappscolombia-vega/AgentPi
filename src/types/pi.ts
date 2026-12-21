@@ -173,7 +173,8 @@ export type AppThemeId =
   | 'titanium'
   | 'obsidian'
   | 'cobalt'
-  | 'emerald-glass';
+  | 'emerald-glass'
+  | 'matte-black';
 
 export type AutoLearnMode = 'aggressive' | 'selective' | 'disabled';
 
@@ -442,6 +443,11 @@ export interface WebAgentLogStep {
   detail: string;
   url?: string;
   status?: 'running' | 'done' | 'error';
+  brandId?: string;
+  brandLabel?: string;
+  brandColor?: string;
+  brandAlias?: string;
+  workflowKind?: string;
 }
 
 export interface ExportedUserProfileRecord {

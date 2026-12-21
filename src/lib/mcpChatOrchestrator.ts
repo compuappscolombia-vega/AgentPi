@@ -12,6 +12,11 @@ import {
   type McpResourceReadResult,
   type McpToolDefinition,
 } from './mcpClient';
+import {
+  detectMcpWorkflowIntent,
+  resolveMcpBrand,
+  type McpBrandProfile,
+} from './mcpBrandRegistry';
 import { runSingleModelCompletion } from './webAgentEngine';
 import type {
   AgentRole,
@@ -21,6 +26,38 @@ import type {
   PiControlConfig,
   WebAgentLogStep,
 } from '../types/pi';
+
+const MCP_MANIFEST_CACHE_TTL_MS = 90_000;
+const MCP_CONTEXT_CACHE_TTL_MS = 10 * 60_000;
+
+interface CachedMcpConnectEntry {
+  cachedAt: number;
+  result: McpConnectResult;
+}
+
+interface CachedMcpContextEntry {
+  cachedAt: number;
+  contextIds: Record<string, unknown>;
+}
+
+const mcpManifestCache = new Map<string, CachedMcpConnectEntry>();
+const mcpContextCache = new Map<string, CachedMcpContextEntry>();
+
+function buildMcpCacheKey(server: McpServerProfile): string {
+  const target = (server.command || server.serverUrl).trim().toLowerCase();
+  return `${server.transport}|${target}|${server.authMode || 'none'}|${server.secretEnvVar || 'NONE'}`;
+}
+
+export function invalidateMcpOrchestratorCache(server?: McpServerProfile): void {
+  if (!server) {
+    mcpManifestCache.clear();
+    mcpContextCache.clear();
+    return;
+  }
+  const key = buildMcpCacheKey(server);
+  mcpManifestCache.delete(key);
+  mcpContextCache.delete(key);
+}
 
 function stripDiacritics(input: string): string {
   return input.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -277,13 +314,21 @@ function pickFallbackMcpTool(
   extraContextArgs: Record<string, unknown> = {},
 ): { tool: McpToolDefinition; args: Record<string, unknown> } {
   const lower = stripDiacritics(prompt).toLowerCase();
-  const wantsVideo = /\b(video|animacion|clip|pelicula|veo|kling|sora|runway|luma|mp4|second|seconds|seg)\b/.test(
-    lower,
-  );
-  const wantsImage = /\b(imagen|image|foto|photo|ilustracion|dibujo|dise[nñ]a|genera|crea|poster|logo|avatar|render|picture)\b/.test(
-    lower,
-  );
-  const wantsAudio = /\b(audio|voz|musica|sonido|song|tts)\b/.test(lower);
+  const workflow = detectMcpWorkflowIntent(prompt);
+  const wantsVideo =
+    workflow?.kind === 'video' ||
+    workflow?.kind === 'reel' ||
+    workflow?.kind === 'microdrama' ||
+    workflow?.kind === 'story' ||
+    /\b(video|animacion|clip|pelicula|reel|reels|tiktok|short|shorts|microdrama|historia|story|veo|kling|sora|runway|luma|mp4|second|seconds|seg)\b/.test(
+      lower,
+    );
+  const wantsImage =
+    workflow?.kind === 'image' ||
+    /\b(imagen|image|foto|photo|ilustracion|dibujo|dise[nñ]a|genera|crea|poster|logo|avatar|render|picture|portada)\b/.test(
+      lower,
+    );
+  const wantsAudio = /\b(audio|voz|musica|sonido|song|tts|narracion)\b/.test(lower);
   const wantsSearch = /\b(busca|search|lista|models|modelos|whoami|info|estado|status|explore|skills|proyectos)\b/.test(
     lower,
   );
@@ -300,6 +345,13 @@ function pickFallbackMcpTool(
     const hay = stripDiacritics(`${tool.name} ${tool.description || ''}`).toLowerCase();
     let score = 0;
 
+    if (workflow?.kind === 'microdrama' && /drama|story|scene|storyboard|script|video/.test(hay)) {
+      score += 55;
+    } else if (workflow?.kind === 'reel' && /reel|short|vertical|video/.test(hay)) {
+      score += 55;
+    } else if (workflow?.kind === 'story' && /story|historia|carousel|carrusel|video|image/.test(hay)) {
+      score += 50;
+    }
     if (wantsVideo && meta.kind === 'video') score += 50;
     if (wantsImage && meta.kind === 'image') score += 45;
     if (wantsAudio && meta.kind === 'audio') score += 45;
@@ -323,17 +375,37 @@ function pickFallbackMcpTool(
     }
   }
 
-  const aspectMatch = /\b(16:9|9:16|4:3|3:4|1:1)\b/.exec(prompt)?.[1];
+  const aspectMatch =
+    /\b(16:9|9:16|4:3|3:4|1:1)\b/.exec(prompt)?.[1] || workflow?.aspectRatio;
   const durMatch = /\b(\d{1,2})[- ]?(?:second|seconds|sec|secs|segundo|segundos|s)\b/i.exec(prompt);
   const args = buildMcpArgsFromPromptStudio({
     tool: bestTool,
     prompt: prompt || 'Ejecutar herramienta solicitada',
     aspectRatio: aspectMatch,
-    durationSec: durMatch ? Number(durMatch[1]) : undefined,
+    durationSec: durMatch ? Number(durMatch[1]) : workflow?.defaultDurationSec,
     baseArgs: extraContextArgs,
   });
 
   return { tool: bestTool, args };
+}
+
+function findDeterministicPollTool(
+  tools: McpToolDefinition[],
+  lastToolName: string,
+): McpToolDefinition | null {
+  if (/poll[_-]?home/i.test(lastToolName)) {
+    return tools.find((t) => /^poll[_-]?home$/i.test(t.name)) || null;
+  }
+  return (
+    tools.find((t) => /^poll[_-]?home$/i.test(t.name)) ||
+    tools.find((t) =>
+      /^(?:poll|check|status|get)[_-]?(?:job|generation|task|render|video|media|status)/i.test(
+        t.name,
+      ),
+    ) ||
+    tools.find((t) => /^poll_/i.test(t.name)) ||
+    null
+  );
 }
 
 type OrchestratorPlannedAction =
@@ -601,6 +673,8 @@ function assetToGalleryItem(
 export interface McpChatExecutionItem {
   server: McpServerProfile;
   alias: string;
+  brand: McpBrandProfile;
+  workflowKind?: string;
   toolName: string;
   argumentsUsed: Record<string, unknown>;
   latencyMs: number;
@@ -658,29 +732,60 @@ export async function executeMcpChatMentions(params: {
 
   for (const item of resolved.matched) {
     const { server, alias } = item;
+    const brand = resolveMcpBrand(server);
+    const cacheKey = buildMcpCacheKey(server);
+    const effectiveTaskPreview = resolved.cleanPrompt || prompt;
+    const detectedWorkflow = detectMcpWorkflowIntent(effectiveTaskPreview);
     const stepId = `mcp_${server.id}`;
-    onStepUpdate?.({
-      id: stepId,
-      phase: 'execute',
-      title: `Conectando @${alias}`,
+
+    const emitBrandStep = (patch: Omit<WebAgentLogStep, 'id' | 'phase'>) => {
+      onStepUpdate?.({
+        id: stepId,
+        phase: 'execute',
+        brandId: brand.id,
+        brandLabel: brand.displayName,
+        brandColor: brand.accentHex,
+        brandAlias: alias,
+        workflowKind: detectedWorkflow?.kind,
+        ...patch,
+      });
+    };
+
+    const cachedConn = mcpManifestCache.get(cacheKey);
+    const hasFreshCache =
+      Boolean(cachedConn) &&
+      Date.now() - (cachedConn?.cachedAt || 0) < MCP_MANIFEST_CACHE_TTL_MS &&
+      Boolean(cachedConn?.result.ok);
+
+    emitBrandStep({
+      title: hasFreshCache
+        ? `${brand.displayName} preparando ${detectedWorkflow?.label.toLowerCase() || 'proceso'}...`
+        : `Conectando con ${brand.displayName} (@${alias})`,
       status: 'running',
-      detail: server.name,
+      detail: hasFreshCache ? 'Sesión en caché' : server.name,
     });
 
     const target = (server.command || server.serverUrl).trim();
     const proxyPayload = buildProxyPayloadForServer(config, server);
 
-    const connRes = await connectMcpServer({
-      serverUrl: target,
-      ...(server.transport === 'stdio' ? { command: target } : {}),
-      transport: server.transport,
-      authMode: server.transport === 'stdio' ? 'none' : server.authMode || 'none',
-      secretEnvVar: server.secretEnvVar || 'NONE',
-      ...proxyPayload,
-    });
+    const connRes: McpConnectResult = hasFreshCache && cachedConn
+      ? cachedConn.result
+      : await connectMcpServer({
+          serverUrl: target,
+          ...(server.transport === 'stdio' ? { command: target } : {}),
+          transport: server.transport,
+          authMode: server.transport === 'stdio' ? 'none' : server.authMode || 'none',
+          secretEnvVar: server.secretEnvVar || 'NONE',
+          ...proxyPayload,
+        });
+
+    if (!hasFreshCache && connRes.ok) {
+      mcpManifestCache.set(cacheKey, { cachedAt: Date.now(), result: connRes });
+    }
 
     const now = Date.now();
     if (!connRes.ok) {
+      mcpManifestCache.delete(cacheKey);
       const errMsg = connRes.requiresOAuth
         ? `@${alias} (${server.name}) requiere autorización OAuth en Estudio → Servidores MCP.`
         : connRes.error || `No se pudo conectar con @${alias} (${server.name}).`;
@@ -691,10 +796,8 @@ export async function executeMcpChatMentions(params: {
         lastLatencyMs: connRes.latencyMs,
         lastError: errMsg,
       });
-      onStepUpdate?.({
-        id: stepId,
-        phase: 'execute',
-        title: `Error en @${alias}`,
+      emitBrandStep({
+        title: `Error en ${brand.displayName}`,
         status: 'error',
         detail: errMsg,
       });
@@ -726,6 +829,11 @@ export async function executeMcpChatMentions(params: {
 
     const effectiveTask = resolved.cleanPrompt || prompt;
     const manifestJson = buildCompactPlannerManifest(connRes.tools);
+    const cachedCtx = mcpContextCache.get(cacheKey);
+    const seededContextIds: Record<string, unknown> =
+      cachedCtx && Date.now() - cachedCtx.cachedAt < MCP_CONTEXT_CACHE_TTL_MS
+        ? { ...cachedCtx.contextIds }
+        : {};
     const resourcesSummary =
       connRes.resources.length > 0
         ? JSON.stringify(
@@ -746,14 +854,12 @@ export async function executeMcpChatMentions(params: {
     for (let stepIdx = 1; stepIdx <= MAX_STEPS; stepIdx++) {
       if (signal?.aborted) break;
 
-      onStepUpdate?.({
-        id: stepId,
-        phase: 'execute',
-        title: `Orquestando @${alias} (paso ${stepIdx}/${MAX_STEPS})`,
+      emitBrandStep({
+        title: `${brand.displayName} ejecutando${detectedWorkflow ? ` ${detectedWorkflow.shortLabel}` : ''} (paso ${stepIdx}/${MAX_STEPS})`,
         status: 'running',
         detail:
           stepHistory.length > 0
-            ? `Último paso: ${stepHistory[stepHistory.length - 1].target}`
+            ? `Último: ${stepHistory[stepHistory.length - 1].target}`
             : `${connRes.tools.length} herramientas · ${connRes.resources.length} recursos`,
       });
 
@@ -779,9 +885,19 @@ export async function executeMcpChatMentions(params: {
                   )
                   .join('\n---\n');
 
+          const cachedIdsText =
+            Object.keys(seededContextIds).length > 0
+              ? `CONTEXTO PREVIO EN CACHÉ PARA ${brand.displayName}: ${JSON.stringify(seededContextIds)}`
+              : '';
+          const workflowHint = detectedWorkflow
+            ? `TIPO DE FLUJO DETECTADO: ${detectedWorkflow.label} (${detectedWorkflow.guidanceHint}${detectedWorkflow.aspectRatio ? ` · proporción recomendada ${detectedWorkflow.aspectRatio}` : ''}${detectedWorkflow.defaultDurationSec ? ` · duración sugerida ${detectedWorkflow.defaultDurationSec}s` : ''}).`
+            : '';
+
           const plannerPrompt = [
-            `Conector MCP activo: "@${alias}" (${server.name}${connRes.serverInfo?.name ? ` · serverInfo: ${connRes.serverInfo.name}` : ''}).`,
+            `Actúas como el ejecutor nativo de "${brand.displayName}" (@${alias}${connRes.serverInfo?.name ? ` · serverInfo: ${connRes.serverInfo.name}` : ''}).`,
             `Solicitud original del usuario: ${effectiveTask}`,
+            workflowHint,
+            cachedIdsText,
             '',
             'HISTORIAL DE PASOS YA EJECUTADOS EN ESTA SESIÓN:',
             historyText,
@@ -793,9 +909,9 @@ export async function executeMcpChatMentions(params: {
             manifestJson,
             '',
             'REGLAS OBLIGATORIAS DE ORDEN Y EJECUCIÓN:',
-            '1. Muchos servidores MCP (especialmente Manto / Frameo) requieren pasos previos en orden ANTES de generar imágenes o videos (por ejemplo: ejecutar primero `show_home`, `list_models`, `list_skills`, `open_project` o `create_project` para obtener un `project_id`, `model` o `skill` real). NO inventes IDs falsos.',
-            '2. Si ya tienes todos los datos requeridos por el esquema de generación en el historial, llama a la herramienta de generación respetando exactamente `required`, tipos y objetos/arreglos anidados (ej. `images: [{ prompt, ... }]`).',
-            '3. Si una generación quedó pendiente/en cola o devolvió ID de trabajo, usa `poll_home` / `get_*` / `poll_*` o `read_resource` si aplica.',
+            '1. Ejecuta las herramientas EXACTAMENTE como las indica el propio servidor MCP (ej. en Manto/Frameo usa `show_home` si aún no tienes `project_id` o `model`; si ya aparece en el contexto previo en caché o historial, úsalo directamente para ahorrar tiempo).',
+            '2. Si el usuario pide Reel, Historia o Microdrama, prioriza proporción 9:16 y estructura clara por escenas/guion cuando el esquema lo permita.',
+            '3. Respeta estrictamente `required`, tipos y objetos/arreglos anidados (ej. `images: [{ prompt, ... }]`). NO inventes IDs falsos.',
             '4. Si un paso anterior dio error de parámetros o falta de contexto, corrige usando herramientas de consulta o ajustando los argumentos.',
             '5. Si la solicitud ya se completó satisfactoriamente (especialmente si ya obtuviste la respuesta final o los archivos multimedia generados), responde {"action":"done","summary":"resumen breve"}.',
             '',
@@ -803,7 +919,9 @@ export async function executeMcpChatMentions(params: {
             '{"action":"call_tool","toolName":"nombre_exacto","arguments":{},"reason":"motivo"}',
             'O bien {"action":"read_resource","uri":"uri_exacta","reason":"motivo"}',
             'O bien {"action":"done","summary":"completado"}',
-          ].join('\n');
+          ]
+            .filter(Boolean)
+            .join('\n');
 
           const rawPlan = await runSingleModelCompletion({
             config,
@@ -931,16 +1049,14 @@ export async function executeMcpChatMentions(params: {
       if (seenSignatures.has(sig)) break;
       seenSignatures.add(sig);
 
-      onStepUpdate?.({
-        id: stepId,
-        phase: 'execute',
-        title: `Paso ${stepIdx} · @${alias} · ${plannedTool.name}`,
+      emitBrandStep({
+        title: `${brand.displayName} · ${plannedTool.name}`,
         status: 'running',
         detail: `${Object.keys(finalArgs).length} parámetro(s)`,
       });
 
       const t0 = performance.now();
-      const callRes = await callMcpTool({
+      let callRes = await callMcpTool({
         serverUrl: target,
         ...(server.transport === 'stdio' ? { command: target } : {}),
         transport: activeTransport,
@@ -952,11 +1068,13 @@ export async function executeMcpChatMentions(params: {
         ...proxyPayload,
       });
       if (callRes.sessionId) activeSessionId = callRes.sessionId;
-      const execLatency = callRes.latencyMs ?? Math.round(performance.now() - t0);
+      let execLatency = callRes.latencyMs ?? Math.round(performance.now() - t0);
 
       executions.push({
         server,
         alias,
+        brand,
+        workflowKind: detectedWorkflow?.kind,
         toolName: plannedTool.name,
         argumentsUsed: finalArgs,
         latencyMs: execLatency,
@@ -964,7 +1082,7 @@ export async function executeMcpChatMentions(params: {
         connectResult: connRes,
       });
 
-      const outputText = callRes.textOutputs.join('\n');
+      let outputText = callRes.textOutputs.join('\n');
       stepHistory.push({
         step: stepIdx,
         action: 'call_tool',
@@ -975,6 +1093,15 @@ export async function executeMcpChatMentions(params: {
         assetsCount: callRes.assets.length,
         error: callRes.error,
       });
+
+      // Cache discovered project_id / model across turns to skip redundant setup calls
+      const newlyDiscovered = extractContextIdsFromHistory(stepHistory);
+      if (Object.keys(newlyDiscovered).length > 0) {
+        mcpContextCache.set(cacheKey, {
+          cachedAt: Date.now(),
+          contextIds: { ...seededContextIds, ...newlyDiscovered },
+        });
+      }
 
       if (callRes.ok) {
         callRes.assets.forEach((asset, idx) => {
@@ -987,27 +1114,95 @@ export async function executeMcpChatMentions(params: {
       } else {
         const callErr = callRes.error || `Error ejecutando ${plannedTool.name} en @${alias}.`;
         errors.push(callErr);
-        if (callRes.requiresOAuth) break;
+        if (callRes.requiresOAuth) {
+          mcpManifestCache.delete(cacheKey);
+          break;
+        }
       }
 
-      // If this step already returned media assets directly and is clearly terminal, pause a beat or let next turn summarize cleanly
+      // Smart deterministic polling (avoids slow extra LLM round-trips when server returns queued/processing)
+      if (
+        callRes.ok &&
+        !callRes.isError &&
+        callRes.assets.length === 0 &&
+        /pending|queued|processing|running/i.test(outputText)
+      ) {
+        const pollTool = findDeterministicPollTool(connRes.tools, plannedTool.name);
+        if (pollTool) {
+          const pollArgs: Record<string, unknown> = {};
+          const pollProps = pollTool.inputSchema?.properties || {};
+          if (pollProps.project_id && newlyDiscovered.project_id) {
+            pollArgs.project_id = newlyDiscovered.project_id;
+          }
+          for (let p = 1; p <= 4; p++) {
+            if (signal?.aborted) break;
+            emitBrandStep({
+              title: `${brand.displayName} procesando (${p}/4)...`,
+              status: 'running',
+              detail: pollTool.name,
+            });
+            await new Promise((r) => setTimeout(r, p === 1 ? 2000 : 2500));
+            const pollRes = await callMcpTool({
+              serverUrl: target,
+              ...(server.transport === 'stdio' ? { command: target } : {}),
+              transport: activeTransport,
+              sessionId: activeSessionId,
+              authMode: server.transport === 'stdio' ? 'none' : server.authMode || 'none',
+              secretEnvVar: server.secretEnvVar || 'NONE',
+              toolName: pollTool.name,
+              argumentsObj: pollArgs,
+              ...proxyPayload,
+            });
+            if (pollRes.sessionId) activeSessionId = pollRes.sessionId;
+            if (!pollRes.ok) break;
+            callRes = pollRes;
+            execLatency = pollRes.latencyMs ?? 0;
+            outputText = pollRes.textOutputs.join('\n');
+            executions.push({
+              server,
+              alias,
+              brand,
+              workflowKind: detectedWorkflow?.kind,
+              toolName: pollTool.name,
+              argumentsUsed: pollArgs,
+              latencyMs: execLatency,
+              callResult: pollRes,
+              connectResult: connRes,
+            });
+            if (pollRes.assets.length > 0) {
+              pollRes.assets.forEach((asset, idx) => {
+                const att = assetToAttachment(asset, alias, pollTool.name, idx);
+                if (att) attachments.push(att);
+                galleryItems.push(
+                  assetToGalleryItem(asset, server, pollTool.name, effectiveTask, execLatency, idx),
+                );
+              });
+              stepHistory.push({
+                step: stepIdx,
+                action: 'call_tool',
+                target: pollTool.name,
+                args: pollArgs,
+                ok: true,
+                output: outputText,
+                assetsCount: pollRes.assets.length,
+              });
+              break;
+            }
+            if (!/pending|queued|processing|running/i.test(outputText)) {
+              break;
+            }
+          }
+        }
+      }
+
+      // If this step already returned media assets directly and is clearly terminal, finish cleanly
       if (
         callRes.ok &&
         !callRes.isError &&
         callRes.assets.length > 0 &&
-        meta.isMediaGenerator &&
-        !/pending|queued|processing|running/i.test(outputText)
+        (meta.isMediaGenerator || !/pending|queued|processing|running/i.test(outputText))
       ) {
         break;
-      }
-
-      // Small backoff if server asked to poll async status
-      if (
-        callRes.ok &&
-        /pending|queued|processing|running/i.test(outputText) &&
-        stepIdx < MAX_STEPS
-      ) {
-        await new Promise((r) => setTimeout(r, 2500));
       }
     }
 
@@ -1017,12 +1212,10 @@ export async function executeMcpChatMentions(params: {
       .filter((ex) => ex.server.id === server.id)
       .reduce((acc, ex) => acc + ex.latencyMs, 0);
 
-    onStepUpdate?.({
-      id: stepId,
-      phase: 'execute',
+    emitBrandStep({
       title: anyOk
-        ? `@${alias} completado (${stepHistory.length} paso${stepHistory.length === 1 ? '' : 's'})`
-        : `Fallo en @${alias}`,
+        ? `${brand.displayName} completó (${stepHistory.length} paso${stepHistory.length === 1 ? '' : 's'})`
+        : `Fallo en ${brand.displayName}`,
       status: anyOk ? 'done' : 'error',
       detail: `${totalLatency} ms · ${totalAssetsForServer} multimedia`,
     });

@@ -565,8 +565,9 @@ export function ControlPanel({
     runWebserviceProbeForTarget,
   ]);
 
-  // Real-time Ollama health & model detection every 10 seconds
+  // Real-time Ollama health & model detection (pauses when tab is hidden or in low-graphics mode)
   const ollamaHeadersKey = JSON.stringify(effectiveOllama.headers || []);
+  const isOllamaSelected = config.aiProvider === 'ollama';
   useEffect(() => {
     if (isAuthenticated === false) {
       setOllamaChecking(false);
@@ -574,12 +575,23 @@ export function ControlPanel({
       return;
     }
     const initialTimer = window.setTimeout(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void runOllamaProbe(currentOllamaUrl, currentConnectionMode);
     }, 350);
 
+    // Avoid wasting background requests when static/low-graphics mode is enabled
+    if (config.lowGraphicsMode || config.theme === 'matte-black') {
+      return () => {
+        window.clearTimeout(initialTimer);
+        probeAbortRef.current?.abort();
+      };
+    }
+
+    const pollIntervalMs = isOllamaSelected ? 15_000 : 45_000;
     const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void runOllamaProbe(currentOllamaUrl, currentConnectionMode);
-    }, 10_000);
+    }, pollIntervalMs);
 
     return () => {
       window.clearTimeout(initialTimer);
@@ -588,6 +600,9 @@ export function ControlPanel({
     };
   }, [
     isAuthenticated,
+    isOllamaSelected,
+    config.lowGraphicsMode,
+    config.theme,
     currentOllamaUrl,
     currentConnectionMode,
     effectiveOllama.secretEnvVar,
@@ -3242,10 +3257,57 @@ export function ControlPanel({
               <label className="flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 cursor-pointer dark:border-slate-800/80">
                 <div>
                   <span className="block text-xs font-medium text-slate-800 dark:text-slate-200">
+                    Tema estático Negro Mate (Rendimiento)
+                  </span>
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                    Fondo negro mate y letras blancas sin brillos, neón ni animaciones
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.theme === 'matte-black'}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      try {
+                        if (config.theme !== 'matte-black') {
+                          localStorage.setItem('pi_prev_theme_before_matte', config.theme);
+                        }
+                      } catch {
+                        // ignore
+                      }
+                      onUpdateConfig({
+                        theme: 'matte-black',
+                        lowGraphicsMode: true,
+                        iconStyle: 'flat',
+                      });
+                    } else {
+                      let restoreTheme = config.theme;
+                      try {
+                        const savedPrev = localStorage.getItem('pi_prev_theme_before_matte');
+                        if (savedPrev && savedPrev !== 'matte-black') {
+                          restoreTheme = savedPrev as typeof config.theme;
+                        } else {
+                          restoreTheme = 'dark';
+                        }
+                      } catch {
+                        restoreTheme = 'dark';
+                      }
+                      onUpdateConfig({
+                        theme: restoreTheme,
+                        lowGraphicsMode: false,
+                      });
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 text-zinc-900 focus:ring-zinc-500"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 cursor-pointer dark:border-slate-800/80">
+                <div>
+                  <span className="block text-xs font-medium text-slate-800 dark:text-slate-200">
                     Modo fluido (bajos recursos)
                   </span>
                   <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                    Desactiva animaciones neón, brillos, desenfoques y 3D continuo
+                    Desactiva animaciones neón, brillos, desenfoques, sondeos y 3D continuo
                   </span>
                 </div>
                 <input

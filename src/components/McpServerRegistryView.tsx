@@ -36,6 +36,7 @@ import {
   type McpToolDefinition,
 } from '../lib/mcpClient';
 import { buildMcpMentionAlias } from '../lib/mcpChatOrchestrator';
+import { McpBrandBadge } from './McpBrandBadge';
 import { MEDIA_SECRET_SUGGESTIONS } from '../lib/mediaStudioEngine';
 import type {
   McpServerProfile,
@@ -426,13 +427,16 @@ export function McpServerRegistryView({
     }
   }, [batchChecking, onBatchUpdateServers, onRequireAuth, onUpdateServer, probeServerOnce, savedServers]);
 
-  // Real-Time Live Latency Monitor (every 8s when toggled ON)
+  // Real-Time Live Latency Monitor (every 8s when toggled ON, pauses when tab is hidden)
   useEffect(() => {
     if (!liveMonitorEnabled || savedServers.length === 0 || isAuthenticated === false) {
       return;
     }
-    void handleCheckAllServers();
+    if (typeof document === 'undefined' || !document.hidden) {
+      void handleCheckAllServers();
+    }
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void handleCheckAllServers();
     }, 8000);
     return () => window.clearInterval(timer);
@@ -1712,6 +1716,7 @@ export function McpServerRegistryView({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        <McpBrandBadge server={srv} size="sm" />
                         <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {srv.name}
                         </p>

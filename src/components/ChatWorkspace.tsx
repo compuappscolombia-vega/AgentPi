@@ -36,6 +36,7 @@ import {
   extractAtMentionQueryAtCursor,
   getMcpMentionCandidates,
 } from '../lib/mcpChatOrchestrator';
+import { McpBrandBadge } from './McpBrandBadge';
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   parseAttachmentFile,
@@ -1334,40 +1335,67 @@ export function ChatWorkspace({
         )}
       </div>
 
-      {/* Autonomous Web Research & Integration Step Strip */}
+      {/* Autonomous Web Research & Branded MCP Executor Step Strip */}
       {webSteps && webSteps.length > 0 && (
         <div className="border-t border-cyan-200/80 bg-cyan-50/75 px-4 py-2 text-xs text-slate-800 dark:border-cyan-900/50 dark:bg-cyan-950/30 dark:text-cyan-100">
           <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
-            <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {webSteps.map((step) => (
-                <span
-                  key={step.id}
-                  className={`inline-flex items-center gap-1.5 text-[11px] ${
-                    step.status === 'error'
-                      ? 'font-medium text-rose-600 dark:text-rose-400'
-                      : step.status === 'done'
-                        ? 'text-emerald-700 dark:text-emerald-300'
-                        : 'font-medium text-blue-700 dark:text-cyan-300'
-                  }`}
-                >
+            {!webSteps.some((s) => s.brandId) && (
+              <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
+            )}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              {webSteps.map((step) =>
+                step.brandId ? (
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
+                    key={step.id}
+                    className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
                       step.status === 'error'
-                        ? 'bg-rose-500'
+                        ? 'border-rose-300 bg-rose-50/90 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300'
                         : step.status === 'done'
-                          ? 'bg-emerald-500'
-                          : 'bg-cyan-500 animate-pulse'
+                          ? 'border-emerald-300 bg-emerald-50/90 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+                          : 'border-slate-200 bg-white/90 text-slate-800 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-100'
                     }`}
-                  />
-                  <span>{step.title}</span>
-                  {step.detail && (
-                    <span className="font-mono text-[10px] opacity-80 truncate max-w-[180px]">
-                      ({step.detail})
-                    </span>
-                  )}
-                </span>
-              ))}
+                  >
+                    <McpBrandBadge
+                      brandId={step.brandId}
+                      label={step.brandLabel}
+                      size="xs"
+                    />
+                    <span>{step.title}</span>
+                    {step.detail && (
+                      <span className="font-mono text-[10px] opacity-75 truncate max-w-[180px]">
+                        ({step.detail})
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span
+                    key={step.id}
+                    className={`inline-flex items-center gap-1.5 text-[11px] ${
+                      step.status === 'error'
+                        ? 'font-medium text-rose-600 dark:text-rose-400'
+                        : step.status === 'done'
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : 'font-medium text-blue-700 dark:text-cyan-300'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        step.status === 'error'
+                          ? 'bg-rose-500'
+                          : step.status === 'done'
+                            ? 'bg-emerald-500'
+                            : 'bg-cyan-500 animate-pulse'
+                      }`}
+                    />
+                    <span>{step.title}</span>
+                    {step.detail && (
+                      <span className="font-mono text-[10px] opacity-80 truncate max-w-[180px]">
+                        ({step.detail})
+                      </span>
+                    )}
+                  </span>
+                ),
+              )}
             </div>
           </div>
         </div>
@@ -1548,8 +1576,15 @@ export function ChatWorkspace({
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2">
+                          <McpBrandBadge server={cand.server} size="sm" />
+                          <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-300 shrink-0">
+                            @{cand.alias}
+                          </span>
+                          <span className="truncate text-slate-600 dark:text-slate-300">
+                            {cand.server.name}
+                          </span>
                           <span
-                            className={`h-2 w-2 rounded-full shrink-0 ${
+                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${
                               isOnline
                                 ? 'bg-emerald-500'
                                 : cand.server.lastStatus === 'inactive'
@@ -1557,12 +1592,6 @@ export function ChatWorkspace({
                                   : 'bg-slate-400'
                             }`}
                           />
-                          <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-300 shrink-0">
-                            @{cand.alias}
-                          </span>
-                          <span className="truncate text-slate-600 dark:text-slate-300">
-                            {cand.server.name}
-                          </span>
                         </div>
                         <span className="shrink-0 font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
                           {typeof cand.server.lastLatencyMs === 'number'

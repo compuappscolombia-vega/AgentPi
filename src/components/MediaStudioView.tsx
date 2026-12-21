@@ -60,6 +60,11 @@ import {
   buildMcpMentionAlias,
   executeMcpChatMentions,
 } from '../lib/mcpChatOrchestrator';
+import {
+  MCP_CREATIVE_WORKFLOWS,
+  resolveMcpBrand,
+} from '../lib/mcpBrandRegistry';
+import { McpBrandBadge } from './McpBrandBadge';
 import { McpServerRegistryView } from './McpServerRegistryView';
 import {
   GRADIO_SPACE_PRESETS,
@@ -5079,8 +5084,60 @@ export function MediaStudioView({
               )}
             </div>
 
-            {/* Right Column: Prompt-First Graphical MCP Studio + Result Viewer */}
+            {/* Right Column: Branded Native MCP Executor Studio + Result Viewer */}
             <div className="pi-neon-card rounded-xl p-5 lg:col-span-7 space-y-4">
+              {mcpConnectResult?.ok && (() => {
+                const activeBrandServer = {
+                  name: mcpConnectResult.serverInfo?.name || mcpServerUrl.trim() || 'MCP',
+                  serverUrl: mcpServerUrl.trim(),
+                  lastServerInfo: mcpConnectResult.serverInfo?.name,
+                };
+                const activeBrand = resolveMcpBrand(activeBrandServer);
+                const activeAlias = buildMcpMentionAlias(activeBrandServer);
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-900/70">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <McpBrandBadge server={activeBrandServer} size="md" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {activeBrand.displayName} · Ejecutor nativo
+                            </span>
+                            <span className="font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                              @{activeAlias}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                            {activeBrand.executorTagline}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mr-1">
+                        Flujos rápidos:
+                      </span>
+                      {MCP_CREATIVE_WORKFLOWS.map((wf) => (
+                        <button
+                          key={wf.kind}
+                          type="button"
+                          onClick={() => {
+                            if (wf.aspectRatio) setAspectRatio(wf.aspectRatio);
+                            if (wf.defaultDurationSec) setDurationSec(wf.defaultDurationSec);
+                            if (!prompt.trim()) setPrompt(wf.samplePrompt);
+                            setMcpShowTechPanel(false);
+                          }}
+                          title={wf.guidanceHint}
+                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-cyan-500 dark:hover:text-cyan-300"
+                        >
+                          {wf.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
                 <div className="flex items-center gap-2 min-w-0">
                   {selectedMcpEndpointMeta ? (
@@ -5598,19 +5655,55 @@ export function MediaStudioView({
                   </label>
 
                   {mcpOrchestratingStatus && (
-                    <div className="rounded-lg border border-cyan-500/40 bg-cyan-50/60 px-3 py-2 text-[11px] font-medium text-cyan-900 dark:bg-cyan-950/35 dark:text-cyan-200">
-                      {mcpOrchestratingStatus}
+                    <div className="flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-50/60 px-3 py-2 text-[11px] font-medium text-cyan-900 dark:bg-cyan-950/35 dark:text-cyan-200">
+                      <McpBrandBadge
+                        server={{
+                          name: mcpConnectResult?.serverInfo?.name || mcpServerUrl.trim() || 'MCP',
+                          serverUrl: mcpServerUrl.trim(),
+                          lastServerInfo: mcpConnectResult?.serverInfo?.name,
+                        }}
+                        size="xs"
+                      />
+                      <span className="min-w-0 truncate">{mcpOrchestratingStatus}</span>
                     </div>
                   )}
 
                   <div className="flex flex-col sm:flex-row gap-2">
+                    {(mcpConnectResult?.tools.length || 0) > 2 && selectedMcpEndpointMeta.supportsPrompt && (
+                      <button
+                        type="button"
+                        disabled={mcpCalling || !prompt.trim()}
+                        onClick={() => void handleRunMcpMultiStepOrchestrator()}
+                        title="El propio servidor MCP elige y encadena sus herramientas automáticamente (show_home, proyectos, modelos, generación y seguimiento)"
+                        className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap"
+                      >
+                        {mcpOrchestratingStatus ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Wand2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          Ejecutar automáticamente con @
+                          {buildMcpMentionAlias({
+                            name: mcpConnectResult?.serverInfo?.name || mcpServerUrl.trim() || 'MCP',
+                            serverUrl: mcpServerUrl.trim(),
+                            lastServerInfo: mcpConnectResult?.serverInfo?.name,
+                          })}
+                        </span>
+                      </button>
+                    )}
+
                     <button
                       type="submit"
                       disabled={
                         mcpCalling ||
                         (selectedMcpEndpointMeta.supportsPrompt && !prompt.trim())
                       }
-                      className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500"
+                      className={`${
+                        (mcpConnectResult?.tools.length || 0) > 2 && selectedMcpEndpointMeta.supportsPrompt
+                          ? 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap'
+                          : 'flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45 dark:bg-blue-600 dark:hover:bg-blue-500'
+                      }`}
                     >
                       {mcpCalling && !mcpOrchestratingStatus ? (
                         <>
@@ -5622,29 +5715,12 @@ export function MediaStudioView({
                           <Sparkles className="h-3.5 w-3.5" />
                           <span>
                             {selectedMcpEndpointMeta.isMediaGenerator
-                              ? `Generar ${selectedMcpEndpointMeta.badgeLabel} con MCP`
+                              ? `Solo ${selectedMcpEndpointMeta.badgeLabel}`
                               : `Enviar a ${selectedMcpEndpointMeta.displayTitle}`}
                           </span>
                         </>
                       )}
                     </button>
-
-                    {(mcpConnectResult?.tools.length || 0) > 2 && selectedMcpEndpointMeta.supportsPrompt && (
-                      <button
-                        type="button"
-                        disabled={mcpCalling || !prompt.trim()}
-                        onClick={() => void handleRunMcpMultiStepOrchestrator()}
-                        title="Ejecuta automáticamente pasos previos (show_home, proyectos, modelos) en orden antes de generar"
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-50/80 px-3.5 py-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-45 dark:border-cyan-400/40 dark:bg-cyan-950/40 dark:text-cyan-200 dark:hover:bg-cyan-900/50 whitespace-nowrap"
-                      >
-                        {mcpOrchestratingStatus ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Wand2 className="h-3.5 w-3.5" />
-                        )}
-                        <span>Orquestar Flujo @MCP</span>
-                      </button>
-                    )}
                   </div>
                 </form>
                 )

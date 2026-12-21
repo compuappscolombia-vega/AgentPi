@@ -1238,15 +1238,25 @@ pre[class*="rounded-"].bg-slate-100 {
 }
 
 /* ============================================================================
-   Modo Fluido / Bajos Recursos: desactiva animaciones, neón, sombras y blur
+   Modo Fluido / Bajos Recursos: detiene incluso la animación en :root (html),
+   neón, sombras, blur, filtros SVG y giros 3D continuos.
    ============================================================================ */
+html[data-low-graphics="true"],
 html[data-low-graphics="true"] *,
 html[data-low-graphics="true"] *::before,
 html[data-low-graphics="true"] *::after {
   animation: none !important;
-  transition-duration: 0.01ms !important;
+  animation-name: none !important;
+  transition: none !important;
+  transition-duration: 0ms !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  will-change: auto !important;
+}
+
+html[data-low-graphics="true"] svg,
+html[data-low-graphics="true"] svg * {
+  filter: none !important;
 }
 
 html[data-low-graphics="true"] .pi-app-shell,
@@ -1279,6 +1289,204 @@ html[data-low-graphics="true"] select:not([disabled]):hover {
   transform: none !important;
   box-shadow: none !important;
   background-image: none !important;
+}
+
+/* ============================================================================
+   Tema Estático Negro Mate y Letras Blancas (Máximo Rendimiento)
+   - Sin botones fluorescentes, sin gradientes neón, sin sombras ni brillos.
+   - Sin animaciones CSS (ni siquiera --pi-neon-angle en :root).
+   ============================================================================ */
+html[data-theme="matte-black"] {
+  --color-slate-50: #111113;
+  --color-slate-100: #161619;
+  --color-slate-200: #2b2b30;
+  --color-slate-300: #3d3d44;
+  --color-slate-400: #a1a1aa;
+  --color-slate-500: #b4b4bd;
+  --color-slate-600: #d4d4d8;
+  --color-slate-700: #e4e4e7;
+  --color-slate-800: #27272a;
+  --color-slate-900: #141416;
+  --color-slate-950: #0c0c0e;
+  --pi-surface-bg: #0c0c0e;
+  --pi-card-bg: #141416;
+  --pi-subtle-bg: #1a1a1d;
+  --pi-field-bg: #111113;
+  --pi-active-tint: #232327;
+  --pi-canvas-grad: none;
+  --pi-card-grad: none;
+  --pi-neon-1: #ffffff;
+  --pi-neon-2: #d4d4d8;
+  --pi-neon-3: #a1a1aa;
+  --pi-neon-glow-1: transparent;
+  --pi-neon-glow-2: transparent;
+  --pi-neon-grad: none;
+  --pi-hover-neon-grad: none;
+  --pi-hover-neon-text: #ffffff;
+  --pi-hover-neon-glow: none;
+  --pi-hairline-edge: #2c2c31;
+  --pi-hairline-inner: transparent;
+  --pi-btn-bg: #26262a;
+  --pi-btn-hover: #323237;
+  --pi-btn-text: #ffffff;
+  --pi-btn-border: #3f3f46;
+  --pi-btn-shadow: none;
+  --pi-btn-sec-bg: #1a1a1d;
+  --pi-btn-sec-hover: #26262a;
+  --pi-btn-sec-text: #ffffff;
+  --pi-btn-sec-border: #323237;
+  animation: none !important;
+  color-scheme: dark;
+  background-color: #0c0c0e !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="matte-black"],
+html[data-theme="matte-black"] *,
+html[data-theme="matte-black"] *::before,
+html[data-theme="matte-black"] *::after {
+  animation: none !important;
+  animation-name: none !important;
+  transition: none !important;
+  transition-duration: 0ms !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  will-change: auto !important;
+}
+
+html[data-theme="matte-black"] svg,
+html[data-theme="matte-black"] svg * {
+  filter: none !important;
+}
+
+html[data-theme="matte-black"] body,
+html[data-theme="matte-black"] #root {
+  background-color: #0c0c0e !important;
+  background-image: none !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="matte-black"] .pi-app-shell,
+html[data-theme="matte-black"] .pi-neon-surface {
+  background-color: #0c0c0e !important;
+  background-image: none !important;
+  border-color: #26262a !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="matte-black"] .pi-neon-card {
+  background-color: #141416 !important;
+  background-image: none !important;
+  border: 1px solid #2a2a2f !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="matte-black"] .pi-neon-subtle,
+html[data-theme="matte-black"] .pi-neon-footer {
+  background-color: #18181b !important;
+  background-image: none !important;
+  border-color: #2a2a2f !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="matte-black"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+html[data-theme="matte-black"] select,
+html[data-theme="matte-black"] textarea {
+  background-color: #101012 !important;
+  background-image: none !important;
+  border: 1px solid #303036 !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="matte-black"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
+html[data-theme="matte-black"] select:focus,
+html[data-theme="matte-black"] textarea:focus {
+  border-color: #71717a !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="matte-black"] input::placeholder,
+html[data-theme="matte-black"] textarea::placeholder {
+  color: #8b8b94 !important;
+}
+
+html[data-theme="matte-black"] :is(
+  button:not(:disabled),
+  select:not(:disabled),
+  [role="combobox"]:not([aria-disabled="true"]),
+  [aria-haspopup="listbox"]:not(:disabled),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"])
+):hover {
+  background-image: none !important;
+  background-color: #26262b !important;
+  color: #ffffff !important;
+  border-color: #46464e !important;
+  box-shadow: none !important;
+  transform: none !important;
+  animation: none !important;
+}
+
+html[data-theme="matte-black"] :is(
+  button:not(:disabled),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"])
+):hover :where(span, p, strong, small, svg) {
+  color: #ffffff !important;
+}
+
+html[data-theme="matte-black"] .pi-footer-version,
+html[data-theme="matte-black"] .pi-footer-brand {
+  color: #ffffff !important;
+  background-image: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  filter: none !important;
+  text-shadow: none !important;
+}
+
+html[data-theme="matte-black"] :where(div, section, article, ul, button, a, label)[class*="rounded-"]:is(
+  [class*="border-slate-"],
+  [class*="border-gray-"],
+  [class*="border-zinc-"],
+  [class*="border-neutral-"]
+) {
+  background-image: none !important;
+  border-color: #2c2c31 !important;
+}
+
+html[data-theme="matte-black"] :where(h1, h2, h3, h4, p, span, label, li, a, strong, code):not(.text-rose-400):not(.text-rose-500):not(.text-rose-600):not(.text-red-400):not(.text-red-500):not(.text-red-600):not(.text-emerald-400):not(.text-emerald-500):not(.text-amber-400):not(.text-amber-500) {
+  color: #f4f4f5;
+}
+
+html[data-theme="matte-black"] .dark\:text-slate-400,
+html[data-theme="matte-black"] .text-slate-400,
+html[data-theme="matte-black"] .text-slate-500 {
+  color: #b4b4bd !important;
+}
+
+html[data-theme="matte-black"] pre[class*="rounded-"] {
+  background-color: #0e0e10 !important;
+  border-color: #2c2c31 !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="matte-black"] select option {
+  background-color: #141416 !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="matte-black"] .pi-gear-3d-wrap,
+html[data-theme="matte-black"] .pi-gear-3d-active,
+html[data-low-graphics="true"] .pi-gear-3d-wrap,
+html[data-low-graphics="true"] .pi-gear-3d-active {
+  animation: none !important;
+  filter: none !important;
+  transform: none !important;
+  will-change: auto !important;
 }
 
 /* ============================================================================

@@ -6119,16 +6119,19 @@ async function startServer() {
       } catch {
         // ignore
       }
-      if (!child.killed) {
+      if (child.exitCode === null && child.signalCode === null) {
         try {
           child.kill('SIGTERM');
-          setTimeout(() => {
+          const killTimer = setTimeout(() => {
             try {
-              if (!child.killed) child.kill('SIGKILL');
+              if (child.exitCode === null && child.signalCode === null) {
+                child.kill('SIGKILL');
+              }
             } catch {
               // ignore
             }
           }, 300);
+          killTimer.unref?.();
         } catch {
           // ignore
         }

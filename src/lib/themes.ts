@@ -129,6 +129,15 @@ export const APP_THEMES: AppThemeMeta[] = [
     isDark: false,
     swatches: ['#cce1d6', '#ddece4', '#047857', '#0891b2'],
   },
+  {
+    id: 'matte-black',
+    name: 'Negro Mate (Estático)',
+    shortName: 'Negro Mate',
+    comfortNote: 'Negro mate estático con letras blancas. Sin brillos, neón ni animaciones para máximo rendimiento.',
+    buttonStyleLabel: 'Mate Estático',
+    isDark: true,
+    swatches: ['#0c0c0e', '#161619', '#f5f5f7', '#a1a1aa'],
+  },
 ];
 
 const VALID_THEME_IDS = new Set<AppThemeId>([
@@ -145,6 +154,7 @@ const VALID_THEME_IDS = new Set<AppThemeId>([
   'obsidian',
   'cobalt',
   'emerald-glass',
+  'matte-black',
 ]);
 
 export function isValidAppTheme(value: unknown): value is AppThemeId {

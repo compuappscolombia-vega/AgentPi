@@ -325,6 +325,7 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
 
     let phase = 0;
     const interval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       phase += isSpeaking ? 0.45 : 0.35;
       const energy = interimTranscript ? 0.85 : isSpeaking ? 0.78 : 0.52;
       const next = Array.from({ length: BAR_COUNT }, (_, idx) => {
