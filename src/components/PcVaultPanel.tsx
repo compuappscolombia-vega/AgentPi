@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { PIAGENT_VERSION } from '../lib/appVersion';
 import {
   KNOWN_VAULT_SECRETS,
   deletePcVaultSecret,
@@ -100,6 +101,14 @@ export function PcVaultPanel({
   const [feedUrlDraft, setFeedUrlDraft] = useState('');
   const [updaterBusy, setUpdaterBusy] = useState(false);
   const [updaterError, setUpdaterError] = useState<string | null>(null);
+  const [webUpdateStatus, setWebUpdateStatus] = useState<{
+    checking: boolean;
+    message: string;
+    latestVersion?: string | null;
+    updateAvailable?: boolean;
+    downloadUrl?: string;
+    releaseUrl?: string;
+  }>({ checking: false, message: '' });
   const [importingEnv, setImportingEnv] = useState(false);
 
   const loadInfo = useCallback(async () => {
@@ -656,8 +665,8 @@ export function PcVaultPanel({
               Actualizaciones de PiAgent (PC)
             </h4>
           </div>
-          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-            v{updaterState?.currentVersion || '1.0.0'}
+          <span className="font-mono text-[10px] text-slate-600 dark:text-slate-300">
+            v{updaterState?.currentVersion || PIAGENT_VERSION}
           </span>
         </div>
 
@@ -765,11 +774,73 @@ export function PcVaultPanel({
             )}
           </div>
         ) : (
-          <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
-            Al actualizar ejecutando un nuevo <code className="font-mono">PiAgent Setup.exe</code>, con{' '}
-            <code className="font-mono">git pull &amp;&amp; npm run desktop:pack:win</code> o mediante el actualizador automático de la app de escritorio, solo se reemplaza el programa: tus chats, memorias y llaves cifradas en{' '}
-            <code className="font-mono">%APPDATA%\PiAgent</code> permanecen intactos.
-          </p>
+          <div className="space-y-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={webUpdateStatus.checking}
+                onClick={() => {
+                  setWebUpdateStatus({ checking: true, message: 'Consultando nueva versión...' });
+                  void fetch('/api/system/check-update')
+                    .then((r) => r.json())
+                    .then((data: {
+                      ok?: boolean;
+                      latestVersion?: string | null;
+                      updateAvailable?: boolean;
+                      downloadUrl?: string;
+                      releaseUrl?: string;
+                      message?: string;
+                    }) => {
+                      setWebUpdateStatus({
+                        checking: false,
+                        message: data.message || 'No se pudo consultar actualizaciones.',
+                        latestVersion: data.latestVersion,
+                        updateAvailable: data.updateAvailable,
+                        downloadUrl: data.downloadUrl,
+                        releaseUrl: data.releaseUrl,
+                      });
+                    })
+                    .catch(() => {
+                      setWebUpdateStatus({
+                        checking: false,
+                        message: 'No se pudo conectar al canal de actualizaciones.',
+                      });
+                    });
+                }}
+                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-40"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${webUpdateStatus.checking ? 'animate-spin' : ''}`}
+                />
+                <span>Buscar actualizaciones</span>
+              </button>
+
+              {webUpdateStatus.updateAvailable &&
+                (webUpdateStatus.downloadUrl || webUpdateStatus.releaseUrl) && (
+                  <a
+                    href={webUpdateStatus.downloadUrl || webUpdateStatus.releaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Descargar v{webUpdateStatus.latestVersion}</span>
+                  </a>
+                )}
+            </div>
+
+            {webUpdateStatus.message && (
+              <p className="text-[10px] text-slate-600 dark:text-slate-300">
+                {webUpdateStatus.message}
+              </p>
+            )}
+
+            <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Para actualizar tu carpeta local sin rehacer el <code className="font-mono">.exe</code>, ejecuta{' '}
+              <code className="font-mono">ACTUALIZAR-PIAGENT.bat</code>. Tus chats, memorias y llaves cifradas en{' '}
+              <code className="font-mono">%APPDATA%\PiAgent</code> permanecen intactos.
+            </p>
+          </div>
         )}
       </section>
     </div>

@@ -29,8 +29,68 @@ function repairPackageJson() {
   throw new Error('package.json esta vacio (0 bytes) o corrupto y no existe electron/package.backup.json.');
 }
 
+const checkBuildDepsOnly = args.includes('--check-build-deps');
+
+const CRITICAL_MODULE_FILES = [
+  '@jridgewell/remapping/dist/remapping.mjs',
+  '@jridgewell/remapping/dist/remapping.umd.js',
+  '@jridgewell/gen-mapping/dist/gen-mapping.mjs',
+  '@jridgewell/trace-mapping/dist/trace-mapping.mjs',
+  '@tailwindcss/node/dist/index.mjs',
+  '@tailwindcss/vite/dist/index.mjs',
+  'vite/dist/node/index.js',
+  'esbuild/lib/main.js',
+];
+
+function extractPackageEntryPaths(pkgJson) {
+  const rels = new Set();
+  const addRel = (val) => {
+    if (typeof val === 'string' && val.trim() && !val.includes('*')) {
+      rels.add(val.trim().replace(/^\.\//, ''));
+    }
+  };
+  addRel(pkgJson.main);
+  addRel(pkgJson.module);
+  const expRoot = pkgJson.exports && typeof pkgJson.exports === 'object' ? pkgJson.exports['.'] : null;
+  const walkExport = (node) => {
+    if (!node) return;
+    if (typeof node === 'string') {
+      addRel(node);
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) walkExport(item);
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const key of ['import', 'default', 'require', 'module', 'node']) {
+        if (node[key]) walkExport(node[key]);
+      }
+    }
+  };
+  walkExport(expRoot);
+  return Array.from(rels);
+}
+
+function findMissingCriticalFiles() {
+  const nmDir = path.join(rootDir, 'node_modules');
+  if (!fs.existsSync(nmDir)) return ['node_modules'];
+  const missing = [];
+  for (const rel of CRITICAL_MODULE_FILES) {
+    const full = path.join(nmDir, rel);
+    try {
+      const stat = fs.statSync(full);
+      if (!stat.isFile() || stat.size === 0) missing.push(rel);
+    } catch {
+      missing.push(rel);
+    }
+  }
+  return missing;
+}
+
 function repairCorruptModules() {
   const lockPath = path.join(rootDir, 'package-lock.json');
+  let removedAny = false;
   if (fs.existsSync(lockPath)) {
     try {
       const raw = fs.readFileSync(lockPath, 'utf8');
@@ -43,30 +103,66 @@ function repairCorruptModules() {
   }
 
   const nmDir = path.join(rootDir, 'node_modules');
-  if (!fs.existsSync(nmDir)) return;
+  if (!fs.existsSync(nmDir)) return false;
 
-  const scan = (dir) => {
+  const isCriticalScopeOrPkg = (pkgName) =>
+    pkgName.startsWith('@jridgewell/') ||
+    pkgName.startsWith('@tailwindcss/') ||
+    pkgName.startsWith('@vitejs/') ||
+    pkgName === 'vite' ||
+    pkgName === 'esbuild' ||
+    pkgName === 'tailwindcss' ||
+    pkgName === 'lightningcss' ||
+    pkgName === 'electron-builder';
+
+  const scan = (dir, scopePrefix = '') => {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!ent.isDirectory() || ent.name === '.bin') continue;
       const sub = path.join(dir, ent.name);
-      if (ent.name.startsWith('@')) {
-        scan(sub);
+      if (ent.name.startsWith('@') && !scopePrefix) {
+        scan(sub, ent.name);
         continue;
       }
+      const pkgName = scopePrefix ? `${scopePrefix}/${ent.name}` : ent.name;
       const pj = path.join(sub, 'package.json');
       if (fs.existsSync(pj)) {
         try {
           const raw = fs.readFileSync(pj, 'utf8');
           if (!raw.trim()) throw new Error('empty');
-          JSON.parse(raw);
-        } catch {
+          const parsed = JSON.parse(raw);
+          if (isCriticalScopeOrPkg(pkgName)) {
+            const entries = extractPackageEntryPaths(parsed);
+            for (const rel of entries) {
+              const target = path.join(sub, rel);
+              try {
+                const st = fs.statSync(target);
+                if (!st.isFile() || st.size === 0) {
+                  throw new Error(`missing entry ${rel}`);
+                }
+              } catch {
+                throw new Error(`missing entry ${rel}`);
+              }
+            }
+          }
+        } catch (err) {
           fs.rmSync(sub, { recursive: true, force: true });
-          console.log(`[INFO] Paquete corrupto eliminado en node_modules: ${ent.name}`);
+          removedAny = true;
+          console.log(
+            `[INFO] Paquete corrupto o incompleto eliminado en node_modules: ${pkgName} (${
+              err instanceof Error ? err.message : 'invalid'
+            })`,
+          );
         }
       }
     }
   };
   scan(nmDir);
+
+  if (removedAny && fs.existsSync(lockPath)) {
+    fs.rmSync(lockPath, { force: true });
+    console.log('[INFO] Se regenerara package-lock.json al instalar dependencias.');
+  }
+  return removedAny;
 }
 
 function validateAssetsAndBuildOutputs() {
@@ -159,7 +255,22 @@ function runElectronBuilder(extraArgs = []) {
 
 async function main() {
   repairPackageJson();
-  repairCorruptModules();
+  const removedCorrupt = repairCorruptModules();
+
+  if (checkBuildDepsOnly) {
+    const missing = findMissingCriticalFiles();
+    if (removedCorrupt || missing.length > 0) {
+      console.error(
+        `[ERROR] Dependencias de compilacion incompletas: ${
+          missing.length > 0 ? missing.join(', ') : 'paquetes reparados'
+        }`,
+      );
+      process.exit(2);
+    }
+    console.log('[OK] Dependencias criticas verificadas.');
+    return;
+  }
+
   validateAssetsAndBuildOutputs();
 
   if (preflightOnly) {

@@ -76,14 +76,49 @@ if errorlevel 1 (
     )
   )
 )
-echo [OK] Dependencias instaladas.
+if exist "electron\build-win-exe.mjs" (
+  node electron\build-win-exe.mjs --check-build-deps
+  if errorlevel 1 (
+    echo [AVISO] Se detectaron archivos faltantes en node_modules ^(p. ej. @jridgewell/remapping^).
+    echo [AVISO] Reinstalando dependencias limpias...
+    if exist "package-lock.json" del /f /q "package-lock.json" >nul 2>nul
+    call npm cache clean --force >nul 2>nul
+    if exist "node_modules" rmdir /s /q "node_modules"
+    call npm install --legacy-peer-deps
+    if errorlevel 1 (
+      echo [ERROR] Fallo la reinstalacion limpia de dependencias.
+      goto :fail
+    )
+    node electron\build-win-exe.mjs --check-build-deps
+    if errorlevel 1 (
+      echo [ERROR] Aun faltan archivos criticos en node_modules tras reinstalar.
+      goto :fail
+    )
+  )
+)
+echo [OK] Dependencias instaladas y verificadas.
 echo.
 
 echo [3/4] Compilando interfaz web, actualizando version y compilando servidor...
 call npm run desktop:build
 if errorlevel 1 (
-  echo [ERROR] Fallo la compilacion de PiAgent.
-  goto :fail
+  echo.
+  echo [AVISO] Fallo la compilacion. Reparando node_modules y reintentando una vez...
+  if exist "package-lock.json" del /f /q "package-lock.json" >nul 2>nul
+  call npm cache clean --force >nul 2>nul
+  if exist "node_modules" rmdir /s /q "node_modules"
+  call npm install --legacy-peer-deps
+  if errorlevel 1 (
+    echo [ERROR] Fallo la reparacion de dependencias.
+    goto :fail
+  )
+  set "PIAGENT_SKIP_VERSION_BUMP=1"
+  call npm run desktop:build
+  set "PIAGENT_SKIP_VERSION_BUMP="
+  if errorlevel 1 (
+    echo [ERROR] Fallo la compilacion de PiAgent.
+    goto :fail
+  )
 )
 set "PI_COMPILED_VER="
 for /f "delims=" %%v in ('node -p "require('./package.json').version"') do set "PI_COMPILED_VER=%%v"

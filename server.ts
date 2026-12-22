@@ -642,6 +642,8 @@ async function startServer() {
 
   const PUBLIC_API_PATHS = new Set([
     '/api/health',
+    '/api/system/version',
+    '/api/system/check-update',
     '/api/connectors/available',
     '/api/vault/info',
     '/api/mcp/oauth/callback',
@@ -676,6 +678,177 @@ async function startServer() {
       desktopApp: vaultSummary.isDesktopApp,
       vaultInitialized: vaultSummary.initialized,
     });
+  });
+
+  app.get('/api/system/version', (_req, res) => {
+    res.json({
+      ok: true,
+      version: PIAGENT_VERSION,
+      displayVersion: `PiAgent ${PIAGENT_VERSION}`,
+      desktopApp: vaultSummary.isDesktopApp,
+    });
+  });
+
+  const DEFAULT_GITHUB_RELEASE_API =
+    'https://api.github.com/repos/compuappscolombia-vega/AgentPi/releases/latest';
+
+  const compareSemverStr = (a: string, b: string): number => {
+    const parse = (raw: string) => {
+      const m = String(raw || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+    };
+    const [a1, a2, a3] = parse(a);
+    const [b1, b2, b3] = parse(b);
+    if (a1 !== b1) return a1 - b1;
+    if (a2 !== b2) return a2 - b2;
+    return a3 - b3;
+  };
+
+  const readSavedUpdateFeedUrl = (): string => {
+    const envFeed = (process.env.PIAGENT_UPDATE_URL || '').trim();
+    if (envFeed) return envFeed;
+    try {
+      const cfgPath = path.join(vaultSummary.dataDir, 'update-config.json');
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { feedUrl?: string };
+        if (typeof parsed?.feedUrl === 'string' && parsed.feedUrl.trim()) {
+          return parsed.feedUrl.trim();
+        }
+      }
+    } catch {
+      // ignore invalid update-config.json
+    }
+    return '';
+  };
+
+  app.get('/api/system/check-update', async (req, res) => {
+    const rawQueryUrl = typeof req.query.feedUrl === 'string' ? req.query.feedUrl.trim() : '';
+    const configuredUrl = rawQueryUrl || readSavedUpdateFeedUrl();
+    const targetUrl = configuredUrl || DEFAULT_GITHUB_RELEASE_API;
+
+    let parsedTarget: URL;
+    try {
+      parsedTarget = new URL(targetUrl);
+    } catch {
+      res.status(400).json({ ok: false, error: 'URL de canal de actualización inválida.' });
+      return;
+    }
+
+    const hostname = parsedTarget.hostname.toLowerCase();
+    const isLoopback = hostname === 'localhost' || hostname === '127.0.0.1';
+    if (parsedTarget.protocol !== 'https:' && !(parsedTarget.protocol === 'http:' && isLoopback)) {
+      res.status(400).json({ ok: false, error: 'El canal de actualización remoto debe usar HTTPS.' });
+      return;
+    }
+    if (!isLoopback && isPrivateOrLoopbackIpOrHost(hostname)) {
+      res.status(400).json({ ok: false, error: 'No se permiten direcciones IP privadas para actualizaciones.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const upstream = await fetch(parsedTarget.toString(), {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json, text/plain, */*',
+          'User-Agent': `PiAgent/${PIAGENT_VERSION}`,
+        },
+      });
+      if (!upstream.ok) {
+        res.json({
+          ok: false,
+          currentVersion: PIAGENT_VERSION,
+          latestVersion: null,
+          updateAvailable: false,
+          sourceUrl: parsedTarget.toString(),
+          message:
+            upstream.status === 404
+              ? 'Aún no hay una versión publicada en el canal remoto configurado.'
+              : `El servidor de actualizaciones respondió HTTP ${upstream.status}.`,
+        });
+        return;
+      }
+
+      const rawText = await upstream.text();
+      let latestVersion = '';
+      let releaseUrl = '';
+      let downloadUrl = '';
+      let notes = '';
+
+      if (/\.ya?ml$/i.test(parsedTarget.pathname)) {
+        const verMatch = rawText.match(/^version:\s*['"]?([^\s'"]+)/m);
+        if (verMatch?.[1]) latestVersion = verMatch[1].trim();
+        const pathMatch = rawText.match(/^path:\s*['"]?([^\r\n'"]+)/m);
+        if (pathMatch?.[1]) {
+          downloadUrl = new URL(pathMatch[1].trim(), parsedTarget).toString();
+        }
+      } else {
+        try {
+          const json = JSON.parse(rawText) as {
+            tag_name?: string;
+            version?: string;
+            html_url?: string;
+            releaseUrl?: string;
+            downloadUrl?: string;
+            body?: string;
+            notes?: string;
+            assets?: Array<{ name?: string; browser_download_url?: string }>;
+          };
+          latestVersion = String(json.version || json.tag_name || '').trim().replace(/^v/i, '');
+          releaseUrl = String(json.html_url || json.releaseUrl || '').trim();
+          downloadUrl = String(json.downloadUrl || '').trim();
+          notes = String(json.notes || json.body || '').trim().slice(0, 400);
+          if (!downloadUrl && Array.isArray(json.assets)) {
+            const exeAsset = json.assets.find(
+              (a) =>
+                typeof a?.name === 'string' &&
+                /\.exe$/i.test(a.name) &&
+                !/blockmap/i.test(a.name) &&
+                a.browser_download_url,
+            );
+            if (exeAsset?.browser_download_url) {
+              downloadUrl = exeAsset.browser_download_url;
+            }
+          }
+        } catch {
+          const verMatch = rawText.match(/\b(\d+\.\d+\.\d+)\b/);
+          if (verMatch?.[1]) latestVersion = verMatch[1];
+        }
+      }
+
+      const safeHttp = (u: string) => (/^https:\/\//i.test(u) ? u : '');
+      const updateAvailable =
+        Boolean(latestVersion) && compareSemverStr(latestVersion, PIAGENT_VERSION) > 0;
+
+      res.json({
+        ok: true,
+        currentVersion: PIAGENT_VERSION,
+        latestVersion: latestVersion || PIAGENT_VERSION,
+        updateAvailable,
+        releaseUrl: safeHttp(releaseUrl),
+        downloadUrl: safeHttp(downloadUrl),
+        notes,
+        sourceUrl: parsedTarget.toString(),
+        message: updateAvailable
+          ? `Nueva versión v${latestVersion} disponible (tienes v${PIAGENT_VERSION}).`
+          : `PiAgent v${PIAGENT_VERSION} está al día.`,
+      });
+    } catch (err) {
+      res.json({
+        ok: false,
+        currentVersion: PIAGENT_VERSION,
+        latestVersion: null,
+        updateAvailable: false,
+        sourceUrl: parsedTarget.toString(),
+        message:
+          err instanceof Error && err.name === 'AbortError'
+            ? 'Tiempo de espera agotado consultando el canal de actualizaciones.'
+            : 'No se pudo consultar el canal de actualizaciones en este momento.',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   app.post('/api/files/upload-pdf', (req, res) => {

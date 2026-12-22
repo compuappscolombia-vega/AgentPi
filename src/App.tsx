@@ -20,6 +20,7 @@ import { RolesView } from './components/RolesView';
 import { Sidebar } from './components/Sidebar';
 import { ThemePicker } from './components/ThemePicker';
 import { TopBar } from './components/TopBar';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { WebAgentModal } from './components/WebAgentModal';
 import { DEFAULT_CONFIG, DEFAULT_ROLES } from './data/presetRoles';
@@ -3501,6 +3502,8 @@ export default function App() {
           }
         }}
       />
+
+      <PwaUpdateBanner accentBarClass={roleTheme.accentBar} />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {config.sessionsSidebarOpen !== false && (
