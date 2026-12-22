@@ -228,7 +228,7 @@ export interface MemoryItem {
   lastUsedAt: number;
 }
 
-export type AttachmentKind = 'image' | 'pdf' | 'text' | 'csv' | 'zip';
+export type AttachmentKind = 'image' | 'video' | 'pdf' | 'text' | 'csv' | 'zip';
 
 export interface ZipProjectSummary {
   totalFiles: number;
@@ -243,11 +243,15 @@ export interface ChatAttachment {
   mimeType: string;
   sizeBytes: number;
   kind: AttachmentKind;
-  /** Base64 payload without data URI prefix for images and PDFs */
+  /** Base64 payload without data URI prefix for images and compact PDFs */
   base64Data?: string;
+  /** Backend reference ID for streamed binary PDFs (>8 MB or unlimited size) */
+  serverFileId?: string;
+  /** In-session object URL for instant preview of large PDFs without base64 bloat */
+  previewObjectUrl?: string;
   /** Lightweight preview data URL for image rendering after reload */
   previewDataUrl?: string;
-  /** Decoded UTF-8 content for text/csv/zip extracted source files */
+  /** Decoded UTF-8 content for text/csv/zip extracted source files or PDF text fallback */
   textContent?: string;
   /** Compact metadata label (e.g. "42 filas · 5 cols") */
   previewMeta?: string;

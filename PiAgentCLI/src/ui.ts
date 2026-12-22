@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import readline from 'node:readline';
 import type { AuthenticatedCliSession } from './vaultBridge.ts';
+import { PIAGENT_CLI_VERSION } from './version.ts';
 
 export const ANSI = {
   reset: '\x1b[0m',
@@ -150,7 +151,7 @@ export function printCliSessionHeader(
   const configuredSecrets = session.secretsStatus.filter((s) => s.configured).length;
   console.log('');
   console.log(
-    `${ANSI.cyan}${ANSI.bold}PiAgentCLI${ANSI.reset} ${ANSI.gray}· Agente autónomo de consola${ANSI.reset}`,
+    `${ANSI.cyan}${ANSI.bold}PiAgentCLI v${PIAGENT_CLI_VERSION}${ANSI.reset} ${ANSI.gray}· Agente autónomo de consola${ANSI.reset}`,
   );
   console.log(
     `${ANSI.gray}Usuario:${ANSI.reset} ${session.profile.name} <${session.profile.email}>`,

@@ -10,6 +10,7 @@ import {
   interactiveConfigMenu,
   interactiveDeleteWebservice,
   interactiveEditWebservice,
+  interactiveManageMemories,
   interactiveManageProxy,
   interactiveManageSecrets,
   interactiveRecoveryOnModelError,
@@ -17,6 +18,7 @@ import {
   interactiveSwitchRole,
   interactiveSwitchWebservice,
   matchLocalConfigIntent,
+  printCliHelp,
 } from './modelManager.ts';
 import type { AiProvider, WebservicePlatform } from './types.ts';
 import {
@@ -173,7 +175,7 @@ async function main(): Promise<void> {
 
   printCliSessionHeader(session, runner.getProviderLabel(), cwd);
   console.log(
-    `${ANSI.dim}Tip: escribe "cambiar modelo", "cambiar webservice", "agregar webservice" o "config" en cualquier momento.${ANSI.reset}\n`,
+    `${ANSI.dim}Tip: escribe "ayuda", "memorias", "cambiar modelo", "cambiar webservice" o "config" en cualquier momento.${ANSI.reset}\n`,
   );
 
   const runPrompt = async (
@@ -283,6 +285,12 @@ async function main(): Promise<void> {
       case 'menu':
         await interactiveConfigMenu(session, rl);
         printMotorUpdated();
+        return true;
+      case 'memories':
+        await interactiveManageMemories(session, rl);
+        return true;
+      case 'help':
+        printCliHelp();
         return true;
     }
   };

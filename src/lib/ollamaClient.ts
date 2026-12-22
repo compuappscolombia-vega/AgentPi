@@ -600,7 +600,10 @@ export async function streamOllamaChat(params: {
                   return `[Archivo adjunto: ${att.name} (${att.kind.toUpperCase()})]\n${att.kind === 'zip' ? att.textContent : `\`\`\`\n${att.textContent}\n\`\`\``}`;
                 }
                 if (att.kind === 'pdf') {
-                  return `[Documento PDF adjunto: ${att.name} — Para lectura visual nativa de PDFs usa el motor Gemini o el proxy del servidor]`;
+                  if (att.textContent && att.textContent.trim()) {
+                    return `[Documento PDF adjunto: ${att.name}${att.previewMeta ? ` (${att.previewMeta})` : ''}]\nContenido extraído:\n\`\`\`\n${att.textContent}\n\`\`\``;
+                  }
+                  return `[Documento PDF adjunto: ${att.name}${att.previewMeta ? ` (${att.previewMeta})` : ''} — Para lectura visual nativa de PDFs usa el motor Gemini o el proxy del servidor]`;
                 }
                 if (att.kind === 'image') {
                   return `[Imagen adjunta: ${att.name}]`;

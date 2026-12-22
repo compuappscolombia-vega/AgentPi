@@ -30,8 +30,30 @@ if not exist ".env.local" (
 )
 
 echo [1/4] Verificando icono, logo, package.json y modulos...
-node electron\build-win-exe.mjs --preflight-only
-if errorlevel 1 goto :fail
+if exist "electron\build-win-exe.mjs" (
+  node electron\build-win-exe.mjs --preflight-only
+  if errorlevel 1 goto :fail
+) else (
+  echo [AVISO] No se encontro electron\build-win-exe.mjs; usando modo compatible integrado.
+  echo         Recomendacion: actualiza tambien la carpeta electron\ y electron-builder.yml.
+  if not exist "electron\icon.ico" (
+    echo [ERROR] No se encontro electron\icon.ico
+    goto :fail
+  )
+  if not exist "electron\icon.png" (
+    echo [ERROR] No se encontro electron\icon.png
+    goto :fail
+  )
+  if not exist "electron\main.cjs" (
+    echo [ERROR] No se encontro electron\main.cjs
+    goto :fail
+  )
+  if not exist "package.json" (
+    echo [ERROR] No se encontro package.json
+    goto :fail
+  )
+  echo [OK] Archivos base verificados.
+)
 echo.
 
 echo [2/4] Instalando dependencias del proyecto (npm install)...
@@ -69,25 +91,41 @@ echo [OK] Compilacion completada. Version generada: PiAgent %PI_COMPILED_VER%
 echo.
 
 echo [4/4] Empaquetando instalador .EXE (%PI_COMPILED_VER%) y version portable...
-node electron\build-win-exe.mjs
-if errorlevel 1 (
-  echo.
-  echo [ERROR] Fallo la creacion del instalador .EXE.
-  echo Consejo: Si el antivirus o Windows bloquean archivos en release\, cierra PiAgent
-  echo o haz clic derecho en este archivo .bat y elige "Ejecutar como administrador".
-  goto :fail
+if exist "electron\build-win-exe.mjs" (
+  node electron\build-win-exe.mjs
+  if errorlevel 1 goto :pack_fail
+) else (
+  taskkill /F /IM PiAgent.exe >nul 2>nul
+  if exist "release\win-unpacked" rmdir /s /q "release\win-unpacked" >nul 2>nul
+  set "CSC_IDENTITY_AUTO_DISCOVERY=false"
+  call npx electron-builder --win --config electron-builder.yml --config.npmRebuild=false --config.buildDependenciesFromSource=false
+  if errorlevel 1 (
+    echo.
+    echo [AVISO] Reintentando empaquetado sin firma de ejecutable (evita error winCodeSign sin admin)...
+    if exist "release\win-unpacked" rmdir /s /q "release\win-unpacked" >nul 2>nul
+    call npx electron-builder --win --config electron-builder.yml --config.npmRebuild=false --config.buildDependenciesFromSource=false --config.win.signAndEditExecutable=false
+    if errorlevel 1 goto :pack_fail
+  )
 )
 
 echo.
 echo ============================================================
 echo   LISTO! Instalador .EXE PiAgent %PI_COMPILED_VER% en: release\
 echo ============================================================
+dir /b "release\*.exe" 2>nul
 echo.
 if exist "release" (
   start "" explorer "%~dp0release"
 )
 pause
 exit /b 0
+
+:pack_fail
+echo.
+echo [ERROR] Fallo la creacion del instalador .EXE.
+echo Consejo: Cierra PiAgent si esta abierto, desactiva temporalmente el bloqueo de antivirus
+echo en la carpeta release\ o ejecuta este .bat como administrador.
+goto :fail
 
 :fail
 echo.

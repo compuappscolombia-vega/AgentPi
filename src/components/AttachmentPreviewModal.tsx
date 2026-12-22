@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  Video as VideoIcon,
   X,
 } from 'lucide-react';
 import { formatFileSize, parseCsvRows } from '../lib/fileAttachments';
@@ -23,8 +24,13 @@ export function AttachmentPreviewModal({
   const [csvRawView, setCsvRawView] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const pdfBlobUrl = useMemo(() => {
-    if (!attachment || attachment.kind !== 'pdf' || !attachment.base64Data) {
+  const generatedPdfBlobUrl = useMemo(() => {
+    if (
+      !attachment ||
+      attachment.kind !== 'pdf' ||
+      attachment.previewObjectUrl ||
+      !attachment.base64Data
+    ) {
       return null;
     }
     try {
@@ -40,11 +46,13 @@ export function AttachmentPreviewModal({
     }
   }, [attachment]);
 
+  const pdfBlobUrl = attachment?.previewObjectUrl || generatedPdfBlobUrl;
+
   useEffect(() => {
     return () => {
-      if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+      if (generatedPdfBlobUrl) URL.revokeObjectURL(generatedPdfBlobUrl);
     };
-  }, [pdfBlobUrl]);
+  }, [generatedPdfBlobUrl]);
 
   useEffect(() => {
     if (!attachment) return;
@@ -71,6 +79,15 @@ export function AttachmentPreviewModal({
       ? attachment.base64Data
         ? `data:${attachment.mimeType};base64,${attachment.base64Data}`
         : attachment.previewDataUrl
+      : undefined;
+
+  const videoSrc =
+    attachment.kind === 'video'
+      ? attachment.previewDataUrl ||
+        attachment.previewObjectUrl ||
+        (attachment.base64Data
+          ? `data:${attachment.mimeType || 'video/mp4'};base64,${attachment.base64Data}`
+          : undefined)
       : undefined;
 
   const handleCopyText = async () => {
@@ -100,13 +117,15 @@ export function AttachmentPreviewModal({
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="flex min-w-0 items-center gap-2.5">
             {attachment.kind === 'image' ? (
-              <ImageIcon className="h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-400" />
+              <ImageIcon className="h-4 w-4 shrink-0 text-slate-700 dark:text-slate-200" />
+            ) : attachment.kind === 'video' ? (
+              <VideoIcon className="h-4 w-4 shrink-0 text-slate-700 dark:text-slate-200" />
             ) : attachment.kind === 'csv' ? (
-              <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <FileSpreadsheet className="h-4 w-4 shrink-0 text-slate-700 dark:text-slate-200" />
             ) : attachment.kind === 'zip' ? (
-              <FileArchive className="h-4 w-4 shrink-0 text-violet-600 dark:text-violet-400" />
+              <FileArchive className="h-4 w-4 shrink-0 text-slate-700 dark:text-slate-200" />
             ) : (
-              <FileText className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <FileText className="h-4 w-4 shrink-0 text-slate-700 dark:text-slate-200" />
             )}
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
@@ -165,6 +184,27 @@ export function AttachmentPreviewModal({
                 alt={attachment.name}
                 className="max-h-[70vh] w-auto rounded-lg object-contain"
               />
+            </div>
+          )}
+
+          {attachment.kind === 'video' && videoSrc && (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl bg-slate-950 p-3">
+              <video
+                src={videoSrc}
+                controls
+                playsInline
+                preload="metadata"
+                className="max-h-[68vh] w-full rounded-lg bg-black"
+              />
+              <a
+                href={videoSrc}
+                download={attachment.name || 'video.mp4'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+              >
+                Abrir / Descargar video
+              </a>
             </div>
           )}
 

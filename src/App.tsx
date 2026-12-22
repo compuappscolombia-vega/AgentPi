@@ -7,7 +7,7 @@ import {
   signOut,
 } from 'firebase/auth';
 import { BookOpen, KeyRound, Plug, Server, ShieldCheck, X } from 'lucide-react';
-import { PIAGENT_DISPLAY_VERSION } from './lib/appVersion';
+import { PIAGENT_DISPLAY_VERSION, PIAGENT_VERSION } from './lib/appVersion';
 import { mergeImportedBoardroomProjects } from './lib/boardroomExport';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
@@ -65,6 +65,8 @@ import {
   unlockVaultWithPassphrase,
 } from './lib/localVault';
 import {
+  buildAutoResearchQuery,
+  extractLocalProcessMemories,
   mergeLearnedMemories,
   parseLocalCommand,
   retrieveRelevantMemories,
@@ -437,6 +439,7 @@ export default function App() {
   const [boardroomVoiceDraft, setBoardroomVoiceDraft] = useState<{ id: number; text: string } | null>(null);
   const [roleLimitNotice, setRoleLimitNotice] = useState<string | null>(null);
   const [learnedNotice, setLearnedNotice] = useState<string | null>(null);
+  const autoResearchCacheRef = useRef<Map<string, number>>(new Map());
   const [mediaGallery, setMediaGallery] = useState<GeneratedMediaItem[]>([]);
   const [boardroomProjects, setBoardroomProjects] = useState<BoardroomProject[]>([]);
   const [webAgentModalOpen, setWebAgentModalOpen] = useState(false);
@@ -980,24 +983,57 @@ export default function App() {
     link.href = activeLogoSrc;
   }, [activeLogoSrc]);
 
-  // Persist locally immediately via sync mirror + scoped IndexedDB + PC disk backup
+  // Persist current system version metadata in localStorage (monotonic record)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const storageKey = 'pi_31416_system_version_v1';
+      const raw = window.localStorage.getItem(storageKey);
+      const parsed = raw
+        ? (JSON.parse(raw) as { version?: string; previousVersion?: string; updatedAt?: string })
+        : null;
+      if (parsed?.version !== PIAGENT_VERSION) {
+        window.localStorage.setItem(
+          storageKey,
+          JSON.stringify({
+            version: PIAGENT_VERSION,
+            displayLabel: PIAGENT_DISPLAY_VERSION,
+            previousVersion: parsed?.version || null,
+            updatedAt: new Date().toISOString(),
+          }),
+        );
+      }
+    } catch {
+      // Ignore storage quota/privacy mode errors
+    }
+  }, []);
+
+  // Persist locally via sync mirror (skipped while streaming to avoid UI freezes) + scoped IndexedDB + PC disk backup
   useEffect(() => {
     if (booting || isLocked || isSwitchingScope || isSwitchingScopeRef.current || !activeSessionId) {
       return;
     }
+    if (isStreaming) {
+      return;
+    }
     const snap = buildSnapshot();
-    savePlainSnapshotSyncMirror(snap, scopeId);
+    const mirrorTimer = window.setTimeout(() => {
+      if (!isSwitchingScopeRef.current) {
+        savePlainSnapshotSyncMirror(snap, scopeId);
+      }
+    }, 120);
     const idbTimer = window.setTimeout(() => {
       if (!isSwitchingScopeRef.current) {
         void savePlainSnapshot(snap, scopeId);
       }
-    }, 80);
+    }, 180);
     const diskTimer = window.setTimeout(() => {
-      if (!isSwitchingScopeRef.current && !isStreaming) {
+      if (!isSwitchingScopeRef.current) {
         void savePcWorkspaceSnapshot(scopeId, snap);
       }
-    }, 850);
+    }, 900);
     return () => {
+      window.clearTimeout(mirrorTimer);
       window.clearTimeout(idbTimer);
       window.clearTimeout(diskTimer);
     };
@@ -2003,22 +2039,40 @@ export default function App() {
       const ollamaBaseUrl = normalizeOllamaUrl(effectiveOllama.baseUrl);
       const ollamaModel = effectiveOllama.model;
 
-      const pushAccumulated = (delta: string) => {
-        accumulated += delta;
-        onDeltaText?.(accumulated);
-        if (skipSessionStateUpdate) return;
+      let lastPaintAt = 0;
+      let pendingPaintTimer: number | null = null;
+      const flushStreamPaint = () => {
+        pendingPaintTimer = null;
+        lastPaintAt = performance.now();
+        const latest = accumulated;
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
               ? {
                   ...s,
                   messages: s.messages.map((m) =>
-                    m.id === assistantMsgId ? { ...m, content: accumulated } : m,
+                    m.id === assistantMsgId ? { ...m, content: latest } : m,
                   ),
                 }
               : s,
           ),
         );
+      };
+
+      const pushAccumulated = (delta: string) => {
+        accumulated += delta;
+        onDeltaText?.(accumulated);
+        if (skipSessionStateUpdate) return;
+        const elapsed = performance.now() - lastPaintAt;
+        if (elapsed >= 60) {
+          if (pendingPaintTimer !== null) {
+            window.clearTimeout(pendingPaintTimer);
+            pendingPaintTimer = null;
+          }
+          flushStreamPaint();
+        } else if (pendingPaintTimer === null) {
+          pendingPaintTimer = window.setTimeout(flushStreamPaint, 60 - elapsed);
+        }
       };
 
       if (useWebservice && effectiveChatConnector && effectiveChatNetwork) {
@@ -2168,6 +2222,11 @@ export default function App() {
         if (buffer.trim()) {
           handleSseBlock(buffer);
         }
+      }
+
+      if (pendingPaintTimer !== null) {
+        window.clearTimeout(pendingPaintTimer);
+        pendingPaintTimer = null;
       }
 
       if (!accumulated.trim()) {
@@ -2374,6 +2433,7 @@ export default function App() {
           ].join('\n');
         }
         const mcpGeneratedAttachments: ChatAttachment[] = [];
+        const mcpExecutionsSummary: string[] = [];
         const steps: WebAgentLogStep[] = [];
         const pushOrUpdateStep = (step: WebAgentLogStep) => {
           const idx = steps.findIndex((s) => s.id === step.id);
@@ -2403,6 +2463,14 @@ export default function App() {
               }));
             },
           });
+
+          for (const ex of mcpOutcome.executions) {
+            const mediaCount = ex.callResult.assets.length;
+            const statusLabel = ex.callResult.ok && !ex.callResult.isError ? 'OK' : 'ERROR';
+            mcpExecutionsSummary.push(
+              `MCP @${ex.alias} (${ex.brand.displayName}) ejecutó ${ex.toolName} [${statusLabel}${mediaCount > 0 ? `, ${mediaCount} archivo(s)` : ''}] en ${ex.latencyMs}ms`,
+            );
+          }
 
           if (mcpOutcome.galleryItems.length > 0) {
             setMediaGallery((prev) => [
@@ -2856,12 +2924,13 @@ export default function App() {
             });
           }
 
-          // Background self-learning memory extraction & reinforcement
+          // Background self-learning memory extraction, process memorization & internet research enrichment
           const activeAutoLearnMode =
             config.autoLearnMode || (config.autoLearnMemory ? 'selective' : 'disabled');
-          if (activeAutoLearnMode !== 'disabled' && accumulated.length > 15) {
+          if (activeAutoLearnMode !== 'disabled' && (accumulated.length > 15 || mcpExecutionsSummary.length > 0)) {
             const applyLearnedMemories = (
               learnedList: Array<{ content: string; category: string; importance: number }>,
+              labelPrefix = 'Auto-aprendizaje',
             ) => {
               if (!Array.isArray(learnedList) || learnedList.length === 0) return;
               setMemories((prev) => {
@@ -2879,13 +2948,27 @@ export default function App() {
                   if (merged.reinforcedCount > 0) {
                     parts.push(`${merged.reinforcedCount} reforzado(s)`);
                   }
-                  setLearnedNotice(`Auto-aprendizaje local: ${parts.join(' · ')}.`);
+                  setLearnedNotice(`${labelPrefix}: ${parts.join(' · ')}.`);
                   window.setTimeout(() => setLearnedNotice(null), 4000);
                 }
                 return merged.nextMemories;
               });
             };
 
+            // 1. Always memorize local processes (ALL providers, MCP executions, PDFs/attachments) instantly
+            const localCandidates = extractLocalProcessMemories({
+              userMessage: text,
+              assistantMessage: accumulated,
+              roleTitle: activeRole.title,
+              attachmentsSummary: (attachments || []).map((a) => `${a.kind.toUpperCase()}: ${a.name}`),
+              mcpExecutionsSummary,
+              mode: activeAutoLearnMode,
+            });
+            if (localCandidates.length > 0) {
+              applyLearnedMemories(localCandidates, 'Auto-aprendizaje local');
+            }
+
+            // 2. Semantic extraction with active provider backend (Gemini or Ollama)
             if (useOllama) {
               void extractOllamaMemories({
                 baseUrl: ollamaBaseUrl,
@@ -2902,7 +2985,7 @@ export default function App() {
                 roleTitle: activeRole.title,
                 autoLearnMode: activeAutoLearnMode,
                 autoLearnMessageTypes: config.autoLearnMessageTypes,
-              }).then(applyLearnedMemories);
+              }).then((list) => applyLearnedMemories(list, 'Auto-aprendizaje Ollama'));
             } else if (!useWebservice) {
               void apiFetch('/api/pi/extract-memory', {
                 method: 'POST',
@@ -2917,11 +3000,41 @@ export default function App() {
               })
                 .then((r) => r.json())
                 .then((data: { memories?: Array<{ content: string; category: string; importance: number }> }) => {
-                  applyLearnedMemories(data.memories || []);
+                  applyLearnedMemories(data.memories || [], 'Auto-aprendizaje');
                 })
                 .catch(() => {
-                  // ignore background extraction error
+                  // Local extraction already saved memories
                 });
+            }
+
+            // 3. Non-blocking background internet research to enrich knowledge when topic isn't fully covered
+            if (config.webAgentEnabled !== false) {
+              const researchQuery = buildAutoResearchQuery(text, memories);
+              const nowTs = Date.now();
+              if (researchQuery) {
+                const qKey = researchQuery.toLowerCase();
+                const lastQueried = autoResearchCacheRef.current.get(qKey) || 0;
+                if (nowTs - lastQueried > 10 * 60_000) {
+                  autoResearchCacheRef.current.set(qKey, nowTs);
+                  if (autoResearchCacheRef.current.size > 40) {
+                    const firstKey = autoResearchCacheRef.current.keys().next().value;
+                    if (firstKey) autoResearchCacheRef.current.delete(firstKey);
+                  }
+                  void searchWeb(researchQuery, config, undefined, 2)
+                    .then((res) => {
+                      if (!res.ok || res.results.length === 0) return;
+                      const webFacts = res.results.slice(0, 2).map((r) => ({
+                        content: `[Web: ${r.title}] ${r.snippet || r.url}`.slice(0, 220),
+                        category: 'conocimiento',
+                        importance: 3,
+                      }));
+                      applyLearnedMemories(webFacts, 'Aprendizaje web');
+                    })
+                    .catch(() => {
+                      // Background web research fails silently without blocking chat
+                    });
+                }
+              }
             }
           }
         } else {
@@ -3032,6 +3145,37 @@ export default function App() {
               role: lastSpeakerRole,
               speakerName: lastSpeakerRole?.title,
             });
+          }
+
+          // Persist group/boardroom round learnings locally
+          const groupAutoLearnMode =
+            config.autoLearnMode || (config.autoLearnMemory ? 'selective' : 'disabled');
+          if (groupAutoLearnMode !== 'disabled' && lastRoundReply.length > 20) {
+            const groupCandidates = extractLocalProcessMemories({
+              userMessage: text,
+              assistantMessage: lastRoundReply,
+              roleTitle: `Mesa (${participantTitles.join(', ')})`,
+              attachmentsSummary: (attachments || []).map((a) => `${a.kind.toUpperCase()}: ${a.name}`),
+              mcpExecutionsSummary,
+              mode: groupAutoLearnMode,
+            });
+            if (groupCandidates.length > 0) {
+              setMemories((prev) => {
+                const merged = mergeLearnedMemories(
+                  prev,
+                  groupCandidates,
+                  'Mesa grupal',
+                  'auto',
+                );
+                if (merged.addedCount > 0 || merged.reinforcedCount > 0) {
+                  setLearnedNotice(
+                    `Auto-aprendizaje Mesa: ${merged.addedCount} nuevo(s) · ${merged.reinforcedCount} reforzado(s).`,
+                  );
+                  window.setTimeout(() => setLearnedNotice(null), 4000);
+                }
+                return merged.nextMemories;
+              });
+            }
           }
         }
       } catch (err) {

@@ -1,8 +1,11 @@
+import { apiFetch } from './activeUserSession';
 import { MAX_ZIP_FILE_SIZE_BYTES, parseProjectZipFile } from './zipProjectEngine';
 import type { AttachmentKind, ChatAttachment } from '../types/pi';
 
 export const MAX_ATTACHMENTS_PER_MESSAGE = 5;
-export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per regular file
+export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per regular non-PDF file
+/** PDFs above this size stream directly to the server as binary (no base64 RAM bloat or size limit). */
+const INLINE_PDF_THRESHOLD_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_CHARS = 120_000;
 
 const IMAGE_MIME_TYPES = new Set([
@@ -217,12 +220,14 @@ export async function parseAttachmentFile(file: File): Promise<ChatAttachment> {
       `Formato no compatible (${file.name}). Usa imágenes (PNG/JPG/WEBP/GIF), PDF, TXT/texto, CSV o proyectos .ZIP.`,
     );
   }
-  const sizeLimit =
-    classified.kind === 'zip' ? MAX_ZIP_FILE_SIZE_BYTES : MAX_FILE_SIZE_BYTES;
-  if (file.size > sizeLimit) {
-    throw new Error(
-      `El archivo "${file.name}" supera el límite de ${formatFileSize(sizeLimit)}.`,
-    );
+  if (classified.kind !== 'pdf') {
+    const sizeLimit =
+      classified.kind === 'zip' ? MAX_ZIP_FILE_SIZE_BYTES : MAX_FILE_SIZE_BYTES;
+    if (file.size > sizeLimit) {
+      throw new Error(
+        `El archivo "${file.name}" supera el límite de ${formatFileSize(sizeLimit)}.`,
+      );
+    }
   }
 
   const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -259,6 +264,52 @@ export async function parseAttachmentFile(file: File): Promise<ChatAttachment> {
   }
 
   if (classified.kind === 'pdf') {
+    if (file.size > INLINE_PDF_THRESHOLD_BYTES) {
+      const previewObjectUrl = URL.createObjectURL(file);
+      const res = await apiFetch('/api/files/upload-pdf', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/pdf',
+          'X-File-Name': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+
+      if (!res.ok) {
+        URL.revokeObjectURL(previewObjectUrl);
+        let detail = `Error HTTP ${res.status} al subir el PDF.`;
+        try {
+          const errJson = (await res.json()) as { error?: string };
+          if (errJson.error) detail = errJson.error;
+        } catch {
+          // keep default message
+        }
+        throw new Error(detail);
+      }
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        fileId?: string;
+        extractedText?: string;
+      };
+      if (!data.fileId) {
+        URL.revokeObjectURL(previewObjectUrl);
+        throw new Error('El servidor no devolvió un identificador para el PDF.');
+      }
+
+      return {
+        id,
+        name: file.name,
+        mimeType: 'application/pdf',
+        sizeBytes: file.size,
+        kind: 'pdf',
+        serverFileId: data.fileId,
+        previewObjectUrl,
+        ...(data.extractedText ? { textContent: data.extractedText } : {}),
+        previewMeta: `PDF · ${formatFileSize(file.size)}`,
+      };
+    }
+
     const base64Data = await readFileAsBase64(file);
     return {
       id,
@@ -317,6 +368,7 @@ export function compactAttachmentsForStorage(
     return {
       ...att,
       base64Data: keepBase64,
+      previewObjectUrl: undefined,
       textContent:
         att.textContent && att.textContent.length > 40_000
           ? att.textContent.slice(0, 40_000)

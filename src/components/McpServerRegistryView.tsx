@@ -36,6 +36,14 @@ import {
   type McpToolDefinition,
 } from '../lib/mcpClient';
 import { buildMcpMentionAlias } from '../lib/mcpChatOrchestrator';
+import {
+  getMcpRuntimeSnapshot,
+  setCachedMcpConnection,
+  setCachedMcpExpandedTools,
+  setCachedMcpLastLiveCheckAt,
+  setCachedMcpLatencyHistory,
+  setCachedMcpOAuthChallenge,
+} from '../lib/mcpSessionStore';
 import { McpBrandBadge } from './McpBrandBadge';
 import { MEDIA_SECRET_SUGGESTIONS } from '../lib/mediaStudioEngine';
 import type {
@@ -105,10 +113,16 @@ export function McpServerRegistryView({
 
   const [checkingIds, setCheckingIds] = useState<Record<string, boolean>>({});
   const [batchChecking, setBatchChecking] = useState(false);
-  const [liveConnections, setLiveConnections] = useState<Record<string, McpConnectResult>>({});
-  const [latencyHistory, setLatencyHistory] = useState<Record<string, number[]>>({});
+  const [liveConnections, setLiveConnections] = useState<Record<string, McpConnectResult>>(
+    () => getMcpRuntimeSnapshot().liveConnections,
+  );
+  const [latencyHistory, setLatencyHistory] = useState<Record<string, number[]>>(
+    () => getMcpRuntimeSnapshot().latencyHistory,
+  );
   const [liveMonitorEnabled, setLiveMonitorEnabled] = useState(false);
-  const [lastLiveCheckAt, setLastLiveCheckAt] = useState<number | null>(null);
+  const [lastLiveCheckAt, setLastLiveCheckAt] = useState<number | null>(
+    () => getMcpRuntimeSnapshot().lastLiveCheckAt,
+  );
 
   // Multi-server Simultaneous Auto-Configuration state
   const [multiConfigOpen, setMultiConfigOpen] = useState(false);
@@ -131,7 +145,9 @@ export function McpServerRegistryView({
     }>
   >([]);
 
-  const [expandedToolsIds, setExpandedToolsIds] = useState<Record<string, boolean>>({});
+  const [expandedToolsIds, setExpandedToolsIds] = useState<Record<string, boolean>>(
+    () => getMcpRuntimeSnapshot().expandedToolsIds,
+  );
   const [toolFilterByServer, setToolFilterByServer] = useState<Record<string, string>>({});
   const [cliImportNotice, setCliImportNotice] = useState<string | null>(null);
   const [draftOAuthChallenge, setDraftOAuthChallenge] = useState<{
@@ -140,7 +156,7 @@ export function McpServerRegistryView({
   } | null>(null);
   const [serverOAuthChallenges, setServerOAuthChallenges] = useState<
     Record<string, { serverUrl: string; resourceMetadataUrl?: string }>
-  >({});
+  >(() => getMcpRuntimeSnapshot().oauthChallenges);
   const [startingOAuthKey, setStartingOAuthKey] = useState<string | null>(null);
   const [mcpToolTranslations, setMcpToolTranslations] = useState<Record<string, string>>({});
   const [showGflowGuide, setShowGflowGuide] = useState(false);
@@ -275,9 +291,15 @@ export function McpServerRegistryView({
     const rounded = Math.max(1, Math.round(ms));
     setLatencyHistory((prev) => {
       const next = [...(prev[serverId] || []), rounded].slice(-12);
-      return { ...prev, [serverId]: next };
+      const updated = { ...prev, [serverId]: next };
+      setCachedMcpLatencyHistory(updated);
+      return updated;
     });
   }, []);
+
+  useEffect(() => {
+    setCachedMcpExpandedTools(expandedToolsIds);
+  }, [expandedToolsIds]);
 
   const probeServerOnce = useCallback(
     async (srv: McpServerProfile): Promise<{ res: McpConnectResult | null; patch: Partial<McpServerProfile> }> => {
@@ -298,6 +320,8 @@ export function McpServerRegistryView({
         recordLatencyPoint(srv.id, res.latencyMs);
 
         if (res.ok) {
+          setCachedMcpConnection(srv.id, res);
+          setCachedMcpOAuthChallenge(srv.id, null);
           setServerOAuthChallenges((prev) => {
             if (!prev[srv.id]) return prev;
             const copy = { ...prev };
@@ -321,12 +345,14 @@ export function McpServerRegistryView({
         }
 
         if (res.requiresOAuth) {
+          const challenge = {
+            serverUrl: res.serverUrl || target,
+            resourceMetadataUrl: res.resourceMetadataUrl,
+          };
+          setCachedMcpOAuthChallenge(srv.id, challenge);
           setServerOAuthChallenges((prev) => ({
             ...prev,
-            [srv.id]: {
-              serverUrl: res.serverUrl || target,
-              resourceMetadataUrl: res.resourceMetadataUrl,
-            },
+            [srv.id]: challenge,
           }));
         }
 
@@ -363,7 +389,9 @@ export function McpServerRegistryView({
           setExpandedToolsIds((prev) => ({ ...prev, [srv.id]: true }));
         }
         onUpdateServer(srv.id, patch);
-        setLastLiveCheckAt(Date.now());
+        const ts = Date.now();
+        setLastLiveCheckAt(ts);
+        setCachedMcpLastLiveCheckAt(ts);
         return res;
       } finally {
         setCheckingIds((prev) => ({ ...prev, [srv.id]: false }));
@@ -372,18 +400,21 @@ export function McpServerRegistryView({
     [onUpdateServer, probeServerOnce],
   );
 
-  // Auto-check registered servers once per mount if authenticated & not checked yet
+  // Auto-check registered servers once per mount only if not already live-cached
   useEffect(() => {
     if (isAuthenticated === false) return;
     const unchecked = savedServers.filter(
-      (srv) => !autoCheckedIdsRef.current.has(srv.id) && !srv.lastCheckedAt,
+      (srv) =>
+        !autoCheckedIdsRef.current.has(srv.id) &&
+        !liveConnections[srv.id]?.ok &&
+        !srv.lastCheckedAt,
     );
     if (unchecked.length === 0) return;
     for (const srv of unchecked) {
       autoCheckedIdsRef.current.add(srv.id);
       void checkSavedServerStatus(srv);
     }
-  }, [checkSavedServerStatus, isAuthenticated, savedServers]);
+  }, [checkSavedServerStatus, isAuthenticated, liveConnections, savedServers]);
 
   const handleCheckAllServers = useCallback(async () => {
     if (onRequireAuth && !onRequireAuth('validar el estado y latencia de tus servidores MCP')) {
@@ -633,15 +664,19 @@ export function McpServerRegistryView({
           recordLatencyPoint(profile.id, res.latencyMs);
         }
         if (res.ok) {
+          setCachedMcpConnection(profile.id, res);
+          setCachedMcpOAuthChallenge(profile.id, null);
           setLiveConnections((prev) => ({ ...prev, [profile.id]: res }));
           setExpandedToolsIds((prev) => ({ ...prev, [profile.id]: true }));
         } else if (res.requiresOAuth) {
+          const challenge = {
+            serverUrl: res.serverUrl || target,
+            resourceMetadataUrl: res.resourceMetadataUrl,
+          };
+          setCachedMcpOAuthChallenge(profile.id, challenge);
           setServerOAuthChallenges((prev) => ({
             ...prev,
-            [profile.id]: {
-              serverUrl: res.serverUrl || target,
-              resourceMetadataUrl: res.resourceMetadataUrl,
-            },
+            [profile.id]: challenge,
           }));
         }
 
@@ -869,6 +904,8 @@ export function McpServerRegistryView({
     });
 
     autoCheckedIdsRef.current.add(profile.id);
+    setCachedMcpConnection(profile.id, validationResult);
+    setCachedMcpOAuthChallenge(profile.id, null);
     setLiveConnections((prev) => ({ ...prev, [profile.id]: validationResult }));
     setExpandedToolsIds((prev) => ({ ...prev, [profile.id]: true }));
     onSaveServer(profile);

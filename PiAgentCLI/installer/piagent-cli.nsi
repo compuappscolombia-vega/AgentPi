@@ -37,8 +37,9 @@ Section "Instalar PiAgentCLI" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PiAgentCLI" "UninstallString" '"$INSTDIR\Uninstall PiAgentCLI.exe"'
   WriteUninstaller "$INSTDIR\Uninstall PiAgentCLI.exe"
 
-  ; Agregar $INSTDIR al PATH del usuario usando PowerShell sin duplicar
-  nsExec::ExecToStack 'powershell -NoProfile -Command "$p=[Environment]::GetEnvironmentVariable(\"Path\",\"User\"); $d=\"$INSTDIR\"; if([string]::IsNullOrEmpty($p)){$n=$d} elseif(($p -split \";\") -notcontains $d){$n=\"$p;$d\"} else {$n=$p}; [Environment]::SetEnvironmentVariable(\"Path\",$n,\"User\")"'
+  ; Agregar $INSTDIR al PATH del usuario usando PowerShell sin duplicar (soporta espacios en rutas)
+  System::Call 'Kernel32::SetEnvironmentVariable(t "PI_INSTDIR", t "$INSTDIR") i'
+  nsExec::ExecToStack 'powershell -NoProfile -ExecutionPolicy Bypass -Command "$$p=[Environment]::GetEnvironmentVariable(\'Path\',\'User\'); $$d=$$env:PI_INSTDIR; if([string]::IsNullOrEmpty($$p)){$$n=$$d} elseif(($$p -split \';\') -notcontains $$d){$$n=$$p.TrimEnd(\';\')+\';\'+$$d} else {$$n=$$p}; [Environment]::SetEnvironmentVariable(\'Path\',$$n,\'User\')"'
 
   CreateDirectory "$SMPROGRAMS\PiAgentCLI"
   CreateShortcut "$SMPROGRAMS\PiAgentCLI\PiAgentCLI.lnk" "$INSTDIR\PiAgentCLI.exe" "" "$INSTDIR\icon.ico" 0

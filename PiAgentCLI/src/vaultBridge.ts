@@ -246,7 +246,16 @@ export interface AuthenticatedCliSession {
     value: string,
   ) => { ok: boolean; name?: string; maskedPreview?: string; error?: string };
   deleteSecretFromVault: (envName: string) => { ok: boolean; error?: string };
-  saveMemoryToVault: (content: string, category?: MemoryCategory) => boolean;
+  saveMemoryToVault: (
+    content: string,
+    category?: MemoryCategory,
+    importance?: number,
+  ) => boolean;
+  deleteMemoryFromVault: (idOrIndex: string | number) => {
+    ok: boolean;
+    removedContent?: string;
+    error?: string;
+  };
   persistConfigToDisk: () => boolean;
   setActiveModelInSession: (model: string) => boolean;
   upsertSavedConnector: (connector: ApiConnectorProfile, activate?: boolean) => boolean;
@@ -1626,18 +1635,42 @@ export async function authenticateWithDesktopVault(options?: {
     return { ok: true };
   };
 
+  const normalizeMemoryKey = (text: string): string =>
+    text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+      .slice(0, 140);
+
   const saveMemoryToVault = (
     content: string,
     category: MemoryCategory = 'conocimiento',
+    importance = 4,
   ): boolean => {
-    const clean = content.trim();
+    const clean = content.trim().slice(0, 500);
     if (!clean) return false;
     const now = Date.now();
+    const key = normalizeMemoryKey(clean);
+    if (!key) return false;
+
+    const existing = memories.find((m) => normalizeMemoryKey(m.content) === key);
+    if (existing) {
+      existing.reinforcements = (existing.reinforcements || 1) + 1;
+      existing.lastUsedAt = now;
+      existing.importance = Math.max(existing.importance || 1, Math.min(5, Math.max(1, importance)));
+      if (clean.length > existing.content.length && clean.length <= 500) {
+        existing.content = clean;
+      }
+      return persistWorkspace();
+    }
+
     const item: MemoryItem = {
       id: `mem_cli_${now}_${Math.random().toString(36).slice(2, 6)}`,
-      content: clean.slice(0, 500),
+      content: clean,
       category,
-      importance: 4,
+      importance: Math.min(5, Math.max(1, importance)),
       pinned: false,
       sourceRole: activeRole.title,
       origin: 'auto',
@@ -1646,7 +1679,48 @@ export async function authenticateWithDesktopVault(options?: {
       lastUsedAt: now,
     };
     memories.unshift(item);
+
+    // Keep vault compact (max 300 memories): prune lowest-value non-pinned entries
+    if (memories.length > 300) {
+      const sortable = memories
+        .map((m, idx) => ({ m, idx }))
+        .filter((entry) => !entry.m.pinned)
+        .sort(
+          (a, b) =>
+            (a.m.importance || 1) - (b.m.importance || 1) ||
+            (a.m.reinforcements || 1) - (b.m.reinforcements || 1) ||
+            (a.m.lastUsedAt || a.m.createdAt || 0) - (b.m.lastUsedAt || b.m.createdAt || 0),
+        );
+      const excess = memories.length - 300;
+      const dropIds = new Set(sortable.slice(0, excess).map((e) => e.m.id));
+      for (let i = memories.length - 1; i >= 0; i--) {
+        if (dropIds.has(memories[i].id)) {
+          memories.splice(i, 1);
+        }
+      }
+    }
+
     return persistWorkspace();
+  };
+
+  const deleteMemoryFromVault = (
+    idOrIndex: string | number,
+  ): { ok: boolean; removedContent?: string; error?: string } => {
+    let idx = -1;
+    if (typeof idOrIndex === 'number' && Number.isInteger(idOrIndex)) {
+      if (idOrIndex >= 0 && idOrIndex < memories.length) idx = idOrIndex;
+    } else {
+      const q = String(idOrIndex || '').trim().toLowerCase();
+      idx = memories.findIndex(
+        (m) => m.id.toLowerCase() === q || m.content.toLowerCase().includes(q),
+      );
+    }
+    if (idx < 0) {
+      return { ok: false, error: 'No se encontró esa memoria.' };
+    }
+    const [removed] = memories.splice(idx, 1);
+    persistWorkspace();
+    return { ok: true, removedContent: removed.content };
   };
 
   const setActiveModelInSession = (rawModel: string): boolean => {
@@ -1787,6 +1861,7 @@ export async function authenticateWithDesktopVault(options?: {
     saveSecretToVault,
     deleteSecretFromVault,
     saveMemoryToVault,
+    deleteMemoryFromVault,
     persistConfigToDisk: persistWorkspace,
     setActiveModelInSession,
     upsertSavedConnector,

@@ -173,6 +173,7 @@ interface IncomingAttachment {
   mimeType?: string;
   kind?: 'image' | 'pdf' | 'text' | 'csv' | 'zip';
   base64Data?: string;
+  serverFileId?: string;
   textContent?: string;
   previewMeta?: string;
 }
@@ -183,6 +184,50 @@ interface IncomingMessage {
   attachments?: IncomingAttachment[];
 }
 
+interface UploadedPdfRecord {
+  id: string;
+  userScope: string | null;
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  extractedText: string;
+  createdAt: number;
+  geminiFile?: {
+    uri: string;
+    name: string;
+    mimeType: string;
+  };
+}
+
+const PDF_UPLOAD_DIR = path.join(os.tmpdir(), 'piagent-pdfs');
+const PDF_TTL_MS = 6 * 60 * 60 * 1000;
+const uploadedPdfRegistry = new Map<string, UploadedPdfRecord>();
+
+function ensurePdfUploadDir() {
+  try {
+    fs.mkdirSync(PDF_UPLOAD_DIR, { recursive: true });
+  } catch {
+    // ignore
+  }
+}
+
+function cleanupExpiredUploadedPdfs() {
+  const now = Date.now();
+  for (const [id, rec] of uploadedPdfRegistry.entries()) {
+    if (now - rec.createdAt > PDF_TTL_MS) {
+      uploadedPdfRegistry.delete(id);
+      try {
+        if (fs.existsSync(rec.filePath)) fs.unlinkSync(rec.filePath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+const pdfCleanupTimer = setInterval(cleanupExpiredUploadedPdfs, 30 * 60 * 1000);
+pdfCleanupTimer.unref?.();
+
 const ALLOWED_INLINE_MIMES = new Set([
   'image/png',
   'image/jpeg',
@@ -191,11 +236,10 @@ const ALLOWED_INLINE_MIMES = new Set([
   'application/pdf',
 ]);
 
-function extractPdfTextFallback(base64Data?: string): string {
-  if (!base64Data || base64Data.length > 16_000_000) return '';
+function extractPdfTextFromBuffer(buf: Buffer, maxChars = 48_000, maxStreams = 160): string {
   try {
-    const buf = Buffer.from(base64Data, 'base64');
     const chunks: string[] = [];
+    let accumulatedLen = 0;
     const decodePdfString = (s: string) =>
       s
         .replace(/\\n/g, '\n')
@@ -208,12 +252,15 @@ function extractPdfTextFallback(base64Data?: string): string {
     const collectTextOperators = (src: string) => {
       const litRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|")/g;
       let m: RegExpExecArray | null;
-      while ((m = litRegex.exec(src)) !== null) {
+      while ((m = litRegex.exec(src)) !== null && accumulatedLen < maxChars) {
         const cleaned = decodePdfString(m[1]).trim();
-        if (cleaned) chunks.push(cleaned);
+        if (cleaned) {
+          chunks.push(cleaned);
+          accumulatedLen += cleaned.length + 1;
+        }
       }
       const arrRegex = /\[((?:[^[\]]|\([^)]*\))*)\]\s*TJ/g;
-      while ((m = arrRegex.exec(src)) !== null) {
+      while ((m = arrRegex.exec(src)) !== null && accumulatedLen < maxChars) {
         const inner = m[1];
         const partRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)/g;
         let pm: RegExpExecArray | null;
@@ -221,7 +268,11 @@ function extractPdfTextFallback(base64Data?: string): string {
         while ((pm = partRegex.exec(inner)) !== null) {
           line += decodePdfString(pm[1]);
         }
-        if (line.trim()) chunks.push(line.trim());
+        const trimmedLine = line.trim();
+        if (trimmedLine) {
+          chunks.push(trimmedLine);
+          accumulatedLen += trimmedLine.length + 1;
+        }
       }
     };
 
@@ -229,7 +280,7 @@ function extractPdfTextFallback(base64Data?: string): string {
     const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
     let sm: RegExpExecArray | null;
     let scannedStreams = 0;
-    while ((sm = streamRegex.exec(latin)) !== null && scannedStreams < 80) {
+    while ((sm = streamRegex.exec(latin)) !== null && scannedStreams < maxStreams) {
       scannedStreams++;
       const rawStream = Buffer.from(sm[1], 'latin1');
       let textSource = '';
@@ -241,17 +292,58 @@ function extractPdfTextFallback(base64Data?: string): string {
       if (textSource.includes('Tj') || textSource.includes('TJ')) {
         collectTextOperators(textSource);
       }
-      if (chunks.join(' ').length > 24000) break;
+      if (accumulatedLen >= maxChars) break;
     }
 
     if (chunks.length === 0) {
       collectTextOperators(latin);
     }
 
-    return chunks.join(' ').replace(/\s+/g, ' ').trim().slice(0, 24000);
+    return chunks.join(' ').replace(/\s+/g, ' ').trim().slice(0, maxChars);
   } catch {
     return '';
   }
+}
+
+function extractPdfTextFallback(base64Data?: string): string {
+  if (!base64Data) return '';
+  try {
+    // Decode up to ~32 MB of the PDF buffer for text extraction without rejecting larger PDFs
+    const maxB64Len = Math.min(base64Data.length, 44_000_000);
+    const sliceLen = maxB64Len - (maxB64Len % 4);
+    const buf = Buffer.from(base64Data.slice(0, sliceLen), 'base64');
+    return extractPdfTextFromBuffer(buf, 32_000, 120);
+  } catch {
+    return '';
+  }
+}
+
+function extractPdfTextFromFile(filePath: string): string {
+  try {
+    const stat = fs.statSync(filePath);
+    const maxScanBytes = Math.min(stat.size, 64 * 1024 * 1024);
+    if (maxScanBytes <= 0) return '';
+    const fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(maxScanBytes);
+    fs.readSync(fd, buf, 0, maxScanBytes, 0);
+    fs.closeSync(fd);
+    return extractPdfTextFromBuffer(buf, 48_000, 220);
+  } catch {
+    return '';
+  }
+}
+
+function getScopedUploadedPdf(fileId?: string): UploadedPdfRecord | null {
+  if (!fileId || typeof fileId !== 'string') return null;
+  const rec = uploadedPdfRegistry.get(fileId);
+  if (!rec) return null;
+  const activeScope = piRequestVaultContext.getStore()?.userScope || null;
+  if (rec.userScope && activeScope && rec.userScope !== activeScope) return null;
+  if (!fs.existsSync(rec.filePath)) {
+    uploadedPdfRegistry.delete(fileId);
+    return null;
+  }
+  return rec;
 }
 
 function buildTextAndImagePayloadFromAttachments(msg: IncomingMessage): {
@@ -286,10 +378,14 @@ function buildTextAndImagePayloadFromAttachments(msg: IncomingMessage): {
         `[Archivo adjunto: ${safeName} (${kind.toUpperCase()}${att.previewMeta ? ` · ${att.previewMeta}` : ''})]\n${kind === 'zip' ? String(att.textContent).slice(0, 120000) : `\`\`\`\n${String(att.textContent).slice(0, 120000)}\n\`\`\``}`,
       );
     } else if (kind === 'pdf') {
-      const extracted = extractPdfTextFallback(att.base64Data);
+      const uploadedRec = getScopedUploadedPdf(att.serverFileId);
+      const extracted =
+        (att.textContent && att.textContent.trim()) ||
+        (uploadedRec?.extractedText && uploadedRec.extractedText.trim()) ||
+        extractPdfTextFallback(att.base64Data);
       if (extracted) {
         extraBlocks.push(
-          `[Documento PDF adjunto: ${safeName}]\nContenido extraído:\n\`\`\`\n${extracted}\n\`\`\``,
+          `[Documento PDF adjunto: ${safeName}${att.previewMeta ? ` (${att.previewMeta})` : ''}]\nContenido extraído:\n\`\`\`\n${extracted.slice(0, 48_000)}\n\`\`\``,
         );
       } else {
         extraBlocks.push(
@@ -542,7 +638,7 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
 async function startServer() {
   const vaultSummary = initPcVault();
   const app = express();
-  app.use(express.json({ limit: '30mb' }));
+  app.use(express.json({ limit: '50mb' }));
 
   const PUBLIC_API_PATHS = new Set([
     '/api/health',
@@ -582,6 +678,103 @@ async function startServer() {
     });
   });
 
+  app.post('/api/files/upload-pdf', (req, res) => {
+    ensurePdfUploadDir();
+    const rawHeaderName = String(req.header('x-file-name') || 'documento.pdf');
+    let decodedName = rawHeaderName;
+    try {
+      decodedName = decodeURIComponent(rawHeaderName);
+    } catch {
+      // keep raw
+    }
+    const safeName = decodedName.replace(/[^\w.\-\s()áéíóúÁÉÍÓÚñÑ]/g, '_').slice(0, 180) || 'documento.pdf';
+    const fileId = `pdf_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    const filePath = path.join(PDF_UPLOAD_DIR, `${fileId}.pdf`);
+    const userScope = piRequestVaultContext.getStore()?.userScope || null;
+
+    let sizeBytes = 0;
+    let settled = false;
+    const writeStream = fs.createWriteStream(filePath);
+
+    const failUpload = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      try {
+        writeStream.destroy();
+      } catch {
+        // ignore
+      }
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {
+        // ignore
+      }
+      if (!res.headersSent) {
+        res.status(500).json({
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Error al recibir el archivo PDF en el servidor.',
+        });
+      }
+    };
+
+    req.on('data', (chunk: Buffer) => {
+      sizeBytes += chunk.length;
+    });
+    req.on('aborted', () => failUpload(new Error('Carga del PDF cancelada.')));
+    req.on('error', failUpload);
+    writeStream.on('error', failUpload);
+
+    writeStream.on('finish', () => {
+      if (settled) return;
+      settled = true;
+      if (sizeBytes === 0) {
+        try {
+          if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        } catch {
+          // ignore
+        }
+        res.status(400).json({ ok: false, error: 'El archivo PDF está vacío.' });
+        return;
+      }
+
+      const extractedText = extractPdfTextFromFile(filePath);
+      const record: UploadedPdfRecord = {
+        id: fileId,
+        userScope,
+        filePath,
+        fileName: safeName,
+        sizeBytes,
+        extractedText,
+        createdAt: Date.now(),
+      };
+      uploadedPdfRegistry.set(fileId, record);
+
+      res.json({
+        ok: true,
+        fileId,
+        fileName: safeName,
+        sizeBytes,
+        extractedText: extractedText.slice(0, 32_000),
+      });
+    });
+
+    req.pipe(writeStream);
+  });
+
+  app.get('/api/files/pdf/:id', (req, res) => {
+    const rec = getScopedUploadedPdf(req.params.id);
+    if (!rec) {
+      res.status(404).json({ ok: false, error: 'PDF no encontrado o expirado.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${rec.fileName}"`);
+    res.sendFile(rec.filePath);
+  });
+
   app.post('/api/pi/stream', async (req, res) => {
     const body = (req.body || {}) as StreamRequestBody;
     const messages = Array.isArray(body.messages) ? body.messages : [];
@@ -608,9 +801,43 @@ async function startServer() {
       const systemInstruction = buildSystemInstruction(body);
       const attempts = buildStreamAttempts(body.mode);
 
-      const contents = messages.map((msg) => {
+      const ensureGeminiPdfFile = async (rec: UploadedPdfRecord) => {
+        if (rec.geminiFile?.uri) return rec.geminiFile;
+        const uploaded = await ai.files.upload({
+          file: rec.filePath,
+          config: {
+            mimeType: 'application/pdf',
+            displayName: rec.fileName,
+          },
+        });
+        let fileInfo = uploaded;
+        const fileName = fileInfo.name;
+        let attemptsLeft = 24;
+        while (fileName && fileInfo.state === 'PROCESSING' && attemptsLeft > 0) {
+          attemptsLeft--;
+          await new Promise((resolve) => setTimeout(resolve, 2500));
+          fileInfo = await ai.files.get({ name: fileName });
+        }
+        if (fileInfo.state === 'FAILED') {
+          throw new Error(`Gemini no pudo procesar el PDF "${rec.fileName}".`);
+        }
+        if (!fileInfo.uri) {
+          throw new Error(`Gemini no devolvió URI para el PDF "${rec.fileName}".`);
+        }
+        rec.geminiFile = {
+          uri: fileInfo.uri,
+          name: fileInfo.name || '',
+          mimeType: fileInfo.mimeType || 'application/pdf',
+        };
+        return rec.geminiFile;
+      };
+
+      const contents = [];
+      for (const msg of messages) {
         const parts: Array<
-          { text: string } | { inlineData: { mimeType: string; data: string } }
+          | { text: string }
+          | { inlineData: { mimeType: string; data: string } }
+          | { fileData: { fileUri: string; mimeType: string } }
         > = [];
         const attachments = Array.isArray(msg.attachments)
           ? msg.attachments.slice(0, 5)
@@ -619,10 +846,95 @@ async function startServer() {
         for (const att of attachments) {
           const safeName = String(att.name || 'archivo').slice(0, 180);
           const mime = String(att.mimeType || '').toLowerCase();
-          if (
-            (att.kind === 'image' || att.kind === 'pdf') &&
+
+          if (att.kind === 'pdf' && att.serverFileId) {
+            const uploadedRec = getScopedUploadedPdf(att.serverFileId);
+            if (uploadedRec) {
+              try {
+                const geminiFile = await ensureGeminiPdfFile(uploadedRec);
+                parts.push({
+                  fileData: {
+                    fileUri: geminiFile.uri,
+                    mimeType: geminiFile.mimeType || 'application/pdf',
+                  },
+                });
+                parts.push({
+                  text: `[Archivo adjunto PDF: ${safeName}${att.previewMeta ? ` · ${att.previewMeta}` : ''}]`,
+                });
+              } catch {
+                if (uploadedRec.extractedText) {
+                  parts.push({
+                    text: `[Documento PDF adjunto: ${safeName}${att.previewMeta ? ` (${att.previewMeta})` : ''}]\nContenido extraído:\n\`\`\`\n${uploadedRec.extractedText}\n\`\`\``,
+                  });
+                } else {
+                  parts.push({
+                    text: `[Documento PDF adjunto: ${safeName}${att.previewMeta ? ` (${att.previewMeta})` : ''} — no se pudo cargar mediante Files API]`,
+                  });
+                }
+              }
+            } else if (att.textContent) {
+              parts.push({
+                text: `[Documento PDF adjunto: ${safeName}]\nContenido extraído:\n\`\`\`\n${String(att.textContent).slice(0, 48_000)}\n\`\`\``,
+              });
+            } else {
+              parts.push({
+                text: `[Documento PDF adjunto previamente en el historial: ${safeName}]`,
+              });
+            }
+          } else if (
+            att.kind === 'pdf' &&
             att.base64Data &&
-            att.base64Data.length <= 16_000_000 &&
+            ALLOWED_INLINE_MIMES.has(mime)
+          ) {
+            if (att.base64Data.length <= 20_000_000) {
+              parts.push({
+                inlineData: {
+                  mimeType: mime,
+                  data: att.base64Data,
+                },
+              });
+              parts.push({
+                text: `[Archivo adjunto PDF: ${safeName}]`,
+              });
+            } else {
+              ensurePdfUploadDir();
+              const tmpId = `pdf_b64_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+              const tmpPath = path.join(PDF_UPLOAD_DIR, `${tmpId}.pdf`);
+              const rawBuf = Buffer.from(att.base64Data, 'base64');
+              fs.writeFileSync(tmpPath, rawBuf);
+              const rec: UploadedPdfRecord = {
+                id: tmpId,
+                userScope: piRequestVaultContext.getStore()?.userScope || null,
+                filePath: tmpPath,
+                fileName: safeName,
+                sizeBytes: rawBuf.length,
+                extractedText: extractPdfTextFromBuffer(rawBuf, 48_000, 220),
+                createdAt: Date.now(),
+              };
+              uploadedPdfRegistry.set(tmpId, rec);
+              try {
+                const geminiFile = await ensureGeminiPdfFile(rec);
+                parts.push({
+                  fileData: {
+                    fileUri: geminiFile.uri,
+                    mimeType: geminiFile.mimeType || 'application/pdf',
+                  },
+                });
+                parts.push({
+                  text: `[Archivo adjunto PDF: ${safeName}]`,
+                });
+              } catch {
+                parts.push({
+                  text: rec.extractedText
+                    ? `[Documento PDF adjunto: ${safeName}]\nContenido extraído:\n\`\`\`\n${rec.extractedText}\n\`\`\``
+                    : `[Documento PDF adjunto: ${safeName} — sin capa de texto extraíble]`,
+                });
+              }
+            }
+          } else if (
+            att.kind === 'image' &&
+            att.base64Data &&
+            att.base64Data.length <= 20_000_000 &&
             ALLOWED_INLINE_MIMES.has(mime)
           ) {
             parts.push({
@@ -632,7 +944,7 @@ async function startServer() {
               },
             });
             parts.push({
-              text: `[Archivo adjunto ${att.kind === 'pdf' ? 'PDF' : 'imagen'}: ${safeName}]`,
+              text: `[Archivo adjunto imagen: ${safeName}]`,
             });
           } else if ((att.kind === 'text' || att.kind === 'csv' || att.kind === 'zip') && att.textContent) {
             parts.push({
@@ -640,7 +952,9 @@ async function startServer() {
             });
           } else if (att.kind === 'pdf') {
             parts.push({
-              text: `[Documento PDF adjunto previamente en el historial: ${safeName}]`,
+              text: att.textContent
+                ? `[Documento PDF adjunto: ${safeName}]\nContenido extraído:\n\`\`\`\n${String(att.textContent).slice(0, 48_000)}\n\`\`\``
+                : `[Documento PDF adjunto previamente en el historial: ${safeName}]`,
             });
           }
         }
@@ -654,11 +968,11 @@ async function startServer() {
           });
         }
 
-        return {
+        contents.push({
           role: msg.role === 'assistant' ? 'model' : 'user',
           parts,
-        };
-      });
+        });
+      }
 
       let clientDisconnected = false;
       res.on('close', () => {
@@ -3347,7 +3661,8 @@ async function startServer() {
     headers: Record<string, string>,
     fallbackKind: string,
     signal?: AbortSignal,
-  ): Promise<{ dataUrl: string; mimeType: string }> {
+    options?: { allowStreamFallback?: boolean },
+  ): Promise<{ dataUrl: string; mimeType: string; streamed?: boolean }> {
     if (mediaUrl.startsWith('data:image/') || mediaUrl.startsWith('data:video/')) {
       const semi = mediaUrl.indexOf(';');
       const mimeType = semi > 5 ? mediaUrl.slice(5, semi) : inferMimeFromKind(fallbackKind);
@@ -3359,32 +3674,60 @@ async function startServer() {
     if (!checked.ok) {
       throw new Error(`URL de resultado bloqueada: ${checked.error}`);
     }
-    let assetRes = await outboundRequest(checked.url, {
-      method: 'GET',
-      headers,
-      signal,
-      proxyUrl,
-    });
-    if (!assetRes.ok && (assetRes.status === 400 || assetRes.status === 403) && (headers.Authorization || headers['x-api-key'])) {
-      const strippedHeaders = { ...headers };
-      delete strippedHeaders.Authorization;
-      delete strippedHeaders['x-api-key'];
-      assetRes = await outboundRequest(checked.url, {
+    try {
+      let assetRes = await outboundRequest(checked.url, {
         method: 'GET',
-        headers: strippedHeaders,
+        headers,
         signal,
         proxyUrl,
       });
+      if (!assetRes.ok && (assetRes.status === 400 || assetRes.status === 403) && (headers.Authorization || headers['x-api-key'])) {
+        const strippedHeaders = { ...headers };
+        delete strippedHeaders.Authorization;
+        delete strippedHeaders['x-api-key'];
+        assetRes = await outboundRequest(checked.url, {
+          method: 'GET',
+          headers: strippedHeaders,
+          signal,
+          proxyUrl,
+        });
+      }
+      if (!assetRes.ok) {
+        if (options?.allowStreamFallback) {
+          return {
+            dataUrl: checked.url,
+            mimeType: inferMimeFromKind(fallbackKind),
+            streamed: true,
+          };
+        }
+        throw new Error(`No se pudo descargar el resultado multimedia (${assetRes.status}).`);
+      }
+      const mimeType = inferMimeFromKind(fallbackKind, assetRes.contentType);
+      const maxBytes = mimeType.startsWith('video/') || fallbackKind === 'video' ? 45_000_000 : 25_000_000;
+      const buf = await readOutboundBuffer(assetRes, maxBytes);
+      return {
+        dataUrl: `data:${mimeType};base64,${buf.toString('base64')}`,
+        mimeType,
+      };
+    } catch (err) {
+      if (options?.allowStreamFallback) {
+        const guessedMime = /\.(webm)(\?|$)/i.test(checked.url)
+          ? 'video/webm'
+          : /\.(mov)(\?|$)/i.test(checked.url)
+            ? 'video/quicktime'
+            : /\.(gif)(\?|$)/i.test(checked.url)
+              ? 'image/gif'
+              : /\.(png|jpg|jpeg|webp)(\?|$)/i.test(checked.url)
+                ? 'image/png'
+                : inferMimeFromKind(fallbackKind);
+        return {
+          dataUrl: checked.url,
+          mimeType: guessedMime,
+          streamed: true,
+        };
+      }
+      throw err;
     }
-    if (!assetRes.ok) {
-      throw new Error(`No se pudo descargar el resultado multimedia (${assetRes.status}).`);
-    }
-    const mimeType = inferMimeFromKind(fallbackKind, assetRes.contentType);
-    const buf = await readOutboundBuffer(assetRes, 25_000_000);
-    return {
-      dataUrl: `data:${mimeType};base64,${buf.toString('base64')}`,
-      mimeType,
-    };
   }
 
   function readJsonPath(obj: unknown, dotPath?: string): unknown {
@@ -4122,7 +4465,7 @@ async function startServer() {
     const controller = new AbortController();
     const timer = setTimeout(
       () => controller.abort(),
-      engine === 'perchance-bridge' ? 185000 : 90000,
+      engine === 'perchance-bridge' ? 185000 : kind === 'video' || engine === 'frameo' ? 180000 : 120000,
     );
 
     try {
@@ -4520,7 +4863,10 @@ async function startServer() {
       // Direct binary image/video response (e.g. HuggingFace Inference)
       if (ct.startsWith('image/') || ct.startsWith('video/')) {
         const mimeType = inferMimeFromKind(kind, ct);
-        const buf = await readOutboundBuffer(upstreamRes, 25_000_000);
+        const buf = await readOutboundBuffer(
+          upstreamRes,
+          mimeType.startsWith('video/') || kind === 'video' ? 45_000_000 : 25_000_000,
+        );
         res.json({
           ok: true,
           status: 'completed',
@@ -4595,14 +4941,16 @@ async function startServer() {
           buildMediaAuthHeaders(resolvedSecret.key, authMode, customHdr, false),
           kind,
           controller.signal,
+          { allowStreamFallback: kind === 'video' },
         );
         res.json({
           ok: true,
           status: 'completed',
           kind,
           mimeType: downloaded.mimeType,
-          dataUrl: downloaded.dataUrl,
+          dataUrl: downloaded.dataUrl || signal.mediaUrl,
           sourceUrl: signal.mediaUrl,
+          ...(downloaded.streamed ? { streamed: true } : {}),
           width: dims.width,
           height: dims.height,
           engineLabel: `${engine}${model ? ` (${model})` : ''}`,
@@ -4749,13 +5097,16 @@ async function startServer() {
           proxyResolved.url,
           headers,
           kind,
+          undefined,
+          { allowStreamFallback: kind === 'video' },
         );
         res.json({
           ok: true,
           status: 'completed',
           mimeType: downloaded.mimeType,
-          dataUrl: downloaded.dataUrl,
+          dataUrl: downloaded.dataUrl || signal.mediaUrl,
           sourceUrl: signal.mediaUrl,
+          ...(downloaded.streamed ? { streamed: true } : {}),
         });
         return;
       }
@@ -6684,8 +7035,16 @@ async function startServer() {
     );
   }
 
-  function extractFrameoOutputs(gen: Record<string, unknown>): Array<{ url: string; mimeType?: string }> {
+  function extractFrameoOutputs(
+    gen: Record<string, unknown>,
+    fallbackKind?: 'image' | 'video',
+  ): Array<{ url: string; mimeType?: string }> {
     if (!Array.isArray(gen.outputs)) return [];
+    const inferredDefaultMime =
+      fallbackKind === 'image' ||
+      String(gen.type || gen.kind || gen.modality || '').toLowerCase().includes('image')
+        ? 'image/png'
+        : 'video/mp4';
     const out: Array<{ url: string; mimeType?: string }> = [];
     for (const item of gen.outputs) {
       if (item && typeof item === 'object') {
@@ -6701,7 +7060,9 @@ async function startServer() {
                   ? 'image/png'
                   : /\.gif(\?|$)/i.test(url)
                     ? 'image/gif'
-                    : 'video/mp4';
+                    : /\.(mp4|webm|mov)(\?|$)/i.test(url)
+                      ? 'video/mp4'
+                      : inferredDefaultMime;
           out.push({ url, mimeType });
         }
       }
@@ -6832,7 +7193,7 @@ async function startServer() {
 
       if (params.toolName === 'frameo_generate_and_wait' && genId) {
         let status = typeof latest.status === 'string' ? latest.status.toLowerCase() : '';
-        for (let attempt = 0; attempt < 18 && (status === 'queued' || status === 'running'); attempt++) {
+        for (let attempt = 0; attempt < 28 && (status === 'queued' || status === 'running' || status === 'processing'); attempt++) {
           if (params.signal?.aborted) break;
           await new Promise<void>((resolve) => {
             const t = setTimeout(resolve, 4000);
@@ -6867,7 +7228,14 @@ async function startServer() {
         }
       }
 
-      const outputs = extractFrameoOutputs(latest);
+      const modelHint = String(args.model || latest.model || '').toLowerCase();
+      const inferredKind: 'image' | 'video' | undefined =
+        /(imagen|flux|dall|sdxl|nano.?banana|image|photo)/i.test(modelHint)
+          ? 'image'
+          : /(veo|sora|kling|luma|runway|wan|video|reel)/i.test(modelHint)
+            ? 'video'
+            : undefined;
+      const outputs = extractFrameoOutputs(latest, inferredKind);
       const content: Array<{ type: string; text?: string; uri?: string; mimeType?: string; name?: string }> = [
         {
           type: 'text',
@@ -6945,7 +7313,7 @@ async function startServer() {
     if (method === 'tools/call') {
       const p = (rpc.params || {}) as { name?: string; arguments?: Record<string, unknown> };
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 90000);
+      const timer = setTimeout(() => controller.abort(), 180000);
       try {
         const result = await executeBuiltinFrameoMcpTool({
           toolName: String(p.name || ''),
@@ -7378,7 +7746,7 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 90000);
+    const timer = setTimeout(() => controller.abort(), 180000);
     const startedAt = Date.now();
 
     if (!isBuiltinFrameo && transportPref !== 'stdio') {
@@ -7619,13 +7987,20 @@ async function startServer() {
           return;
         }
         try {
+          const inferredHint =
+            hintMime?.startsWith('video/') || /\.(mp4|webm|mov)(\?|$)/i.test(candidateUrl)
+              ? 'video'
+              : hintMime === 'image/gif' || /\.gif(\?|$)/i.test(candidateUrl)
+                ? 'gif'
+                : 'image';
           const dl = await downloadMediaToDataUrl(
             candidateUrl,
             allowLocal,
             proxyResolved.url,
             headers,
-            hintMime?.startsWith('video/') ? 'video' : 'image',
+            inferredHint,
             controller.signal,
+            { allowStreamFallback: true },
           );
           assets.push({
             kind: dl.mimeType.startsWith('video/')
@@ -7636,28 +8011,98 @@ async function startServer() {
                   ? 'gif'
                   : 'image',
             mimeType: dl.mimeType,
-            dataUrl: dl.dataUrl,
+            dataUrl: dl.dataUrl || candidateUrl,
             sourceUrl: candidateUrl,
             name: label,
           });
         } catch {
-          // If download fails, preserve URL in textOutputs
+          // If URL check itself fails (e.g. non-public or blocked), keep URL in textOutputs
           textOutputs.push(candidateUrl);
         }
       };
 
+      const seenAssetKeys = new Set<string>();
       const inspectStructuredPayload = async (obj: unknown) => {
         if (!obj || typeof obj !== 'object') return;
-        const sig = extractMediaSignalDeep(obj);
-        if (sig.b64) {
-          assets.push({
-            kind: 'image',
-            mimeType: 'image/png',
-            dataUrl: sig.b64.startsWith('data:') ? sig.b64 : `data:image/png;base64,${sig.b64}`,
-            name: toolName,
-          });
-        } else if (sig.mediaUrl) {
-          await pushAssetFromUrlOrData(sig.mediaUrl, undefined, toolName);
+        const collectUrls = async (node: unknown, depth = 0, hint?: string) => {
+          if (!node || depth > 5 || assets.length >= 8) return;
+          if (typeof node === 'string') {
+            const s = node.trim();
+            if (!s) return;
+            const looksMediaUrl =
+              s.startsWith('data:image/') ||
+              s.startsWith('data:video/') ||
+              (/^https?:\/\//i.test(s) &&
+                (/\.(png|jpg|jpeg|webp|gif|mp4|webm|mov)(\?|$)/i.test(s) ||
+                  s.includes('fal.media') ||
+                  s.includes('replicate.delivery') ||
+                  s.includes('frameo.ai') ||
+                  s.includes('/file=') ||
+                  hint === 'video_url' ||
+                  hint === 'image_url' ||
+                  hint === 'gif_url' ||
+                  hint === 'signed_url' ||
+                  hint === 'download_url'));
+            if (looksMediaUrl && !seenAssetKeys.has(s)) {
+              seenAssetKeys.add(s);
+              const inferredMime =
+                hint === 'video_url' || /\.(mp4|webm|mov)(\?|$)/i.test(s)
+                  ? 'video/mp4'
+                  : hint === 'gif_url' || /\.gif(\?|$)/i.test(s)
+                    ? 'image/gif'
+                    : undefined;
+              await pushAssetFromUrlOrData(s, inferredMime, toolName);
+            }
+            return;
+          }
+          if (Array.isArray(node)) {
+            for (const item of node.slice(0, 8)) {
+              await collectUrls(item, depth + 1, hint);
+            }
+            return;
+          }
+          if (typeof node === 'object') {
+            const r = node as Record<string, unknown>;
+            const rMime = typeof r.mime_type === 'string'
+              ? r.mime_type
+              : typeof r.mimeType === 'string'
+                ? r.mimeType
+                : undefined;
+            for (const k of ['video_base64', 'image_base64', 'b64_json', 'base64']) {
+              const v = r[k];
+              if (typeof v === 'string' && v.length > 100 && !seenAssetKeys.has(v.slice(0, 64))) {
+                seenAssetKeys.add(v.slice(0, 64));
+                const isVid = k === 'video_base64' || (rMime || '').startsWith('video/');
+                const mime = rMime || (isVid ? 'video/mp4' : 'image/png');
+                assets.push({
+                  kind: isVid ? 'video' : mime === 'image/gif' ? 'gif' : 'image',
+                  mimeType: mime,
+                  dataUrl: v.startsWith('data:') ? v : `data:${mime};base64,${v}`,
+                  name: toolName,
+                });
+              }
+            }
+            for (const k of ['video_url', 'videoUrl', 'image_url', 'imageUrl', 'gif_url', 'media_url', 'artifact_url', 'file_url', 'preview_url', 'signed_url', 'download_url', 'downloadUrl', 'url', 'videos', 'images', 'outputs', 'output', 'media', 'assets', 'artifacts', 'results', 'result', 'data']) {
+              if (k in r) await collectUrls(r[k], depth + 1, k);
+            }
+          }
+        };
+
+        await collectUrls(obj, 0);
+
+        if (assets.length === 0) {
+          const sig = extractMediaSignalDeep(obj);
+          if (sig.b64) {
+            assets.push({
+              kind: 'image',
+              mimeType: 'image/png',
+              dataUrl: sig.b64.startsWith('data:') ? sig.b64 : `data:image/png;base64,${sig.b64}`,
+              name: toolName,
+            });
+          } else if (sig.mediaUrl) {
+            const isVid = /\.(mp4|webm|mov)(\?|$)/i.test(sig.mediaUrl);
+            await pushAssetFromUrlOrData(sig.mediaUrl, isVid ? 'video/mp4' : undefined, toolName);
+          }
         }
         const rec = obj as Record<string, unknown>;
         if (Array.isArray(rec.files)) {
@@ -7676,6 +8121,14 @@ async function startServer() {
           const mime = (item.mimeType || 'image/png').toLowerCase();
           assets.push({
             kind: mime === 'image/gif' ? 'gif' : 'image',
+            mimeType: mime,
+            dataUrl: item.data.startsWith('data:') ? item.data : `data:${mime};base64,${item.data}`,
+            name: item.name || toolName,
+          });
+        } else if (item.type === 'video' && item.data) {
+          const mime = (item.mimeType || 'video/mp4').toLowerCase();
+          assets.push({
+            kind: 'video',
             mimeType: mime,
             dataUrl: item.data.startsWith('data:') ? item.data : `data:${mime};base64,${item.data}`,
             name: item.name || toolName,

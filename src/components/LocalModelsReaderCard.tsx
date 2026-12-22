@@ -584,7 +584,7 @@ export function LocalModelsReaderCard({
       {/* Recognized local models list */}
       {models.length > 0 ? (
         <div className="space-y-1.5 max-h-72 overflow-y-auto pr-0.5">
-          {models.map((m) => {
+          {models.map((m, idx) => {
             const isActiveOllama =
               (m.source === 'ollama-live' || m.source === 'ollama-disk') &&
               config.aiProvider === 'ollama' &&
@@ -608,10 +608,11 @@ export function LocalModelsReaderCard({
               .filter(Boolean)
               .join(' · ');
             const isLoading = activatingId === m.id;
+            const rowKey = `${m.id}:${m.filePath || m.ollamaTag || m.name}:${m.sizeBytes ?? 0}:${idx}`;
 
             return (
               <div
-                key={m.id}
+                key={rowKey}
                 className={`rounded-lg border p-2.5 transition-colors ${
                   isActive
                     ? 'border-blue-600 bg-blue-50/70 dark:border-cyan-400 dark:bg-cyan-950/35'

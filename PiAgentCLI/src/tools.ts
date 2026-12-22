@@ -886,18 +886,32 @@ export async function executeCliTool(
           /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
         const snipRe =
           /<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+        const decodeHtmlEntities = (s: string): string =>
+          s
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#x27;|&#39;|&apos;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&nbsp;/g, ' ');
         const links: Array<{ url: string; title: string }> = [];
         let m: RegExpExecArray | null;
         while ((m = linkRe.exec(res.text)) !== null && links.length < 8) {
-          let href = m[1].replace(/&amp;/g, '&');
+          let href = decodeHtmlEntities(m[1]);
           const uddg = href.match(/[?&]uddg=([^&]+)/);
           if (uddg?.[1]) href = decodeURIComponent(uddg[1]);
-          const title = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+          const title = decodeHtmlEntities(
+            m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(),
+          );
           links.push({ url: href, title });
         }
         const snippets: string[] = [];
         while ((m = snipRe.exec(res.text)) !== null && snippets.length < 8) {
-          snippets.push(m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+          snippets.push(
+            decodeHtmlEntities(
+              m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(),
+            ),
+          );
         }
         for (let i = 0; i < links.length; i++) {
           results.push({

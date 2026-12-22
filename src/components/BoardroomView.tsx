@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import {
-  AtSign,
   BookmarkPlus,
   Briefcase,
   Check,
@@ -23,7 +22,6 @@ import {
   MessageSquare,
   Mic,
   MicOff,
-  Paperclip,
   Plus,
   Search,
   Send,
@@ -87,6 +85,11 @@ import {
 } from '../lib/zipProjectEngine';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
+import {
+  ComposerActionsSelector,
+  ComposerLanguageSelect,
+  ComposerModelSelector,
+} from './ComposerToolbarSelectors';
 import { VoiceWaveform } from './VoiceWaveform';
 import type {
   AgentRole,
@@ -1301,8 +1304,8 @@ export function BoardroomView({
                 mappedEngine === 'frameo' ? 'FRAMEO_API_KEY' : 'OPENAI_API_KEY',
               authMode: 'bearer',
             });
-            if (polled.ok && polled.dataUrl) {
-              dataUrl = polled.dataUrl;
+            if (polled.ok && (polled.dataUrl || polled.sourceUrl)) {
+              dataUrl = polled.dataUrl || polled.sourceUrl || '';
               mimeType = polled.mimeType || mimeType;
               sourceUrl = polled.sourceUrl;
               break;
@@ -1311,8 +1314,8 @@ export function BoardroomView({
               throw new Error(polled.error || 'Falló la generación de media.');
             }
           }
-        } else if (res.dataUrl) {
-          dataUrl = res.dataUrl;
+        } else if (res.dataUrl || res.sourceUrl) {
+          dataUrl = res.dataUrl || res.sourceUrl || '';
           mimeType = res.mimeType || mimeType;
           sourceUrl = res.sourceUrl;
         }
@@ -2969,36 +2972,53 @@ export function BoardroomView({
                   />
 
                   <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-1.5 dark:border-slate-800/70">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={triggerBoardAtHelper}
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <ComposerActionsSelector
                         disabled={Boolean(runningRoleId)}
-                        title="Invocar conector MCP con @"
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-cyan-700 hover:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-950/50"
-                      >
-                        <AtSign className="h-3.5 w-3.5" />
-                        <span>MCP</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={Boolean(runningRoleId)}
-                        title="Adjuntar imagen, PDF, proyecto .ZIP, TXT o CSV"
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                      >
-                        <Paperclip className="h-3.5 w-3.5" />
-                        <span>Archivo / .ZIP</span>
-                      </button>
+                        onTriggerMcp={triggerBoardAtHelper}
+                        onAttachFile={() => fileInputRef.current?.click()}
+                        onOpenStudio={() => {
+                          setStudioOpen((v) => !v);
+                          setWebDrawerOpen(false);
+                        }}
+                        studioLabel="Estudio"
+                        studioSubtitle="Crear imagen / video en la Mesa Redonda"
+                        onOpenWebIntegrate={onOpenWebAgentModal}
+                        extraWebSearch={{
+                          onToggleDrawer: () => {
+                            setWebDrawerOpen((v) => !v);
+                            setStudioOpen(false);
+                          },
+                          autoWebResearch,
+                          onToggleAutoWeb: () => setAutoWebResearch((v) => !v),
+                        }}
+                      />
 
+                      {onUpdateConfig && (
+                        <ComposerModelSelector
+                          config={config}
+                          disabled={Boolean(runningRoleId)}
+                          onUpdateConfig={onUpdateConfig}
+                        />
+                      )}
+
+                      {onUpdateConfig && (
+                        <ComposerLanguageSelect
+                          value={config.voiceLanguage}
+                          onChange={(next) => onUpdateConfig({ voiceLanguage: next })}
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {onToggleListening && (
                         <button
                           type="button"
                           onClick={onToggleListening}
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          className={`inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border px-3 sm:px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
                             isListening
-                              ? 'bg-rose-600 text-white'
-                              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                              ? 'border-rose-600 bg-rose-600 text-white hover:bg-rose-700'
+                              : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
                           }`}
                         >
                           {isListening ? (
@@ -3006,67 +3026,22 @@ export function BoardroomView({
                           ) : (
                             <Mic className="h-3.5 w-3.5" />
                           )}
-                          <span>{isListening ? 'Detener voz' : 'Voz'}</span>
+                          <span>{isListening ? 'Detener' : 'Voz'}</span>
                         </button>
                       )}
 
                       <button
-                        type="button"
-                        onClick={() => {
-                          setStudioOpen((v) => !v);
-                          setWebDrawerOpen(false);
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                          studioOpen
-                            ? 'bg-cyan-600 text-white'
-                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                        }`}
+                        type="submit"
+                        disabled={
+                          (!chatInput.trim() && pendingAttachments.length === 0) ||
+                          Boolean(runningRoleId)
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
                       >
-                        <Sparkles className="h-3.5 w-3.5 text-cyan-500" />
-                        <span>Imagen / Video</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWebDrawerOpen((v) => !v);
-                          setStudioOpen(false);
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                          webDrawerOpen
-                            ? 'bg-blue-600 text-white'
-                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <Globe className="h-3.5 w-3.5 text-blue-500 dark:text-cyan-400" />
-                        <span>Investigar Web</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAutoWebResearch((v) => !v)}
-                        title="Cuando está activo, PiAgent busca automáticamente en Internet antes de que los roles respondan"
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
-                          autoWebResearch
-                            ? 'border-cyan-500/60 bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300'
-                            : 'border-slate-200 text-slate-500 hover:text-slate-800 dark:border-slate-800 dark:text-slate-400'
-                        }`}
-                      >
-                        <span>Auto-Web: {autoWebResearch ? 'ON' : 'OFF'}</span>
+                        <Send className="h-3.5 w-3.5" />
+                        <span>Enviar</span>
                       </button>
                     </div>
-
-                    <button
-                      type="submit"
-                      disabled={
-                        (!chatInput.trim() && pendingAttachments.length === 0) ||
-                        Boolean(runningRoleId)
-                      }
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-blue-600 dark:hover:bg-blue-500 shrink-0"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      <span>Sesionar</span>
-                    </button>
                   </div>
                 </div>
               </form>

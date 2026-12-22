@@ -14,6 +14,7 @@ import {
 } from './vaultBridge.ts';
 import { outboundHttpRequest } from './tools.ts';
 import { ANSI } from './ui.ts';
+import { PIAGENT_CLI_VERSION } from './version.ts';
 
 export type DiscoveryKind =
   | 'gemini'
@@ -58,6 +59,8 @@ export type LocalConfigIntent =
   | { kind: 'proxy' }
   | { kind: 'roles' }
   | { kind: 'menu' }
+  | { kind: 'memories' }
+  | { kind: 'help' }
   | { kind: 'status' };
 
 function buildProxyAuthHeader(
@@ -561,7 +564,7 @@ export function formatConfigSummary(session: AuthenticatedCliSession): string {
       : 'Directo (sin proxy)';
 
   return [
-    `${ANSI.cyan}${ANSI.bold}Estado actual de PiAgentCLI${ANSI.reset}`,
+    `${ANSI.cyan}${ANSI.bold}Estado actual de PiAgentCLI v${PIAGENT_CLI_VERSION}${ANSI.reset}`,
     `  ${ANSI.gray}Motor / Webservice:${ANSI.reset} ${desc.label}`,
     `  ${ANSI.gray}Modelo activo:${ANSI.reset}      ${ANSI.brightCyan}${desc.model || '(sin definir)'}${ANSI.reset}`,
     `  ${ANSI.gray}Endpoint:${ANSI.reset}           ${desc.baseUrl || '(nativo)'}`,
@@ -702,6 +705,22 @@ export function matchLocalConfigIntent(rawInput: string): LocalConfigIntent | nu
     )
   ) {
     return { kind: 'roles' };
+  }
+
+  // Help / quick natural overview
+  if (/^(ayuda|help|\?|comandos|\/help|\/ayuda)$/i.test(lower)) {
+    return { kind: 'help' };
+  }
+
+  // Memory vault inspection & management
+  if (
+    /^(memorias|memoria|recuerdos|\/memories|\/memory)$/i.test(lower) ||
+    /\b(ver|listar|mostrar|muestra|gestionar|borrar|eliminar|olvidar)\s+(?:las\s+|mis\s+|una\s+|la\s+)?(memorias|memoria|recuerdos)\b/i.test(
+      lower,
+    ) ||
+    /\bqu[eé]\s+(recuerdas|has\s+aprendido|tienes\s+en\s+memoria)\b/i.test(lower)
+  ) {
+    return { kind: 'memories' };
   }
 
   return null;
@@ -1824,6 +1843,72 @@ export async function interactiveSwitchRole(
   }
 }
 
+export function printCliHelp(): void {
+  console.log('');
+  console.log(`${ANSI.cyan}${ANSI.bold}PiAgentCLI v${PIAGENT_CLI_VERSION} · Guía rápida${ANSI.reset}`);
+  console.log(`${ANSI.dim}Puedes hablar normalmente o usar estas frases en cualquier momento:${ANSI.reset}`);
+  console.log(`  ${ANSI.cyan}• cambiar modelo${ANSI.reset}      Descubre y elige otro modelo en vivo`);
+  console.log(`  ${ANSI.cyan}• cambiar webservice${ANSI.reset}  Alterna entre Gemini, OneAI, OpenAI, Ollama o tus APIs`);
+  console.log(`  ${ANSI.cyan}• agregar webservice${ANSI.reset}  Registra un nuevo proveedor o endpoint`);
+  console.log(`  ${ANSI.cyan}• memorias${ANSI.reset}            Revisa o elimina lo que PiAgentCLI ha aprendido`);
+  console.log(`  ${ANSI.cyan}• llaves / proxy / roles${ANSI.reset} Gestiona tu bóveda cifrada, red y rol activo`);
+  console.log(`  ${ANSI.cyan}• config / estado${ANSI.reset}     Abre el menú completo o muestra tu configuración actual`);
+  console.log(`  ${ANSI.cyan}• salir${ANSI.reset}               Cierra la sesión de forma segura\n`);
+}
+
+export async function interactiveManageMemories(
+  session: AuthenticatedCliSession,
+  rl: readline.Interface,
+): Promise<void> {
+  while (true) {
+    const list = session.memories;
+    console.log('');
+    console.log(`${ANSI.cyan}${ANSI.bold}Memorias aprendidas en tu bóveda (${list.length}/300)${ANSI.reset}`);
+    if (list.length === 0) {
+      console.log(`  ${ANSI.gray}Todavía no hay memorias guardadas.${ANSI.reset}\n`);
+      return;
+    }
+
+    const shown = list.slice(0, 20);
+    shown.forEach((m, idx) => {
+      const pinTag = m.pinned ? ` ${ANSI.yellow}[fijada]${ANSI.reset}` : '';
+      const reinf = (m.reinforcements || 1) > 1 ? ` ${ANSI.gray}(x${m.reinforcements})${ANSI.reset}` : '';
+      console.log(
+        `  ${ANSI.cyan}${String(idx + 1).padStart(2, ' ')}.${ANSI.reset} [${m.category}] ${m.content.slice(0, 120)}${m.content.length > 120 ? '…' : ''}${reinf}${pinTag}`,
+      );
+    });
+    if (list.length > 20) {
+      console.log(`  ${ANSI.gray}... y ${list.length - 20} memorias más en la bóveda.${ANSI.reset}`);
+    }
+    console.log('');
+    console.log(`  ${ANSI.gray}Escribe "d <n>" para olvidar una memoria, "nueva" para agregar una, o Enter para volver.${ANSI.reset}`);
+    const opt = await ask(rl, 'Opción: ');
+    if (!opt || isCancelCmd(opt) || isBackCmd(opt)) return;
+
+    if (/^(nueva|agregar|añadir|\+)$/i.test(opt)) {
+      const txt = await ask(rl, 'Qué quieres que recuerde siempre: ');
+      if (txt && !isCancelCmd(txt)) {
+        session.saveMemoryToVault(txt, 'preferencias', 5);
+        console.log(`${ANSI.green}✓ Memoria guardada en la bóveda compartida.${ANSI.reset}`);
+      }
+      continue;
+    }
+
+    const delMatch = opt.match(/^(?:d|b|borrar|eliminar|olvidar)\s+(\d+)$/i);
+    if (delMatch) {
+      const idx = Number(delMatch[1]) - 1;
+      const res = session.deleteMemoryFromVault(idx);
+      if (res.ok) {
+        console.log(`${ANSI.green}✓ Memoria eliminada.${ANSI.reset}`);
+      } else {
+        console.log(`${ANSI.yellow}${res.error}${ANSI.reset}`);
+      }
+      continue;
+    }
+    console.log(`${ANSI.yellow}Opción no reconocida. Usa "d <n>", "nueva" o Enter.${ANSI.reset}`);
+  }
+}
+
 export async function interactiveConfigMenu(
   session: AuthenticatedCliSession,
   rl: readline.Interface,
@@ -1840,6 +1925,7 @@ export async function interactiveConfigMenu(
     console.log(`  ${ANSI.cyan}6.${ANSI.reset} Gestionar llaves de la bóveda`);
     console.log(`  ${ANSI.cyan}7.${ANSI.reset} Configurar proxy`);
     console.log(`  ${ANSI.cyan}8.${ANSI.reset} Cambiar rol`);
+    console.log(`  ${ANSI.cyan}9.${ANSI.reset} Ver / gestionar memorias aprendidas`);
     console.log(`  ${ANSI.cyan}Enter.${ANSI.reset} Volver al chat`);
     const choice = await ask(rl, 'Opción: ');
     if (!choice) return;
@@ -1852,6 +1938,7 @@ export async function interactiveConfigMenu(
     else if (choice === '6') await interactiveManageSecrets(session, rl);
     else if (choice === '7') await interactiveManageProxy(session, rl);
     else if (choice === '8') await interactiveSwitchRole(session, rl);
+    else if (choice === '9') await interactiveManageMemories(session, rl);
   }
 }
 
@@ -1860,13 +1947,31 @@ export async function interactiveRecoveryOnModelError(
   rl: readline.Interface,
   errMsg: string,
 ): Promise<'retry' | 'handled' | 'cancel'> {
-  const isOverloaded = /\b(503|429|502|504|unavailable|overloaded|high demand|resource_exhausted)\b/i.test(
+  const isOverloaded = /\b(503|429|502|504|unavailable|overloaded|high demand|resource_exhausted|saturado|cuota|límite)\b/i.test(
     errMsg,
   );
+  const desc = getActiveEndpointDescriptor(session);
+  const altModels = desc.cachedModels
+    .filter((m) => m && m !== desc.model)
+    .slice(0, 3);
+  const altProviders = listAllWebservices(session)
+    .filter((w) => !w.active && w.hasKey)
+    .slice(0, 2);
+
   console.log('');
   console.log(
     `${ANSI.yellow}${isOverloaded ? 'Este modelo está saturado o no disponible temporalmente.' : 'No se pudo completar la petición con el modelo/proveedor actual.'}${ANSI.reset}`,
   );
+  if (altModels.length > 0) {
+    console.log(
+      `${ANSI.gray}  Modelos alternativos en este conector:${ANSI.reset} ${altModels.join(', ')}`,
+    );
+  }
+  if (altProviders.length > 0) {
+    console.log(
+      `${ANSI.gray}  Otros proveedores con llave lista:${ANSI.reset} ${altProviders.map((p) => p.label).join(', ')}`,
+    );
+  }
   console.log(`  ${ANSI.cyan}1.${ANSI.reset} Cambiar de modelo ahora`);
   console.log(`  ${ANSI.cyan}2.${ANSI.reset} Cambiar de webservice / proveedor`);
   console.log(`  ${ANSI.cyan}3.${ANSI.reset} Agregar un nuevo webservice`);

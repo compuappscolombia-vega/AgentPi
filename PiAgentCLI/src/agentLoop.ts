@@ -5,6 +5,10 @@ import {
   type AuthenticatedCliSession,
 } from './vaultBridge.ts';
 import {
+  buildProviderReliabilityLearning,
+  extractTurnLearnings,
+} from './autoLearner.ts';
+import {
   CLI_TOOL_DEFINITIONS,
   executeCliTool,
   isMediaCreationRequest,
@@ -46,10 +50,63 @@ export function isModelOrProviderError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err || '');
   return (
     TRANSIENT_ERROR_RE.test(msg) ||
-    /\b(400|401|403|404|model|api key|llave|clave|proveedor|webservice|anthropic|ollama|rest|not found|unauthorized|forbidden|quota|rate limit)\b/i.test(
+    /\b(400|401|403|404|model|api key|llave|clave|proveedor|webservice|anthropic|ollama|rest|not found|unauthorized|forbidden|quota|rate limit|saturado|no disponible|demanda|credencial)\b/i.test(
       msg,
     )
   );
+}
+
+/**
+ * Parses nested JSON error envelopes returned by Gemini/OpenAI/Anthropic/Ollama
+ * into a concise, natural Spanish message instead of dumping raw JSON.
+ */
+export function formatFriendlyProviderError(
+  providerName: string,
+  status: number,
+  rawText: string,
+): string {
+  let detail = '';
+  let statusCode = '';
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    const obj = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (obj && typeof obj === 'object') {
+      const rec = obj as {
+        error?: { message?: string; status?: string; code?: number | string } | string;
+        message?: string;
+        detail?: string;
+      };
+      if (typeof rec.error === 'string') {
+        detail = rec.error;
+      } else if (rec.error && typeof rec.error === 'object') {
+        detail = String(rec.error.message || '').trim();
+        statusCode = String(rec.error.status || rec.error.code || '').trim();
+      } else {
+        detail = String(rec.message || rec.detail || '').trim();
+      }
+    }
+  } catch {
+    detail = (rawText || '').replace(/\s+/g, ' ').trim();
+  }
+
+  const combined = `${status} ${statusCode} ${detail}`.toLowerCase();
+  if (
+    status === 503 ||
+    /high demand|overloaded|unavailable|spikes in demand/.test(combined)
+  ) {
+    return `${providerName} (503): este modelo está saturado temporalmente por alta demanda. Puedes reintentar en unos segundos o elegir otro modelo/proveedor.`;
+  }
+  if (status === 429 || /quota|rate.?limit|resource_exhausted|too many requests/.test(combined)) {
+    return `${providerName} (429): se alcanzó el límite temporal de peticiones o cuota. Espera un momento o cambia de modelo/proveedor.`;
+  }
+  if (status === 401 || status === 403 || /invalid api key|unauthorized|forbidden|permission/.test(combined)) {
+    return `${providerName} (${status}): la clave API fue rechazada o no tiene permisos para este modelo. Revisa tu llave en la bóveda.`;
+  }
+  if (status === 404 || /not found|does not exist|unknown model/.test(combined)) {
+    return `${providerName} (${status}): el modelo o endpoint no existe. Usa "cambiar modelo" para listar los disponibles.`;
+  }
+  const cleanDetail = detail ? detail.slice(0, 240) : 'sin detalle adicional';
+  return `${providerName} (${status}): ${cleanDetail}`;
 }
 
 async function httpWithTransientRetry(
@@ -330,7 +387,8 @@ function buildCliSystemInstruction(
     `Directorio de trabajo actual (cwd): ${cwd}.`,
     '',
     'Comportamiento y capacidades:',
-    '- Conversa de forma natural, clara y humana en el idioma del usuario. Nunca le pidas al usuario usar comandos con barra (/comando) ni sintaxis especial.',
+    '- Conversa de forma natural, cercana, directa y humana en el idioma del usuario (por defecto español claro). Nunca le pidas usar comandos con barra (/comando) ni sintaxis técnica.',
+    '- Cuando el usuario haga una petición amplia o poco específica (por ejemplo, "necesito automatizar una tarea"), responde con calidez, ofrece 2 o 3 opciones concretas y haz una sola pregunta breve para empezar de inmediato.',
     '- Puedes resolver consultas generales, crear sitios web y aplicaciones completas, codificar, editar archivos quirúrgicamente, ejecutar comandos/scripts/servidores, verificar compilaciones y pruebas, buscar en la web, guardar memorias, cambiar de rol, descubrir y cambiar modelos, agregar/editar/eliminar webservices, guardar llaves cifradas y configurar el proxy.',
     '- Ante tareas complejas o de desarrollo: explora el entorno con herramientas, implementa paso a paso, y VERIFICA ejecutando compilación, linter o pruebas antes de confirmar el resultado.',
     '- Sé transparente y exacto: reporta únicamente archivos creados/editados y salidas reales de comandos.',
@@ -344,7 +402,7 @@ function buildCliSystemInstruction(
     lines.push('', `Notas del usuario:\n${session.config.userNotes.trim()}`);
   }
   if (topMemories) {
-    lines.push('', `Memorias relevantes:\n${topMemories}`);
+    lines.push('', `Memorias relevantes aprendidas:\n${topMemories}`);
   }
 
   return lines.join('\n');
@@ -410,56 +468,99 @@ export class CliAgentRunner {
 
     const provider = resolveCliProvider(this.session);
     const systemInstruction = buildCliSystemInstruction(this.session, this.cwd);
+    const toolSummaries: string[] = [];
     const toolCtx: CliToolContext = {
       cwd: this.cwd,
       session: this.session,
       proxyUrl: provider.proxyUrl,
       proxyAuthHeader: provider.proxyAuthHeader,
-      onToolEvent: this.onToolEvent,
+      onToolEvent: (label) => {
+        if (toolSummaries.length < 24) {
+          toolSummaries.push(label);
+        }
+        this.onToolEvent?.(label);
+      },
     };
 
     let replyText = '';
-    if (provider.kind === 'gemini') {
-      replyText = await this.runGeminiTurn(
-        provider,
-        systemInstruction,
-        userMessage,
-        toolCtx,
-      );
-    } else if (provider.kind === 'anthropic') {
-      replyText = await this.runAnthropicTurn(
-        provider,
-        systemInstruction,
-        userMessage,
-        toolCtx,
-      );
-    } else if (provider.kind === 'ollama') {
-      replyText = await this.runOllamaTurn(
-        provider,
-        systemInstruction,
-        userMessage,
-        toolCtx,
-      );
-    } else if (provider.kind === 'custom-rest') {
-      replyText = await this.runCustomRestTurn(
-        provider,
-        systemInstruction,
-        userMessage,
-        toolCtx,
-      );
-    } else {
-      replyText = await this.runOpenAiCompatTurn(
-        provider,
-        systemInstruction,
-        userMessage,
-        toolCtx,
-      );
+    try {
+      if (provider.kind === 'gemini') {
+        replyText = await this.runGeminiTurn(
+          provider,
+          systemInstruction,
+          userMessage,
+          toolCtx,
+        );
+      } else if (provider.kind === 'anthropic') {
+        replyText = await this.runAnthropicTurn(
+          provider,
+          systemInstruction,
+          userMessage,
+          toolCtx,
+        );
+      } else if (provider.kind === 'ollama') {
+        replyText = await this.runOllamaTurn(
+          provider,
+          systemInstruction,
+          userMessage,
+          toolCtx,
+        );
+      } else if (provider.kind === 'custom-rest') {
+        replyText = await this.runCustomRestTurn(
+          provider,
+          systemInstruction,
+          userMessage,
+          toolCtx,
+        );
+      } else {
+        replyText = await this.runOpenAiCompatTurn(
+          provider,
+          systemInstruction,
+          userMessage,
+          toolCtx,
+        );
+      }
+    } catch (err) {
+      if (isTransientProviderError(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const statusMatch = msg.match(/\b(429|502|503|504)\b/);
+        const note = buildProviderReliabilityLearning(
+          provider.label,
+          statusMatch?.[1] || 'saturación temporal',
+        );
+        try {
+          this.session.saveMemoryToVault(note.content, note.category, note.importance);
+        } catch {
+          // Non-fatal learning persistence failure
+        }
+      }
+      throw err;
     }
 
     this.history.push({ role: 'user', content: userMessage });
     this.history.push({ role: 'assistant', content: replyText });
     if (this.history.length > 30) {
       this.history = this.history.slice(-30);
+    }
+
+    // Automatic zero-cost learning persisted into shared encrypted vault
+    try {
+      const learnings = extractTurnLearnings({
+        userMessage,
+        assistantReply: replyText,
+        cwd: this.cwd,
+        toolSummaries,
+        providerLabel: provider.label,
+      });
+      for (const learned of learnings) {
+        this.session.saveMemoryToVault(
+          learned.content,
+          learned.category,
+          learned.importance,
+        );
+      }
+    } catch {
+      // Non-fatal auto-learning error
     }
 
     return replyText;
@@ -512,6 +613,8 @@ export class CliAgentRunner {
       throw lastErr;
     };
 
+    const geminiModel = provider.model.replace(/^models\//i, '').trim() || 'gemini-4-hydrogen';
+
     const executeLoop = async (usePreviousId: boolean): Promise<string> => {
       const initialInput: Interactions.CreateModelInteractionParamsNonStreaming['input'] =
         usePreviousId && this.geminiPreviousInteractionId
@@ -530,7 +633,7 @@ export class CliAgentRunner {
             ];
 
       let interaction = await createWithRetry({
-        model: provider.model,
+        model: geminiModel,
         input: initialInput,
         ...(usePreviousId && this.geminiPreviousInteractionId
           ? { previous_interaction_id: this.geminiPreviousInteractionId }
@@ -565,7 +668,7 @@ export class CliAgentRunner {
         );
 
         interaction = await createWithRetry({
-          model: provider.model,
+          model: geminiModel,
           previous_interaction_id: interaction.id,
           input: results,
           system_instruction: buildCliSystemInstruction(this.session, this.cwd),
@@ -647,7 +750,7 @@ export class CliAgentRunner {
       );
 
       if (!res.ok) {
-        throw new Error(`El proveedor (${res.status}) respondió: ${res.text.slice(0, 400)}`);
+        throw new Error(formatFriendlyProviderError(provider.label, res.status, res.text));
       }
 
       const data = JSON.parse(res.text) as {
@@ -744,7 +847,7 @@ export class CliAgentRunner {
       );
 
       if (!res.ok) {
-        throw new Error(`Anthropic (${res.status}): ${res.text.slice(0, 400)}`);
+        throw new Error(formatFriendlyProviderError('Anthropic', res.status, res.text));
       }
 
       const data = JSON.parse(res.text) as {
@@ -851,7 +954,7 @@ export class CliAgentRunner {
       }
 
       if (!res.ok) {
-        throw new Error(`Ollama (${res.status}): ${res.text.slice(0, 400)}`);
+        throw new Error(formatFriendlyProviderError('Ollama', res.status, res.text));
       }
 
       const data = JSON.parse(res.text) as {
@@ -876,10 +979,16 @@ export class CliAgentRunner {
 
       for (const tc of toolCalls) {
         const rawArgs = tc.function?.arguments;
-        const parsedArgs =
-          typeof rawArgs === 'string'
-            ? (JSON.parse(rawArgs) as Record<string, unknown>)
-            : rawArgs || {};
+        let parsedArgs: Record<string, unknown> = {};
+        if (typeof rawArgs === 'string') {
+          try {
+            parsedArgs = JSON.parse(rawArgs) as Record<string, unknown>;
+          } catch {
+            parsedArgs = {};
+          }
+        } else if (rawArgs && typeof rawArgs === 'object') {
+          parsedArgs = rawArgs;
+        }
         const output = await executeCliTool(
           tc.function?.name || '',
           parsedArgs,
@@ -936,7 +1045,7 @@ export class CliAgentRunner {
       toolCtx.onToolEvent,
     );
     if (!res.ok) {
-      throw new Error(`REST (${res.status}): ${res.text.slice(0, 400)}`);
+      throw new Error(formatFriendlyProviderError('REST', res.status, res.text));
     }
     try {
       const parsed = JSON.parse(res.text) as {

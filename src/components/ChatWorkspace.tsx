@@ -3,7 +3,6 @@ import Markdown from 'react-markdown';
 import {
   AlertCircle,
   AlertTriangle,
-  AtSign,
   BookmarkPlus,
   Check,
   ChevronDown,
@@ -22,12 +21,11 @@ import {
   Mic,
   MicOff,
   Minus,
-  Paperclip,
   Send,
   Smile,
-  Sparkles,
   Square,
   Users,
+  Video as VideoIcon,
   Volume2,
   VolumeX,
   X,
@@ -41,19 +39,13 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   parseAttachmentFile,
 } from '../lib/fileAttachments';
-import { apiFetch, getActiveUserScope } from '../lib/activeUserSession';
+import { getActiveUserScope } from '../lib/activeUserSession';
 import {
-  getConnectorConfig,
   getEffectiveChatConnector,
-  getEffectiveOllamaConfig,
   patchIsolatedConnector,
   resolveConnectorNetworkConfig,
 } from '../lib/connectorIsolation';
-import {
-  LOCAL_FREE_OLLAMA_PRESETS,
-  probeWebserviceHost,
-} from '../lib/ollamaClient';
-import { CONFIGURED_WEBSERVICE_MODELS } from '../lib/universalApiConnector';
+import { probeWebserviceHost } from '../lib/ollamaClient';
 import { PI_ASSETS } from '../lib/pdfManualGenerator';
 import { downloadMarkdownDeliverablePdf } from '../lib/pdfDeliverableGenerator';
 import {
@@ -62,6 +54,11 @@ import {
 } from '../lib/zipProjectEngine';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
+import {
+  ComposerActionsSelector,
+  ComposerLanguageSelect,
+  ComposerModelSelector,
+} from './ComposerToolbarSelectors';
 import { VoiceWaveform } from './VoiceWaveform';
 import type { SpeakVoiceOptions } from '../hooks/useVoiceEngine';
 import { parseMessageSegments } from '../lib/codeBlocks';
@@ -73,11 +70,9 @@ import {
 } from '../lib/sentimentEngine';
 import type {
   AgentRole,
-  AiProvider,
   ChatAttachment,
   ChatMessage,
   PiControlConfig,
-  VoiceLanguage,
   WebAgentLogStep,
 } from '../types/pi';
 
@@ -267,7 +262,7 @@ export function ChatWorkspace({
   } | null>(null);
   const [laneFilter, setLaneFilter] = useState<'active-role' | 'all'>('active-role');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
-  const [availableProviders, setAvailableProviders] = useState<Record<string, boolean>>({});
+  const [isAttachingFiles, setIsAttachingFiles] = useState(false);
   const [atCursorPos, setAtCursorPos] = useState<number>(0);
   const [atSelectedIndex, setAtSelectedIndex] = useState<number>(0);
   const [atDismissedKey, setAtDismissedKey] = useState<string | null>(null);
@@ -281,35 +276,16 @@ export function ChatWorkspace({
   }, [logoSrc]);
 
   useEffect(() => {
-    let active = true;
-    const refreshProviders = async () => {
-      try {
-        const res = await apiFetch('/api/connectors/available', { cache: 'no-store' });
-        if (!res.ok || !active) return;
-        const data = (await res.json()) as {
-          ok?: boolean;
-          providers?: Record<string, boolean>;
-        };
-        if (active && data.ok && data.providers) {
-          setAvailableProviders(data.providers);
-        }
-      } catch {
-        // ignore network hiccup
-      }
-    };
-    void refreshProviders();
     const onVaultUpdated = () => {
       autoProbedKeysRef.current.clear();
-      void refreshProviders();
     };
     window.addEventListener('pi:vault-updated', onVaultUpdated);
     window.addEventListener('pi:auth-changed', onVaultUpdated);
     return () => {
-      active = false;
       window.removeEventListener('pi:vault-updated', onVaultUpdated);
       window.removeEventListener('pi:auth-changed', onVaultUpdated);
     };
-  }, [config.aiProvider]);
+  }, []);
 
   useEffect(() => {
     if (!getActiveUserScope()) return;
@@ -441,15 +417,20 @@ export function ChatWorkspace({
     const parsedList: ChatAttachment[] = [];
     const errors: string[] = [];
 
-    for (const file of toProcess) {
-      try {
-        const parsed = await parseAttachmentFile(file);
-        parsedList.push(parsed);
-      } catch (err) {
-        errors.push(
-          err instanceof Error ? err.message : `No se pudo leer ${file.name}.`,
-        );
+    setIsAttachingFiles(true);
+    try {
+      for (const file of toProcess) {
+        try {
+          const parsed = await parseAttachmentFile(file);
+          parsedList.push(parsed);
+        } catch (err) {
+          errors.push(
+            err instanceof Error ? err.message : `No se pudo leer ${file.name}.`,
+          );
+        }
       }
+    } finally {
+      setIsAttachingFiles(false);
     }
 
     if (files.length > remainingSlots) {
@@ -1014,6 +995,49 @@ export function ChatWorkspace({
                       msg.attachments && msg.attachments.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
                           {msg.attachments.map((att) => {
+                            if (att.kind === 'video') {
+                              const vidSrc =
+                                att.previewDataUrl ||
+                                att.previewObjectUrl ||
+                                (att.base64Data
+                                  ? `data:${att.mimeType || 'video/mp4'};base64,${att.base64Data}`
+                                  : undefined);
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="w-full max-w-md overflow-hidden rounded-xl border border-slate-300 bg-slate-950 dark:border-slate-600"
+                                >
+                                  {vidSrc ? (
+                                    <video
+                                      src={vidSrc}
+                                      controls
+                                      playsInline
+                                      preload="metadata"
+                                      className="max-h-80 w-full bg-black"
+                                    />
+                                  ) : (
+                                    <div className="flex h-36 items-center justify-center text-xs text-slate-300">
+                                      Video no disponible en caché local
+                                    </div>
+                                  )}
+                                  <div className="flex items-center justify-between gap-2 bg-slate-900 px-3 py-2 text-xs text-slate-100">
+                                    <div className="min-w-0">
+                                      <p className="truncate font-semibold">{att.name}</p>
+                                      <p className="truncate text-[10px] text-slate-300">
+                                        VIDEO{att.previewMeta ? ` · ${att.previewMeta}` : ''}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewAttachment(att)}
+                                      className="shrink-0 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
+                                    >
+                                      Ampliar
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
                             const imgSrc =
                               att.kind === 'image'
                                 ? att.previewDataUrl ||
@@ -1029,8 +1053,8 @@ export function ChatWorkspace({
                                 title={`Ver ${att.name}`}
                                 className={`group/att flex items-center gap-2 rounded-lg border p-1.5 text-left text-xs transition-colors ${
                                   isUser
-                                    ? 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-                                    : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
+                                    ? 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                                    : 'border-slate-300 bg-slate-50 text-slate-900 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
                                 }`}
                               >
                                 {imgSrc ? (
@@ -1040,26 +1064,26 @@ export function ChatWorkspace({
                                     className="h-12 w-12 rounded-md object-cover shrink-0"
                                   />
                                 ) : att.kind === 'csv' ? (
-                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-500">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-100">
                                     <FileSpreadsheet className="h-4 w-4" />
                                   </span>
                                 ) : att.kind === 'zip' ? (
-                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-violet-500/15 text-violet-500">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-100">
                                     <FileArchive className="h-4 w-4" />
                                   </span>
                                 ) : (
-                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-amber-500/15 text-amber-500">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-100">
                                     <FileText className="h-4 w-4" />
                                   </span>
                                 )}
                                 <div className="min-w-0 max-w-[180px] pr-1">
                                   <p className="truncate font-medium">{att.name}</p>
-                                  <p className="truncate text-[10px] opacity-75">
+                                  <p className="truncate text-[10px] opacity-80">
                                     {att.kind.toUpperCase()}
                                     {att.previewMeta ? ` · ${att.previewMeta}` : ''}
                                   </p>
                                 </div>
-                                <Eye className="h-3.5 w-3.5 shrink-0 opacity-60 group-hover/att:opacity-100" />
+                                <Eye className="h-3.5 w-3.5 shrink-0 opacity-70 group-hover/att:opacity-100" />
                               </button>
                             );
                           })}
@@ -1640,13 +1664,15 @@ export function ChatWorkspace({
                         className="h-7 w-7 rounded object-cover shrink-0"
                       />
                     ) : att.kind === 'image' ? (
-                      <ImageIcon className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400 shrink-0" />
+                      <ImageIcon className="h-3.5 w-3.5 text-slate-700 dark:text-slate-200 shrink-0" />
+                    ) : att.kind === 'video' ? (
+                      <VideoIcon className="h-3.5 w-3.5 text-slate-700 dark:text-slate-200 shrink-0" />
                     ) : att.kind === 'csv' ? (
-                      <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <FileSpreadsheet className="h-3.5 w-3.5 text-slate-700 dark:text-slate-200 shrink-0" />
                     ) : att.kind === 'zip' ? (
-                      <FileArchive className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                      <FileArchive className="h-3.5 w-3.5 text-slate-700 dark:text-slate-200 shrink-0" />
                     ) : (
-                      <FileText className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <FileText className="h-3.5 w-3.5 text-slate-700 dark:text-slate-200 shrink-0" />
                     )}
                     <div className="min-w-0 max-w-[150px]">
                       <p className="truncate text-[11px] font-medium">{att.name}</p>
@@ -1744,38 +1770,57 @@ export function ChatWorkspace({
             className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
           />
 
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={triggerAtMcpHelper}
-                disabled={isStreaming}
-                title="Mencionar conector MCP registrado (ej. @Frameo, @GoogleFlow, @HuggingFace)"
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-cyan-700 transition-colors hover:bg-cyan-500/10 disabled:opacity-40 dark:text-cyan-300 dark:hover:bg-cyan-950/50 whitespace-nowrap shrink-0"
-              >
-                <AtSign className="h-3.5 w-3.5" />
-                <span>MCP</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isStreaming}
-                title="Adjuntar imagen, PDF, proyecto .ZIP, TXT o CSV"
-                aria-label="Adjuntar archivo o proyecto ZIP"
-                className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/70 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                <Paperclip className="h-3.5 w-3.5" />
-                <span>Adjuntar</span>
-              </button>
+          {isAttachingFiles && (
+            <div className="mb-1.5 px-2 text-[11px] font-medium text-blue-700 dark:text-cyan-300">
+              Procesando / subiendo archivo adjunto (los PDF grandes se transfieren por streaming sin límite de tamaño)...
+            </div>
+          )}
 
+          {isGroupChatActive && !isStreaming && visibleMessages.length > 0 && onContinueGroupRound && (
+            <div className="mb-1 flex justify-end px-1">
+              <button
+                type="button"
+                onClick={onContinueGroupRound}
+                title="Haz que los roles participantes dialoguen una ronda adicional entre ellos sobre el tema actual"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-900 hover:bg-slate-200 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+              >
+                <MessagesSquare className="h-3 w-3" />
+                <span>Continuar diálogo</span>
+              </button>
+            </div>
+          )}
+
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/70">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <ComposerActionsSelector
+                disabled={isStreaming || isAttachingFiles}
+                onTriggerMcp={triggerAtMcpHelper}
+                onAttachFile={() => fileInputRef.current?.click()}
+                onOpenStudio={onOpenMediaStudio}
+                onOpenWebIntegrate={onOpenWebAgentModal}
+              />
+
+              <ComposerModelSelector
+                config={config}
+                disabled={isStreaming}
+                onUpdateConfig={onUpdateConfig}
+              />
+
+              <ComposerLanguageSelect
+                value={config.voiceLanguage}
+                onChange={(next) => onUpdateConfig({ voiceLanguage: next })}
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={onToggleListening}
                 aria-label={isListening ? 'Detener dictado por voz' : 'Activar dictado por voz'}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border px-3 sm:px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
                   isListening
-                    ? 'bg-red-600 text-white hover:bg-red-700'
-                    : 'text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800'
+                    ? 'border-red-600 bg-red-600 text-white hover:bg-red-700'
+                    : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
                 {isListening ? (
@@ -1783,439 +1828,14 @@ export function ChatWorkspace({
                 ) : (
                   <Mic className="h-3.5 w-3.5" />
                 )}
-                <span>{isListening ? 'Detener voz' : 'Voz'}</span>
+                <span>{isListening ? 'Detener' : 'Voz'}</span>
               </button>
-
-              {onOpenMediaStudio && (
-                <button
-                  type="button"
-                  onClick={onOpenMediaStudio}
-                  title="Abrir Estudio Multimedia (Imágenes, Stickers, GIFs, Videos y Plataformas Web)"
-                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-cyan-500" />
-                  <span>Estudio</span>
-                </button>
-              )}
-
-              {onOpenWebAgentModal && (
-                <button
-                  type="button"
-                  onClick={onOpenWebAgentModal}
-                  title="Navegar por Internet para aprender y ejecutar integraciones con documentación"
-                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  <Globe className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-400" />
-                  <span>Web & Integrar</span>
-                </button>
-              )}
-
-              <select
-                aria-label="Idioma de interacción"
-                value={config.voiceLanguage}
-                onChange={(e) =>
-                  onUpdateConfig({ voiceLanguage: e.target.value as VoiceLanguage })
-                }
-                className="rounded-md bg-transparent px-2 py-1 text-xs text-slate-600 hover:bg-slate-200/60 focus:outline-none dark:text-slate-400 dark:hover:bg-slate-800"
-              >
-                <option value="auto">Idioma: Auto</option>
-                <option value="es-ES">ES</option>
-                <option value="en-US">EN</option>
-                <option value="fr-FR">FR</option>
-                <option value="pt-BR">PT</option>
-                <option value="de-DE">DE</option>
-                <option value="it-IT">IT</option>
-                <option value="ja-JP">JA</option>
-              </select>
-
-              {(() => {
-                const quickExternalApis = [
-                  {
-                    id: 'groq',
-                    label: 'Motor: Groq Cloud (Conectado)',
-                    matchHost: 'api.groq.com',
-                    platform: 'openai-compat' as const,
-                    baseUrl: 'https://api.groq.com/openai/v1',
-                    defaultModel: 'llama-3.3-70b-versatile',
-                    secretEnvVar: 'GROQ_API_KEY',
-                    visible:
-                      Boolean(availableProviders.groq) ||
-                      getConnectorConfig(config, 'openai-compat')
-                        .baseUrl.toLowerCase()
-                        .includes('api.groq.com'),
-                  },
-                  {
-                    id: 'openai',
-                    label: 'Motor: OpenAI API (Conectado)',
-                    matchHost: 'api.openai.com',
-                    platform: 'openai-compat' as const,
-                    baseUrl: 'https://api.openai.com/v1',
-                    defaultModel: 'gpt-4o-mini',
-                    secretEnvVar: 'OPENAI_API_KEY',
-                    visible: Boolean(availableProviders.openai),
-                  },
-                  {
-                    id: 'anthropic',
-                    label: 'Motor: Anthropic Claude (Conectado)',
-                    matchHost: 'api.anthropic.com',
-                    platform: 'anthropic' as const,
-                    baseUrl: 'https://api.anthropic.com',
-                    defaultModel: 'claude-sonnet-4-20250514',
-                    secretEnvVar: 'ANTHROPIC_API_KEY',
-                    visible: Boolean(availableProviders.anthropic),
-                  },
-                  {
-                    id: 'deepseek',
-                    label: 'Motor: DeepSeek API (Conectado)',
-                    matchHost: 'api.deepseek.com',
-                    platform: 'openai-compat' as const,
-                    baseUrl: 'https://api.deepseek.com/v1',
-                    defaultModel: 'deepseek-chat',
-                    secretEnvVar: 'DEEPSEEK_API_KEY',
-                    visible: Boolean(availableProviders.deepseek),
-                  },
-                  {
-                    id: 'openrouter',
-                    label: 'Motor: OpenRouter API (Conectado)',
-                    matchHost: 'openrouter.ai',
-                    platform: 'openai-compat' as const,
-                    baseUrl: 'https://openrouter.ai/api/v1',
-                    defaultModel: 'openai/gpt-4o-mini',
-                    secretEnvVar: 'OPENROUTER_API_KEY',
-                    visible: Boolean(availableProviders.openrouter),
-                  },
-                ].filter((item) => item.visible);
-
-                const savedApis = config.savedConnectors || [];
-                const activeSavedApi = config.activeSavedConnectorId
-                  ? savedApis.find((c) => c.id === config.activeSavedConnectorId)
-                  : undefined;
-
-                const activeConn =
-                  config.aiProvider === 'webservice' && !activeSavedApi
-                    ? getEffectiveChatConnector(config)
-                    : null;
-                const activeHost = activeConn
-                  ? activeConn.profile.baseUrl.toLowerCase()
-                  : '';
-                const matchedQuick = quickExternalApis.find((q) =>
-                  activeHost.includes(q.matchHost),
-                );
-                const providerSelectValue = activeSavedApi
-                  ? `saved:${activeSavedApi.id}`
-                  : matchedQuick
-                    ? `quick:${matchedQuick.id}`
-                    : config.aiProvider || 'gemini';
-
-                return (
-                  <select
-                    aria-label="Proveedor de IA"
-                    value={providerSelectValue}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val.startsWith('saved:')) {
-                        const savedId = val.slice('saved:'.length);
-                        const chosenSaved = savedApis.find((c) => c.id === savedId);
-                        if (!chosenSaved) return;
-                        onUpdateConfig({
-                          aiProvider:
-                            chosenSaved.platform === 'oneai' ? 'oneai' : 'webservice',
-                          activeSavedConnectorId: chosenSaved.id,
-                          ...(chosenSaved.platform !== 'oneai'
-                            ? { webservicePlatform: chosenSaved.platform }
-                            : {}),
-                        });
-                        return;
-                      }
-                      if (val.startsWith('quick:')) {
-                        const qId = val.slice('quick:'.length);
-                        const chosen = quickExternalApis.find((q) => q.id === qId);
-                        if (!chosen) return;
-                        const existingSlot = getConnectorConfig(
-                          config,
-                          chosen.platform,
-                        );
-                        const sameHost = existingSlot.baseUrl
-                          .toLowerCase()
-                          .includes(chosen.matchHost);
-                        const nextModel =
-                          sameHost && existingSlot.model.trim()
-                            ? existingSlot.model.trim()
-                            : chosen.defaultModel;
-                        const patch = patchIsolatedConnector(
-                          config,
-                          chosen.platform,
-                          {
-                            baseUrl: chosen.baseUrl,
-                            model: nextModel,
-                            secretEnvVar: chosen.secretEnvVar,
-                            customPath: '',
-                            discoveredModels: sameHost
-                              ? existingSlot.discoveredModels
-                              : [],
-                          },
-                          { syncLegacyMirrors: true },
-                        );
-                        onUpdateConfig({
-                          ...patch,
-                          aiProvider: 'webservice',
-                          activeSavedConnectorId: '',
-                          webservicePlatform: chosen.platform,
-                        });
-                        return;
-                      }
-                      const next = val as AiProvider;
-                      onUpdateConfig({
-                        aiProvider: next,
-                        activeSavedConnectorId: '',
-                      });
-                    }}
-                    className="rounded-md bg-transparent px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200/60 focus:outline-none dark:text-slate-300 dark:hover:bg-slate-800"
-                  >
-                    <option value="gemini">Motor: Gemini (Gratis)</option>
-                    <option value="ollama">Motor: Ollama Local</option>
-                    <option value="oneai">
-                      {availableProviders.oneai
-                        ? 'Motor: One AI (Conectado)'
-                        : 'Motor: One AI (aislado)'}
-                    </option>
-                    {savedApis.length > 0 && (
-                      <optgroup label="APIs guardadas (individuales)">
-                        {savedApis.map((conn) => (
-                          <option key={conn.id} value={`saved:${conn.id}`}>
-                            API: {conn.name}
-                            {conn.secretEnvVar ? ` [${conn.secretEnvVar}]` : ''}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {quickExternalApis.map((q) => (
-                      <option key={q.id} value={`quick:${q.id}`}>
-                        {q.label}
-                      </option>
-                    ))}
-                    <option value="webservice">Motor: Webservice / API</option>
-                  </select>
-                );
-              })()}
-
-              {(config.aiProvider === 'webservice' || config.aiProvider === 'oneai') && (() => {
-                const effectiveConn = getEffectiveChatConnector(config);
-                const activeModel = effectiveConn.profile.model || '(sin modelo)';
-                const activeUrl = effectiveConn.profile.baseUrl
-                  .trim()
-                  .replace(/\/+$/, '')
-                  .toLowerCase();
-                const activePlatform = effectiveConn.profile.platform;
-                const saved = config.savedConnectors || [];
-                const discovered = effectiveConn.profile.discoveredModels || [];
-
-                const matchedDiscovered = discovered.find((m) => m === activeModel);
-                const matchedSaved = effectiveConn.savedConnector
-                  ? effectiveConn.savedConnector
-                  : saved.find(
-                      (c) =>
-                        c.model === activeModel &&
-                        c.platform === activePlatform &&
-                        c.baseUrl.replace(/\/+$/, '').toLowerCase() === activeUrl,
-                    );
-                const matchedPreset = CONFIGURED_WEBSERVICE_MODELS.find(
-                  (p) =>
-                    p.model === activeModel &&
-                    p.baseUrl.replace(/\/+$/, '').toLowerCase() === activeUrl,
-                );
-
-                const selectVal = effectiveConn.savedConnector
-                  ? `saved:${effectiveConn.savedConnector.id}`
-                  : matchedDiscovered
-                    ? `discovered:${matchedDiscovered}`
-                    : matchedSaved
-                      ? `saved:${matchedSaved.id}`
-                      : matchedPreset
-                        ? `preset:${matchedPreset.id}`
-                        : '__current__';
-
-                return (
-                  <select
-                    aria-label="Modelo de WebService API en chat"
-                    value={selectVal}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val.startsWith('saved:')) {
-                        const id = val.slice('saved:'.length);
-                        const conn = saved.find((c) => c.id === id);
-                        if (!conn) return;
-                        onUpdateConfig({
-                          aiProvider: conn.platform === 'oneai' ? 'oneai' : 'webservice',
-                          activeSavedConnectorId: conn.id,
-                          ...(conn.platform !== 'oneai'
-                            ? { webservicePlatform: conn.platform }
-                            : {}),
-                        });
-                      } else if (val.startsWith('discovered:')) {
-                        const modelName = val.slice('discovered:'.length);
-                        onUpdateConfig(
-                          patchIsolatedConnector(
-                            config,
-                            effectiveConn.key,
-                            { model: modelName },
-                            {
-                              savedConnectorId: effectiveConn.savedConnector?.id,
-                              syncLegacyMirrors:
-                                !effectiveConn.savedConnector &&
-                                effectiveConn.key !== 'oneai',
-                            },
-                          ),
-                        );
-                      } else if (val.startsWith('preset:')) {
-                        const id = val.slice('preset:'.length);
-                        const preset = CONFIGURED_WEBSERVICE_MODELS.find((p) => p.id === id);
-                        if (!preset) return;
-                        const existingSlot = getConnectorConfig(config, preset.platform);
-                        const sameUrl =
-                          existingSlot.baseUrl.replace(/\/+$/, '').toLowerCase() ===
-                          preset.baseUrl.replace(/\/+$/, '').toLowerCase();
-                        const patch = patchIsolatedConnector(
-                          config,
-                          preset.platform,
-                          {
-                            baseUrl: preset.baseUrl,
-                            model: preset.model,
-                            secretEnvVar: preset.secretEnvVar,
-                            customPath: '',
-                            discoveredModels: sameUrl ? existingSlot.discoveredModels : [],
-                          },
-                          {
-                            syncLegacyMirrors: preset.platform !== 'oneai',
-                          },
-                        );
-                        onUpdateConfig({
-                          ...patch,
-                          aiProvider: preset.platform === 'oneai' ? 'oneai' : 'webservice',
-                          activeSavedConnectorId: '',
-                          ...(preset.platform !== 'oneai'
-                            ? { webservicePlatform: preset.platform }
-                            : {}),
-                        });
-                      }
-                    }}
-                    className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300 max-w-[230px]"
-                  >
-                    {selectVal === '__current__' && (
-                      <option value="__current__">{activeModel}</option>
-                    )}
-                    {discovered.length > 0 && (
-                      <optgroup
-                        label={`Detectados en ${
-                          activeUrl.includes('api.groq.com')
-                            ? 'Groq'
-                            : activeUrl.includes('api.openai.com')
-                              ? 'OpenAI'
-                              : activeUrl.includes('api.deepseek.com')
-                                ? 'DeepSeek'
-                                : activeUrl.includes('openrouter.ai')
-                                  ? 'OpenRouter'
-                                  : activePlatform
-                        }`}
-                      >
-                        {discovered.map((m) => (
-                          <option key={m} value={`discovered:${m}`}>
-                            {m}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {saved.length > 0 && (
-                      <optgroup label="APIs guardadas (individuales)">
-                        {saved.map((conn) => (
-                          <option key={conn.id} value={`saved:${conn.id}`}>
-                            {conn.name} ({conn.model || 'REST'}
-                            {conn.secretEnvVar ? ` · ${conn.secretEnvVar}` : ''})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    <optgroup label="WebService API configurados">
-                      {CONFIGURED_WEBSERVICE_MODELS.map((preset) => (
-                        <option key={preset.id} value={`preset:${preset.id}`}>
-                          {preset.label} · {preset.providerBadge}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                );
-              })()}
-
-              {config.aiProvider === 'ollama' && (() => {
-                const ollamaCfg = getEffectiveOllamaConfig(config);
-                const ollamaModel = ollamaCfg.model;
-                const localReaderOllama = (config.discoveredLocalModels || [])
-                  .filter(
-                    (m) =>
-                      (m.source === 'ollama-live' || m.source === 'ollama-disk') &&
-                      Boolean(m.ollamaTag || m.name),
-                  )
-                  .map((m) => m.ollamaTag || m.name);
-                const discoveredOllama = Array.from(
-                  new Set([...ollamaCfg.discoveredModels, ...localReaderOllama]),
-                );
-                const knownSet = new Set<string>([
-                  ...discoveredOllama,
-                  ...LOCAL_FREE_OLLAMA_PRESETS,
-                ]);
-                return (
-                  <select
-                    aria-label="Modelo local de Ollama en chat"
-                    value={ollamaModel}
-                    onChange={(e) =>
-                      onUpdateConfig({ ollamaModel: e.target.value })
-                    }
-                    className="rounded-md border border-slate-200 bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300 max-w-[210px]"
-                  >
-                    {!knownSet.has(ollamaModel) && (
-                      <option value={ollamaModel}>{ollamaModel}</option>
-                    )}
-                    {discoveredOllama.length > 0 && (
-                      <optgroup label="Detectados en Ollama">
-                        {discoveredOllama.map((m) => (
-                          <option key={`ol-det-${m}`} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    <optgroup label="Modelos populares">
-                      {LOCAL_FREE_OLLAMA_PRESETS.filter(
-                        (p) => !discoveredOllama.includes(p),
-                      ).map((preset) => (
-                        <option key={preset} value={preset}>
-                          {preset}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                );
-              })()}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {isGroupChatActive && !isStreaming && visibleMessages.length > 0 && onContinueGroupRound && (
-                <button
-                  type="button"
-                  onClick={onContinueGroupRound}
-                  title="Haz que los roles participantes dialoguen una ronda adicional entre ellos sobre el tema actual"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:border-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-200 dark:hover:bg-cyan-900/60 whitespace-nowrap shrink-0"
-                >
-                  <MessagesSquare className="h-3.5 w-3.5" />
-                  <span>Continuar diálogo</span>
-                </button>
-              )}
 
               {isStreaming ? (
                 <button
                   type="button"
                   onClick={onStopStreaming}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 whitespace-nowrap shrink-0 touch-manipulation"
                 >
                   <Square className="h-3 w-3 fill-current" />
                   <span>Detener</span>
@@ -2223,8 +1843,11 @@ export function ChatWorkspace({
               ) : (
                 <button
                   type="submit"
-                  disabled={!displayedDraft.trim() && pendingAttachments.length === 0}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 ${roleTheme.primaryButton}`}
+                  disabled={
+                    isAttachingFiles ||
+                    (!displayedDraft.trim() && pendingAttachments.length === 0)
+                  }
+                  className={`inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 touch-manipulation ${roleTheme.primaryButton}`}
                 >
                   <Send className="h-3.5 w-3.5" />
                   <span>Enviar</span>

@@ -5,6 +5,7 @@ const rootDir = process.cwd();
 const pkgPath = path.join(rootDir, 'package.json');
 const backupPkgPath = path.join(rootDir, 'electron', 'package.backup.json');
 const versionModulePath = path.join(rootDir, 'src', 'lib', 'appVersion.ts');
+const versionFloorPath = path.join(rootDir, '.piagent-version.json');
 
 const args = new Set(process.argv.slice(2));
 const skipBump =
@@ -51,8 +52,52 @@ function parseSemver(raw) {
   return { major, minor, patch };
 }
 
+function compareSemver(a, b) {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  return a.patch - b.patch;
+}
+
+function readFloorVersion() {
+  if (!fs.existsSync(versionFloorPath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(versionFloorPath, 'utf8'));
+    if (parsed && typeof parsed.version === 'string' && parsed.version.trim()) {
+      return parseSemver(parsed.version);
+    }
+  } catch {
+    // ignore corrupt floor file
+  }
+  return null;
+}
+
+function readBackupVersion() {
+  if (!fs.existsSync(backupPkgPath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(backupPkgPath, 'utf8'));
+    if (parsed && typeof parsed.version === 'string' && parsed.version.trim()) {
+      return parseSemver(parsed.version);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 const pkg = readPackageJsonSafe();
 let ver = parseSemver(pkg.version);
+const floorVer = readFloorVersion();
+const backupVer = readBackupVersion();
+
+if (floorVer && compareSemver(floorVer, ver) > 0) {
+  console.warn(
+    `[version] Se detecto rollback (${ver.major}.${ver.minor}.${ver.patch} < ${floorVer.major}.${floorVer.minor}.${floorVer.patch}); manteniendo version persistente.`,
+  );
+  ver = floorVer;
+}
+if (backupVer && compareSemver(backupVer, ver) > 0) {
+  ver = backupVer;
+}
 
 if (!skipBump) {
   if (bumpMinor) {
@@ -73,6 +118,32 @@ if (pkg.version !== nextVersion) {
   const serialized = `${JSON.stringify(pkg, null, 2)}\n`;
   JSON.parse(serialized);
   atomicWriteUtf8(pkgPath, serialized);
+}
+
+// Persist monotonic version floor record
+try {
+  let prevRecord = null;
+  if (fs.existsSync(versionFloorPath)) {
+    try {
+      prevRecord = JSON.parse(fs.readFileSync(versionFloorPath, 'utf8'));
+    } catch {
+      prevRecord = null;
+    }
+  }
+  if (!prevRecord || prevRecord.version !== nextVersion) {
+    const floorPayload = {
+      version: nextVersion,
+      displayLabel,
+      previousVersion:
+        prevRecord && typeof prevRecord.version === 'string'
+          ? prevRecord.version
+          : null,
+      updatedAt: new Date().toISOString(),
+    };
+    atomicWriteUtf8(versionFloorPath, `${JSON.stringify(floorPayload, null, 2)}\n`);
+  }
+} catch {
+  // Non-fatal floor write warning
 }
 
 // Keep verified backup in sync atomically

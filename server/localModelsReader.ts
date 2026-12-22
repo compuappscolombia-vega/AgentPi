@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -542,8 +543,9 @@ function inspectModelFileEntry(
     if (!header.valid) return null;
 
     const baseName = name.replace(/\.gguf$/i, '');
+    const pathHash = crypto.createHash('sha256').update(realPath).digest('hex').slice(0, 24);
     return {
-      id: `gguf:${Buffer.from(realPath).toString('base64url').slice(0, 48)}`,
+      id: `gguf:${pathHash}`,
       name: baseName,
       displayName: header.modelName || baseName,
       source: 'gguf',
@@ -563,8 +565,9 @@ function inspectModelFileEntry(
     const shardMatch = lower.match(/-(\d{5})-of-(\d{5})\.safetensors$/);
     if (shardMatch && shardMatch[1] !== '00001') return null;
     const baseName = name.replace(/\.safetensors$/i, '');
+    const pathHash = crypto.createHash('sha256').update(realPath).digest('hex').slice(0, 24);
     return {
-      id: `safetensors:${Buffer.from(realPath).toString('base64url').slice(0, 48)}`,
+      id: `safetensors:${pathHash}`,
       name: baseName,
       displayName: baseName,
       source: 'safetensors',

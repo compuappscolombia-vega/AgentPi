@@ -79,7 +79,9 @@ export function analyzeWebIntentAndDocs(
       attachments.some(
         (a) =>
           (a.kind === 'text' || a.kind === 'csv' || a.kind === 'pdf') &&
-          ((a.textContent && a.textContent.trim().length >= 25) || Boolean(a.base64Data)),
+          ((a.textContent && a.textContent.trim().length >= 25) ||
+            Boolean(a.base64Data) ||
+            Boolean(a.serverFileId)),
       ),
   );
 

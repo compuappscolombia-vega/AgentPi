@@ -17,6 +17,14 @@ import {
   resolveMcpBrand,
   type McpBrandProfile,
 } from './mcpBrandRegistry';
+import {
+  clearCachedMcpSessionForServer,
+  getCachedMcpConnection,
+  getCachedMcpContextIds,
+  mergeCachedMcpContextIds,
+  setCachedMcpConnection,
+  setCachedMcpSessionId,
+} from './mcpSessionStore';
 import { runSingleModelCompletion } from './webAgentEngine';
 import type {
   AgentRole,
@@ -27,8 +35,8 @@ import type {
   WebAgentLogStep,
 } from '../types/pi';
 
-const MCP_MANIFEST_CACHE_TTL_MS = 90_000;
-const MCP_CONTEXT_CACHE_TTL_MS = 10 * 60_000;
+const MCP_MANIFEST_CACHE_TTL_MS = 30 * 60_000;
+const MCP_CONTEXT_CACHE_TTL_MS = 60 * 60_000;
 
 interface CachedMcpConnectEntry {
   cachedAt: number;
@@ -57,6 +65,7 @@ export function invalidateMcpOrchestratorCache(server?: McpServerProfile): void 
   const key = buildMcpCacheKey(server);
   mcpManifestCache.delete(key);
   mcpContextCache.delete(key);
+  clearCachedMcpSessionForServer(server.id);
 }
 
 function stripDiacritics(input: string): string {
@@ -567,7 +576,7 @@ function extractContextIdsFromHistory(history: OrchestratorStepHistoryItem[]): R
     try {
       const parsed = JSON.parse(h.output) as unknown;
       const walk = (node: unknown, depth = 0) => {
-        if (!node || typeof node !== 'object' || depth > 4) return;
+        if (!node || typeof node !== 'object' || depth > 5) return;
         if (Array.isArray(node)) {
           if (node.length > 0) walk(node[0], depth + 1);
           return;
@@ -589,6 +598,11 @@ function extractContextIdsFromHistory(history: OrchestratorStepHistoryItem[]): R
         if (!discovered.model && typeof rec.model_id === 'string' && rec.model_id.trim()) {
           discovered.model = rec.model_id.trim();
         }
+        for (const idKey of ['job_id', 'task_id', 'generation_id', 'render_id', 'request_id']) {
+          if (!discovered[idKey] && typeof rec[idKey] === 'string' && (rec[idKey] as string).trim()) {
+            discovered[idKey] = (rec[idKey] as string).trim();
+          }
+        }
         for (const v of Object.values(rec)) {
           if (v && typeof v === 'object') walk(v, depth + 1);
         }
@@ -598,6 +612,10 @@ function extractContextIdsFromHistory(history: OrchestratorStepHistoryItem[]): R
       const projMatch = /"project_id"\s*:\s*"([^"]+)"/.exec(h.output);
       if (projMatch?.[1] && !discovered.project_id) {
         discovered.project_id = projMatch[1];
+      }
+      const jobMatch = /"(job_id|task_id|generation_id|render_id)"\s*:\s*"([^"]+)"/.exec(h.output);
+      if (jobMatch?.[1] && jobMatch?.[2] && !discovered[jobMatch[1]]) {
+        discovered[jobMatch[1]] = jobMatch[2];
       }
     }
   }
@@ -624,7 +642,8 @@ function assetToAttachment(
   toolName: string,
   index: number,
 ): ChatAttachment | null {
-  const safeName = asset.name || `${serverAlias}-${toolName}-${index + 1}`;
+  const safeName = (asset.name || `${serverAlias}-${toolName}-${index + 1}`)
+    .replace(/\.(png|jpg|jpeg|webp|gif|mp4|webm|mov)$/i, '');
   if (asset.kind === 'image' || asset.kind === 'gif') {
     const isDataUrl = asset.dataUrl.startsWith('data:');
     const base64Data = isDataUrl ? asset.dataUrl.split(',')[1] : undefined;
@@ -632,13 +651,34 @@ function assetToAttachment(
       ? Math.ceil((base64Data.length * 3) / 4)
       : asset.dataUrl.length;
     return {
-      id: `mcp_att_${Date.now()}_${index}`,
+      id: `mcp_att_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 5)}`,
       name: `${safeName}.${asset.kind === 'gif' ? 'gif' : 'png'}`,
       mimeType: asset.mimeType || 'image/png',
       sizeBytes,
       kind: 'image',
-      previewDataUrl: asset.dataUrl,
+      previewDataUrl: asset.dataUrl || asset.sourceUrl,
       ...(base64Data ? { base64Data } : {}),
+      previewMeta: `MCP @${serverAlias} · ${toolName}`,
+    };
+  }
+  if (asset.kind === 'video') {
+    const url = asset.dataUrl || asset.sourceUrl || '';
+    const isDataUrl = url.startsWith('data:');
+    const base64Data = isDataUrl ? url.split(',')[1] : undefined;
+    const sizeBytes = base64Data ? Math.ceil((base64Data.length * 3) / 4) : url.length;
+    const ext = asset.mimeType?.includes('webm')
+      ? 'webm'
+      : asset.mimeType?.includes('quicktime')
+        ? 'mov'
+        : 'mp4';
+    return {
+      id: `mcp_vid_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 5)}`,
+      name: `${safeName}.${ext}`,
+      mimeType: asset.mimeType || 'video/mp4',
+      sizeBytes,
+      kind: 'video',
+      previewDataUrl: url,
+      ...(asset.sourceUrl ? { previewObjectUrl: asset.sourceUrl } : {}),
       previewMeta: `MCP @${serverAlias} · ${toolName}`,
     };
   }
@@ -664,8 +704,9 @@ function assetToGalleryItem(
     title: asset.name || `${server.name} · ${toolName}`,
     prompt: `[MCP @${server.name} · ${toolName}] ${prompt.slice(0, 140)}`,
     engineLabel: `MCP @${server.name} · ${toolName} (${latencyMs} ms)`,
-    dataUrl: asset.dataUrl,
-    mimeType: asset.mimeType || 'image/png',
+    dataUrl: asset.dataUrl || asset.sourceUrl || '',
+    sourceUrl: asset.sourceUrl,
+    mimeType: asset.mimeType || (asset.kind === 'video' ? 'video/mp4' : 'image/png'),
     createdAt: Date.now(),
   };
 }
@@ -751,41 +792,50 @@ export async function executeMcpChatMentions(params: {
       });
     };
 
+    const storedConn = getCachedMcpConnection(server.id);
     const cachedConn = mcpManifestCache.get(cacheKey);
     const hasFreshCache =
-      Boolean(cachedConn) &&
-      Date.now() - (cachedConn?.cachedAt || 0) < MCP_MANIFEST_CACHE_TTL_MS &&
-      Boolean(cachedConn?.result.ok);
+      (Boolean(cachedConn) &&
+        Date.now() - (cachedConn?.cachedAt || 0) < MCP_MANIFEST_CACHE_TTL_MS &&
+        Boolean(cachedConn?.result.ok)) ||
+      Boolean(storedConn?.ok);
 
     emitBrandStep({
       title: hasFreshCache
         ? `${brand.displayName} preparando ${detectedWorkflow?.label.toLowerCase() || 'proceso'}...`
         : `Conectando con ${brand.displayName} (@${alias})`,
       status: 'running',
-      detail: hasFreshCache ? 'Sesión en caché' : server.name,
+      detail: hasFreshCache ? 'Sesión persistida activa' : server.name,
     });
 
     const target = (server.command || server.serverUrl).trim();
     const proxyPayload = buildProxyPayloadForServer(config, server);
 
-    const connRes: McpConnectResult = hasFreshCache && cachedConn
-      ? cachedConn.result
-      : await connectMcpServer({
-          serverUrl: target,
-          ...(server.transport === 'stdio' ? { command: target } : {}),
-          transport: server.transport,
-          authMode: server.transport === 'stdio' ? 'none' : server.authMode || 'none',
-          secretEnvVar: server.secretEnvVar || 'NONE',
-          ...proxyPayload,
-        });
+    const connRes: McpConnectResult =
+      hasFreshCache && cachedConn?.result.ok
+        ? cachedConn.result
+        : hasFreshCache && storedConn?.ok
+          ? storedConn
+          : await connectMcpServer({
+              serverUrl: target,
+              ...(server.transport === 'stdio' ? { command: target } : {}),
+              transport: server.transport,
+              authMode: server.transport === 'stdio' ? 'none' : server.authMode || 'none',
+              secretEnvVar: server.secretEnvVar || 'NONE',
+              ...proxyPayload,
+            });
 
-    if (!hasFreshCache && connRes.ok) {
+    if (connRes.ok) {
       mcpManifestCache.set(cacheKey, { cachedAt: Date.now(), result: connRes });
+      setCachedMcpConnection(server.id, connRes);
     }
 
     const now = Date.now();
     if (!connRes.ok) {
       mcpManifestCache.delete(cacheKey);
+      if (connRes.requiresOAuth) {
+        clearCachedMcpSessionForServer(server.id);
+      }
       const errMsg = connRes.requiresOAuth
         ? `@${alias} (${server.name}) requiere autorización OAuth en Estudio → Servidores MCP.`
         : connRes.error || `No se pudo conectar con @${alias} (${server.name}).`;
@@ -830,10 +880,13 @@ export async function executeMcpChatMentions(params: {
     const effectiveTask = resolved.cleanPrompt || prompt;
     const manifestJson = buildCompactPlannerManifest(connRes.tools);
     const cachedCtx = mcpContextCache.get(cacheKey);
-    const seededContextIds: Record<string, unknown> =
-      cachedCtx && Date.now() - cachedCtx.cachedAt < MCP_CONTEXT_CACHE_TTL_MS
-        ? { ...cachedCtx.contextIds }
-        : {};
+    const storedCtxIds = getCachedMcpContextIds(cacheKey);
+    const seededContextIds: Record<string, unknown> = {
+      ...storedCtxIds,
+      ...(cachedCtx && Date.now() - cachedCtx.cachedAt < MCP_CONTEXT_CACHE_TTL_MS
+        ? cachedCtx.contextIds
+        : {}),
+    };
     const resourcesSummary =
       connRes.resources.length > 0
         ? JSON.stringify(
@@ -870,6 +923,47 @@ export async function executeMcpChatMentions(params: {
         const propKeys = Object.keys(onlyTool.inputSchema?.properties || {});
         if (propKeys.length === 0) {
           planned = { action: 'call_tool', tool: onlyTool, args: {} };
+        }
+      }
+
+      // Fast deterministic route for image/video generation so chat never stalls waiting for redundant LLM planning
+      if (!planned && detectedWorkflow && stepIdx <= 2) {
+        const discoveredNow = {
+          ...seededContextIds,
+          ...extractContextIdsFromHistory(stepHistory),
+        };
+        const candidateGen = pickFallbackMcpTool(connRes.tools, effectiveTask, discoveredNow);
+        const candidateMeta = classifyMcpToolEndpoint(candidateGen.tool);
+        const wantsVideoLike =
+          detectedWorkflow.kind === 'video' ||
+          detectedWorkflow.kind === 'reel' ||
+          detectedWorkflow.kind === 'microdrama' ||
+          detectedWorkflow.kind === 'story';
+        const kindMatches =
+          (wantsVideoLike && candidateMeta.kind === 'video') ||
+          (detectedWorkflow.kind === 'image' && candidateMeta.kind === 'image');
+        const needsProjectId =
+          Boolean(
+            candidateGen.tool.inputSchema?.required?.includes('project_id') ||
+              candidateGen.tool.inputSchema?.properties?.project_id,
+          ) && !discoveredNow.project_id;
+        const showHomeTool = connRes.tools.find((t) => /^show_home$/i.test(t.name));
+        const alreadyRanHome = stepHistory.some((h) => /^show_home$/i.test(h.target));
+
+        if (kindMatches && needsProjectId && showHomeTool && !alreadyRanHome) {
+          planned = {
+            action: 'call_tool',
+            tool: showHomeTool,
+            args: {},
+            reason: 'Obtener proyecto y modelos activos antes de generar.',
+          };
+        } else if (kindMatches && !needsProjectId) {
+          planned = {
+            action: 'call_tool',
+            tool: candidateGen.tool,
+            args: candidateGen.args,
+            reason: `Ejecución directa rápida de ${detectedWorkflow.label}.`,
+          };
         }
       }
 
@@ -1067,7 +1161,10 @@ export async function executeMcpChatMentions(params: {
         argumentsObj: finalArgs,
         ...proxyPayload,
       });
-      if (callRes.sessionId) activeSessionId = callRes.sessionId;
+      if (callRes.sessionId) {
+        activeSessionId = callRes.sessionId;
+        setCachedMcpSessionId(server.id, callRes.sessionId);
+      }
       let execLatency = callRes.latencyMs ?? Math.round(performance.now() - t0);
 
       executions.push({
@@ -1094,13 +1191,15 @@ export async function executeMcpChatMentions(params: {
         error: callRes.error,
       });
 
-      // Cache discovered project_id / model across turns to skip redundant setup calls
+      // Cache discovered project_id / model / job IDs across turns & tab switches
       const newlyDiscovered = extractContextIdsFromHistory(stepHistory);
       if (Object.keys(newlyDiscovered).length > 0) {
+        const mergedCtx = { ...seededContextIds, ...newlyDiscovered };
         mcpContextCache.set(cacheKey, {
           cachedAt: Date.now(),
-          contextIds: { ...seededContextIds, ...newlyDiscovered },
+          contextIds: mergedCtx,
         });
+        mergeCachedMcpContextIds(cacheKey, newlyDiscovered);
       }
 
       if (callRes.ok) {
@@ -1116,32 +1215,51 @@ export async function executeMcpChatMentions(params: {
         errors.push(callErr);
         if (callRes.requiresOAuth) {
           mcpManifestCache.delete(cacheKey);
+          clearCachedMcpSessionForServer(server.id);
           break;
         }
       }
 
-      // Smart deterministic polling (avoids slow extra LLM round-trips when server returns queued/processing)
+      // Smart deterministic polling (supports longer video generation + job/task/project IDs)
       if (
         callRes.ok &&
         !callRes.isError &&
         callRes.assets.length === 0 &&
-        /pending|queued|processing|running/i.test(outputText)
+        /pending|queued|processing|running|generating|in_progress|in_queue|rendering|started|submitted|en cola|procesando|generando/i.test(outputText)
       ) {
         const pollTool = findDeterministicPollTool(connRes.tools, plannedTool.name);
         if (pollTool) {
+          const mergedIds = { ...seededContextIds, ...newlyDiscovered };
           const pollArgs: Record<string, unknown> = {};
           const pollProps = pollTool.inputSchema?.properties || {};
-          if (pollProps.project_id && newlyDiscovered.project_id) {
-            pollArgs.project_id = newlyDiscovered.project_id;
+          for (const key of ['project_id', 'job_id', 'task_id', 'generation_id', 'render_id', 'request_id']) {
+            if (key in pollProps && mergedIds[key]) {
+              pollArgs[key] = mergedIds[key];
+            }
           }
-          for (let p = 1; p <= 4; p++) {
+          const isVideoFlow =
+            meta.kind === 'video' ||
+            detectedWorkflow?.kind === 'video' ||
+            detectedWorkflow?.kind === 'reel' ||
+            detectedWorkflow?.kind === 'microdrama';
+          const maxPolls = isVideoFlow ? 16 : 8;
+
+          for (let p = 1; p <= maxPolls; p++) {
             if (signal?.aborted) break;
             emitBrandStep({
-              title: `${brand.displayName} procesando (${p}/4)...`,
+              title: `${brand.displayName} ${isVideoFlow ? 'generando video' : 'procesando'} (${p}/${maxPolls})...`,
               status: 'running',
               detail: pollTool.name,
             });
-            await new Promise((r) => setTimeout(r, p === 1 ? 2000 : 2500));
+            const waitMs = p <= 2 ? 2500 : isVideoFlow ? 4000 : 3000;
+            await new Promise<void>((resolve) => {
+              const t = window.setTimeout(resolve, waitMs);
+              signal?.addEventListener('abort', () => {
+                window.clearTimeout(t);
+                resolve();
+              }, { once: true });
+            });
+            if (signal?.aborted) break;
             const pollRes = await callMcpTool({
               serverUrl: target,
               ...(server.transport === 'stdio' ? { command: target } : {}),
@@ -1153,7 +1271,10 @@ export async function executeMcpChatMentions(params: {
               argumentsObj: pollArgs,
               ...proxyPayload,
             });
-            if (pollRes.sessionId) activeSessionId = pollRes.sessionId;
+            if (pollRes.sessionId) {
+              activeSessionId = pollRes.sessionId;
+              setCachedMcpSessionId(server.id, pollRes.sessionId);
+            }
             if (!pollRes.ok) break;
             callRes = pollRes;
             execLatency = pollRes.latencyMs ?? 0;
@@ -1188,7 +1309,10 @@ export async function executeMcpChatMentions(params: {
               });
               break;
             }
-            if (!/pending|queued|processing|running/i.test(outputText)) {
+            if (/failed|error|cancelled|canceled/i.test(outputText) && !/pending|queued|processing|running|generating|rendering|in_progress/i.test(outputText)) {
+              break;
+            }
+            if (!/pending|queued|processing|running|generating|in_progress|in_queue|rendering|started|submitted|en cola|procesando|generando/i.test(outputText)) {
               break;
             }
           }

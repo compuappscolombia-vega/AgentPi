@@ -96,12 +96,14 @@ if (!cscExe) {
 }
 
 console.log('[PiAgentCLI] NSIS no detectado; compilando instalador nativo .NET con icono...');
+fs.mkdirSync(path.join(rootDir, 'dist'), { recursive: true });
 const csInstallerPath = path.join(rootDir, 'dist', 'PiAgentCliInstaller.cs');
 const csCode = `using System;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 using System.Diagnostics;
+using Microsoft.Win32;
 
 namespace PiAgentCliSetup {
   static class Program {
@@ -117,11 +119,32 @@ namespace PiAgentCliSetup {
         string icoTarget = Path.Combine(installDir, "icon.ico");
         string cmdTarget = Path.Combine(installDir, "piagent.cmd");
 
+        // Close any running PiAgentCLI process so upgrades can replace the binary cleanly
+        try {
+          Process[] running = Process.GetProcessesByName("PiAgentCLI");
+          foreach (Process p in running) {
+            try {
+              if (!p.HasExited) {
+                p.CloseMainWindow();
+                if (!p.WaitForExit(1500)) {
+                  p.Kill();
+                  p.WaitForExit(2000);
+                }
+              }
+            } catch {
+              // ignore individual process stop errors
+            }
+          }
+        } catch {
+          // ignore
+        }
+
         ExtractResource("PiAgentCLI.exe", exeTarget);
         ExtractResource("icon.ico", icoTarget);
         File.WriteAllText(cmdTarget, "@echo off\\r\\nchcp 65001 >nul\\r\\n\\"%~dp0PiAgentCLI.exe\\" %*\\r\\n");
 
-        string userPath = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "";
+        string userPath = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User);
+        if (userPath == null) userPath = "";
         bool inPath = false;
         foreach (string part in userPath.Split(';')) {
           if (string.Equals(part.Trim(), installDir, StringComparison.OrdinalIgnoreCase)) {
@@ -134,6 +157,20 @@ namespace PiAgentCliSetup {
           Environment.SetEnvironmentVariable("Path", nextPath, EnvironmentVariableTarget.User);
         }
 
+        try {
+          using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\PiAgentCLI")) {
+            if (key != null) {
+              key.SetValue("DisplayName", "PiAgentCLI");
+              key.SetValue("DisplayVersion", "${pkg.version}");
+              key.SetValue("Publisher", "PiAgent");
+              key.SetValue("InstallLocation", installDir);
+              key.SetValue("DisplayIcon", icoTarget);
+            }
+          }
+        } catch {
+          // non-fatal registry metadata warning
+        }
+
         string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         string startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "PiAgentCLI");
         Directory.CreateDirectory(startMenu);
@@ -142,7 +179,7 @@ namespace PiAgentCliSetup {
         CreateShortcut(Path.Combine(startMenu, "PiAgentCLI.lnk"), exeTarget, icoTarget, installDir);
 
         var res = MessageBox.Show(
-          "PiAgentCLI se instalo correctamente en:\\n" + installDir + "\\n\\nAcceso directo creado en el Escritorio y agregado al PATH.\\nDeseas abrir PiAgentCLI ahora?",
+          "PiAgentCLI ${pkg.version} se instalo correctamente en:\\n" + installDir + "\\n\\nAcceso directo creado en el Escritorio y agregado al PATH.\\nDeseas abrir PiAgentCLI ahora?",
           "PiAgentCLI Setup ${pkg.version}",
           MessageBoxButtons.YesNo,
           MessageBoxIcon.Information

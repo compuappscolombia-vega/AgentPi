@@ -1183,9 +1183,9 @@ export function MediaStudioView({
           if (!pRes.ok) {
             throw new Error(pRes.error || 'Error consultando el progreso de generación.');
           }
-          if (pRes.status === 'completed' && pRes.dataUrl) {
+          if (pRes.status === 'completed' && (pRes.dataUrl || pRes.sourceUrl)) {
             await finalizeGeneratedAsset({
-              dataUrl: pRes.dataUrl,
+              dataUrl: pRes.dataUrl || pRes.sourceUrl || '',
               mimeType: pRes.mimeType || (targetKind === 'video' ? 'video/mp4' : 'image/png'),
               sourceUrl: pRes.sourceUrl,
               engineLabel: genRes.engineLabel || engine,
@@ -1204,13 +1204,13 @@ export function MediaStudioView({
         return;
       }
 
-      if (!genRes.dataUrl) {
+      if (!genRes.dataUrl && !genRes.sourceUrl) {
         throw new Error('La plataforma no devolvió archivo multimedia.');
       }
 
       await finalizeGeneratedAsset({
-        dataUrl: genRes.dataUrl,
-        mimeType: genRes.mimeType || 'image/png',
+        dataUrl: genRes.dataUrl || genRes.sourceUrl || '',
+        mimeType: genRes.mimeType || (targetKind === 'video' ? 'video/mp4' : 'image/png'),
         sourceUrl: genRes.sourceUrl,
         width: genRes.width,
         height: genRes.height,
