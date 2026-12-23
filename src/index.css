@@ -580,8 +580,8 @@ html[data-theme="obsidian"].dark {
   --pi-hover-neon-grad: linear-gradient(125deg, #ffe600 0%, #aaff00 50%, #ffb700 100%);
   --pi-hover-neon-text: #09090b;
   --pi-hover-neon-glow: 0 0 20px 1px rgba(255, 230, 0, 0.62), 0 0 36px -3px rgba(170, 255, 0, 0.48);
-  --pi-btn-bg: linear-gradient(135deg, #ca8a04 0%, #a16207 100%);
-  --pi-btn-hover: linear-gradient(135deg, #eab308 0%, #ca8a04 100%);
+  --pi-btn-bg: linear-gradient(135deg, #facc15 0%, #eab308 100%);
+  --pi-btn-hover: linear-gradient(135deg, #fde047 0%, #facc15 100%);
   --pi-btn-text: #09090b;
   --pi-btn-border: #fde047;
   --pi-btn-radius: 0.25rem;
@@ -743,6 +743,23 @@ html[data-theme="sakura"] button[class*="bg-blue-600"]:hover:not(:disabled),
   border-color: var(--pi-btn-border) !important;
 }
 
+html[data-theme="light"] button[class*="bg-slate-900"] :where(span, p, strong, small, svg),
+html[data-theme="light"] button[class*="bg-blue-600"] :where(span, p, strong, small, svg),
+html[data-theme="dark"] button[class*="bg-blue-600"] :where(span, p, strong, small, svg),
+html[data-theme="titanium"] button[class*="bg-slate-900"] :where(span, p, strong, small, svg),
+html[data-theme="titanium"] button[class*="bg-blue-600"] :where(span, p, strong, small, svg),
+html[data-theme="obsidian"] button[class*="bg-slate-900"] :where(span, p, strong, small, svg),
+html[data-theme="obsidian"] button[class*="bg-blue-600"] :where(span, p, strong, small, svg),
+html[data-theme="cobalt"] button[class*="bg-slate-900"] :where(span, p, strong, small, svg),
+html[data-theme="cobalt"] button[class*="bg-blue-600"] :where(span, p, strong, small, svg),
+html[data-theme="emerald-glass"] button[class*="bg-slate-900"] :where(span, p, strong, small, svg),
+html[data-theme="emerald-glass"] button[class*="bg-blue-600"] :where(span, p, strong, small, svg),
+html[data-theme="aurora"] button[class*="bg-blue-600"] :where(span, p, strong, small, svg),
+html[data-theme="sakura"] button[class*="bg-blue-600"] :where(span, p, strong, small, svg),
+.pi-theme-btn-primary :where(span, p, strong, small, svg) {
+  color: var(--pi-btn-text) !important;
+}
+
 html[data-theme="titanium"] button[class*="border-slate-200"][class*="px-"],
 html[data-theme="obsidian"] button[class*="border-slate-200"][class*="px-"],
 html[data-theme="cobalt"] button[class*="border-slate-200"][class*="px-"],
@@ -862,8 +879,16 @@ html.dark :is(
   .text-indigo-300, .text-indigo-400, .text-indigo-500, .text-indigo-600,
   .dark\:text-cyan-300, .dark\:text-cyan-400, .dark\:text-sky-300, .dark\:text-sky-400,
   .dark\:text-blue-300, .dark\:text-blue-400, .dark\:text-indigo-300, .dark\:text-indigo-400
-):not(svg):not([class*="bg-blue-600"]):not([class*="bg-cyan-500"]) {
+):not(svg):not([class*="bg-blue-600"]):not([class*="bg-cyan-500"]):not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-slate-100"]):not([class*="bg-amber-300"]):not([class*="bg-amber-400"]):not([class*="bg-yellow-300"]):not([class*="bg-yellow-400"]) {
   color: #f1f5f9;
+}
+
+/* Preserve readable dark ink when dark mode contains an explicit bright light surface */
+html.dark :is(button, a, span, div)[class*="bg-amber-300"],
+html.dark :is(button, a, span, div)[class*="bg-amber-400"],
+html.dark :is(button, a, span, div)[class*="bg-yellow-300"],
+html.dark :is(button, a, span, div)[class*="bg-yellow-400"] {
+  color: #0f172a;
 }
 
 /* Ensure dialogs, menus, modals and popovers always render crisp readable text */
@@ -1307,17 +1332,19 @@ html[data-low-graphics="true"] select:not([disabled]):hover {
    - Sin animaciones CSS (ni siquiera --pi-neon-angle en :root).
    ============================================================================ */
 html[data-theme="matte-black"] {
-  --color-slate-50: #111113;
-  --color-slate-100: #161619;
-  --color-slate-200: #2b2b30;
-  --color-slate-300: #3d3d44;
-  --color-slate-400: #a1a1aa;
-  --color-slate-500: #b4b4bd;
-  --color-slate-600: #d4d4d8;
-  --color-slate-700: #e4e4e7;
-  --color-slate-800: #27272a;
+  /* Keep standard dark-mode polarity so dark:text-slate-100/200/300 are bright white/light-zinc
+     and dark:bg-slate-800/900/950 are matte dark charcoals — preventing dark-on-dark unreadable text. */
+  --color-slate-50: #fafafa;
+  --color-slate-100: #f4f4f5;
+  --color-slate-200: #e4e4e7;
+  --color-slate-300: #d4d4d8;
+  --color-slate-400: #a8a8b3;
+  --color-slate-500: #8a8a95;
+  --color-slate-600: #52525b;
+  --color-slate-700: #323238;
+  --color-slate-800: #232327;
   --color-slate-900: #141416;
-  --color-slate-950: #0c0c0e;
+  --color-slate-950: #09090b;
   --pi-surface-bg: #0c0c0e;
   --pi-card-bg: #141416;
   --pi-subtle-bg: #1a1a1d;
@@ -1468,13 +1495,72 @@ html[data-theme="matte-black"] :where(div, section, article, ul, button, a, labe
   border-color: #2c2c31 !important;
 }
 
-html[data-theme="matte-black"] :where(h1, h2, h3, h4, p, span, label, li, a, strong, code):not(.text-rose-400):not(.text-rose-500):not(.text-rose-600):not(.text-red-400):not(.text-red-500):not(.text-red-600):not(.text-emerald-400):not(.text-emerald-500):not(.text-amber-400):not(.text-amber-500) {
+html[data-theme="matte-black"] :where(h1, h2, h3, h4, p, span, label, li, a, strong, small, code, button):not(.text-rose-400):not(.text-rose-500):not(.text-rose-600):not(.text-red-400):not(.text-red-500):not(.text-red-600):not(.text-emerald-400):not(.text-emerald-500):not(.text-amber-400):not(.text-amber-500) {
   color: #f4f4f5;
+}
+
+/* Guarantee crisp white ink on all buttons, tabs, options, and colored action badges in matte-black */
+html[data-theme="matte-black"] :is(
+  button,
+  a[class*="bg-"],
+  [role="tab"],
+  [role="option"],
+  [role="menuitem"],
+  [role="button"]
+) {
+  color: #f4f4f5 !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="matte-black"] :is(
+  button,
+  a[class*="bg-"],
+  [role="tab"],
+  [role="option"],
+  [role="menuitem"],
+  [role="button"]
+) :where(span, p, strong, small, label, svg) {
+  color: inherit !important;
+}
+
+html[data-theme="matte-black"] :is(button, a)[class*="bg-slate-900"],
+html[data-theme="matte-black"] :is(button, a)[class*="bg-slate-800"] {
+  background-color: #26262b !important;
+  border-color: #46464e !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="matte-black"] :is(button, a)[class*="bg-blue-600"],
+html[data-theme="matte-black"] :is(button, a)[class*="bg-indigo-600"],
+html[data-theme="matte-black"] :is(button, a)[class*="bg-cyan-600"],
+html[data-theme="matte-black"] :is(button, a)[class*="bg-emerald-600"],
+html[data-theme="matte-black"] :is(button, a)[class*="bg-rose-600"],
+html[data-theme="matte-black"] :is(button, a)[class*="bg-red-600"],
+html[data-theme="matte-black"] :is(button, a)[class*="bg-amber-600"] {
+  color: #ffffff !important;
+}
+
+/* Ensure light-theme bg-white / bg-slate-50 / bg-slate-100 surfaces (except PDF iframes)
+   stay dark matte with legible white text in matte-black */
+html[data-theme="matte-black"] :is(div, section, article, aside, header, footer, ul, button, label, select):not(iframe):is(
+  .bg-white,
+  .bg-slate-50,
+  .bg-slate-100
+) {
+  background-color: #161619 !important;
+  color: #f4f4f5 !important;
+}
+
+/* Rescue dark slate text utilities on dark matte surfaces */
+html[data-theme="matte-black"] :is(.text-slate-900, .text-slate-800, .text-slate-700, .dark\:text-slate-900, .dark\:text-slate-800):not(iframe) {
+  color: #f4f4f5 !important;
 }
 
 html[data-theme="matte-black"] .dark\:text-slate-400,
 html[data-theme="matte-black"] .text-slate-400,
-html[data-theme="matte-black"] .text-slate-500 {
+html[data-theme="matte-black"] .text-slate-500,
+html[data-theme="matte-black"] .text-slate-600 {
   color: #b4b4bd !important;
 }
 

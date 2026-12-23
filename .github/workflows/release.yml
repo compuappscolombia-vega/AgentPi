@@ -3,7 +3,8 @@ name: Build and Release Windows Exe
 on:
   push:
     tags:
-    - 'v*'
+      - 'v*'
+  workflow_dispatch:
 
 jobs:
   release:
@@ -21,12 +22,18 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
+
+      - name: Verify critical build dependencies and assets
+        run: |
+          node electron/build-win-exe.mjs --check-build-deps
+          node electron/build-win-exe.mjs --preflight-only
 
       - name: Build and pack Windows installer
         run: npm run desktop:pack:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PIAGENT_SKIP_VERSION_BUMP: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2

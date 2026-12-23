@@ -781,7 +781,8 @@ export function PcVaultPanel({
                 disabled={webUpdateStatus.checking}
                 onClick={() => {
                   setWebUpdateStatus({ checking: true, message: 'Consultando nueva versión...' });
-                  void fetch('/api/system/check-update')
+                  window.dispatchEvent(new CustomEvent('pi:check-updates', { detail: { force: true } }));
+                  void fetch('/api/system/check-update?force=1')
                     .then((r) => r.json())
                     .then((data: {
                       ok?: boolean;

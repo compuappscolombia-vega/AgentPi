@@ -178,14 +178,29 @@ function validateAssetsAndBuildOutputs() {
     }
   }
 
+  for (const jsonRel of ['electron/package.backup.json', '.piagent-version.json']) {
+    const jsonFull = path.join(rootDir, jsonRel);
+    if (fs.existsSync(jsonFull)) {
+      try {
+        const raw = fs.readFileSync(jsonFull, 'utf8');
+        if (!raw.trim()) throw new Error('vacio');
+        JSON.parse(raw);
+      } catch (err) {
+        throw new Error(
+          `Archivo de version corrupto (${jsonRel}): ${err instanceof Error ? err.message : 'JSON invalido'}`,
+        );
+      }
+    }
+  }
+
   if (!preflightOnly) {
     const distIndex = path.join(rootDir, 'dist', 'index.html');
     const serverMjs = path.join(rootDir, 'dist-desktop', 'server.mjs');
-    if (!fs.existsSync(distIndex)) {
-      throw new Error('Falta dist/index.html. Ejecuta primero "npm run desktop:build".');
+    if (!fs.existsSync(distIndex) || fs.statSync(distIndex).size === 0) {
+      throw new Error('Falta dist/index.html o esta vacio. Ejecuta primero "npm run desktop:build".');
     }
-    if (!fs.existsSync(serverMjs)) {
-      throw new Error('Falta dist-desktop/server.mjs. Ejecuta primero "npm run desktop:build".');
+    if (!fs.existsSync(serverMjs) || fs.statSync(serverMjs).size === 0) {
+      throw new Error('Falta dist-desktop/server.mjs o esta vacio. Ejecuta primero "npm run desktop:build".');
     }
   }
 }
@@ -217,9 +232,18 @@ function runElectronBuilder(extraArgs = []) {
   return new Promise((resolve) => {
     const ebCli = path.join(rootDir, 'node_modules', 'electron-builder', 'cli.js');
     const cmd = fs.existsSync(ebCli) ? process.execPath : process.platform === 'win32' ? 'npx.cmd' : 'npx';
+    const ebFlags = [
+      '--win',
+      '--config',
+      'electron-builder.yml',
+      '--config.npmRebuild=false',
+      '--config.buildDependenciesFromSource=false',
+      ...(dirOnly ? ['--dir'] : []),
+      ...extraArgs,
+    ];
     const cmdArgs = fs.existsSync(ebCli)
-      ? [ebCli, '--win', '--config', 'electron-builder.yml', ...(dirOnly ? ['--dir'] : []), ...extraArgs]
-      : ['electron-builder', '--win', '--config', 'electron-builder.yml', ...(dirOnly ? ['--dir'] : []), ...extraArgs];
+      ? [ebCli, ...ebFlags]
+      : ['electron-builder', ...ebFlags];
 
     const env = {
       ...process.env,

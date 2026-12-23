@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import express from 'express';
@@ -691,6 +691,53 @@ async function startServer() {
 
   const DEFAULT_GITHUB_RELEASE_API =
     'https://api.github.com/repos/compuappscolombia-vega/AgentPi/releases/latest';
+  const DEFAULT_GITHUB_TAGS_API =
+    'https://api.github.com/repos/compuappscolombia-vega/AgentPi/tags?per_page=1';
+  const DEFAULT_GITHUB_REPO_URL =
+    'https://github.com/compuappscolombia-vega/AgentPi';
+  const UPDATE_CHECK_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  interface CachedUpdateResult {
+    key: string;
+    expiresAt: number;
+    payload: {
+      ok: boolean;
+      currentVersion: string;
+      latestVersion: string | null;
+      updateAvailable: boolean;
+      releaseUrl: string;
+      downloadUrl: string;
+      notes: string;
+      sourceUrl: string;
+      canAutoApplyLocal: boolean;
+      checkedAt: string;
+      message: string;
+    };
+  }
+  let updateCheckCache: CachedUpdateResult | null = null;
+
+  const isLocalGitCheckout = (): boolean => {
+    try {
+      return !vaultSummary.isDesktopApp && fs.existsSync(path.join(process.cwd(), '.git'));
+    } catch {
+      return false;
+    }
+  };
+
+  const isStrictLoopbackRequest = (req: express.Request): boolean => {
+    const rawIp = String(req.socket?.remoteAddress || req.ip || '').trim().toLowerCase();
+    const ipOk =
+      rawIp === '127.0.0.1' || rawIp === '::1' || rawIp === '::ffff:127.0.0.1';
+    const rawHost = String(req.header('host') || '').trim().toLowerCase();
+    const hostWithoutPort = rawHost.startsWith('[')
+      ? rawHost.slice(1, rawHost.indexOf(']') > 0 ? rawHost.indexOf(']') : rawHost.length)
+      : rawHost.split(':')[0];
+    const hostOk =
+      hostWithoutPort === 'localhost' ||
+      hostWithoutPort === '127.0.0.1' ||
+      hostWithoutPort === '::1';
+    return ipOk && hostOk;
+  };
 
   const compareSemverStr = (a: string, b: string): number => {
     const parse = (raw: string) => {
@@ -723,8 +770,11 @@ async function startServer() {
 
   app.get('/api/system/check-update', async (req, res) => {
     const rawQueryUrl = typeof req.query.feedUrl === 'string' ? req.query.feedUrl.trim() : '';
+    const forceRefresh = req.query.force === '1' || req.query.force === 'true';
     const configuredUrl = rawQueryUrl || readSavedUpdateFeedUrl();
     const targetUrl = configuredUrl || DEFAULT_GITHUB_RELEASE_API;
+    const isDefaultGithub = !configuredUrl;
+    const canAutoApplyLocal = isLocalGitCheckout();
 
     let parsedTarget: URL;
     try {
@@ -745,6 +795,18 @@ async function startServer() {
       return;
     }
 
+    const cacheKey = parsedTarget.toString();
+    if (!forceRefresh && updateCheckCache && updateCheckCache.key === cacheKey && Date.now() < updateCheckCache.expiresAt) {
+      res.json({
+        ...updateCheckCache.payload,
+        canAutoApplyLocal,
+        cached: true,
+      });
+      return;
+    }
+
+    const safeHttp = (u: string) => (/^https:\/\//i.test(u) ? u : '');
+    const checkedAt = new Date().toISOString();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
@@ -755,13 +817,65 @@ async function startServer() {
           'User-Agent': `PiAgent/${PIAGENT_VERSION}`,
         },
       });
+
       if (!upstream.ok) {
+        // If the default GitHub repo has tags but no formal Release yet, check latest tag
+        if (isDefaultGithub && upstream.status === 404) {
+          try {
+            const tagsRes = await fetch(DEFAULT_GITHUB_TAGS_API, {
+              signal: controller.signal,
+              headers: {
+                Accept: 'application/vnd.github+json',
+                'User-Agent': `PiAgent/${PIAGENT_VERSION}`,
+              },
+            });
+            if (tagsRes.ok) {
+              const tags = (await tagsRes.json()) as Array<{ name?: string }>;
+              const firstTag = Array.isArray(tags) ? String(tags[0]?.name || '').trim() : '';
+              const tagVersion = firstTag.replace(/^v/i, '');
+              if (tagVersion && /^\d+\.\d+\.\d+/.test(tagVersion)) {
+                const updateAvailable = compareSemverStr(tagVersion, PIAGENT_VERSION) > 0;
+                const payload = {
+                  ok: true,
+                  currentVersion: PIAGENT_VERSION,
+                  latestVersion: tagVersion,
+                  updateAvailable,
+                  releaseUrl: safeHttp(`${DEFAULT_GITHUB_REPO_URL}/releases/tag/${encodeURIComponent(firstTag)}`),
+                  downloadUrl: '',
+                  notes: '',
+                  sourceUrl: DEFAULT_GITHUB_TAGS_API,
+                  canAutoApplyLocal,
+                  checkedAt,
+                  message: updateAvailable
+                    ? `Nueva versión v${tagVersion} detectada en el repositorio (tienes v${PIAGENT_VERSION}).`
+                    : `PiAgent v${PIAGENT_VERSION} está al día.`,
+                };
+                updateCheckCache = {
+                  key: cacheKey,
+                  expiresAt: Date.now() + UPDATE_CHECK_CACHE_TTL_MS,
+                  payload,
+                };
+                res.json({ ...payload, cached: false });
+                return;
+              }
+            }
+          } catch {
+            // Fall through to standard 404 message below
+          }
+        }
+
         res.json({
           ok: false,
           currentVersion: PIAGENT_VERSION,
           latestVersion: null,
           updateAvailable: false,
+          releaseUrl: '',
+          downloadUrl: '',
+          notes: '',
           sourceUrl: parsedTarget.toString(),
+          canAutoApplyLocal,
+          checkedAt,
+          cached: false,
           message:
             upstream.status === 404
               ? 'Aún no hay una versión publicada en el canal remoto configurado.'
@@ -817,11 +931,10 @@ async function startServer() {
         }
       }
 
-      const safeHttp = (u: string) => (/^https:\/\//i.test(u) ? u : '');
       const updateAvailable =
         Boolean(latestVersion) && compareSemverStr(latestVersion, PIAGENT_VERSION) > 0;
 
-      res.json({
+      const payload = {
         ok: true,
         currentVersion: PIAGENT_VERSION,
         latestVersion: latestVersion || PIAGENT_VERSION,
@@ -830,17 +943,33 @@ async function startServer() {
         downloadUrl: safeHttp(downloadUrl),
         notes,
         sourceUrl: parsedTarget.toString(),
+        canAutoApplyLocal,
+        checkedAt,
         message: updateAvailable
           ? `Nueva versión v${latestVersion} disponible (tienes v${PIAGENT_VERSION}).`
           : `PiAgent v${PIAGENT_VERSION} está al día.`,
-      });
+      };
+
+      updateCheckCache = {
+        key: cacheKey,
+        expiresAt: Date.now() + UPDATE_CHECK_CACHE_TTL_MS,
+        payload,
+      };
+
+      res.json({ ...payload, cached: false });
     } catch (err) {
       res.json({
         ok: false,
         currentVersion: PIAGENT_VERSION,
         latestVersion: null,
         updateAvailable: false,
+        releaseUrl: '',
+        downloadUrl: '',
+        notes: '',
         sourceUrl: parsedTarget.toString(),
+        canAutoApplyLocal,
+        checkedAt,
+        cached: false,
         message:
           err instanceof Error && err.name === 'AbortError'
             ? 'Tiempo de espera agotado consultando el canal de actualizaciones.'
@@ -848,6 +977,127 @@ async function startServer() {
       });
     } finally {
       clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/system/apply-update', (req, res) => {
+    // Reject cross-origin requests and non-loopback callers
+    const originHeader = String(req.header('origin') || '').trim();
+    const expectedHost = String(req.header('x-forwarded-host') || req.header('host') || '').trim().toLowerCase();
+    const requestedWith = String(req.header('x-requested-with') || '').trim();
+    if (originHeader) {
+      try {
+        if (new URL(originHeader).host.toLowerCase() !== expectedHost && !requestedWith) {
+          res.status(403).json({ ok: false, error: 'Origen no autorizado para aplicar actualizaciones.' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ ok: false, error: 'Cabecera Origin inválida.' });
+        return;
+      }
+    } else if (!requestedWith) {
+      res.status(403).json({ ok: false, error: 'Falta cabecera de verificación para aplicar actualizaciones.' });
+      return;
+    }
+
+    if (!isStrictLoopbackRequest(req)) {
+      res.status(403).json({
+        ok: false,
+        error: 'La actualización directa de repositorio solo está disponible en instalaciones locales (localhost).',
+      });
+      return;
+    }
+
+    if (vaultSummary.isDesktopApp) {
+      res.status(400).json({
+        ok: false,
+        error: 'La app de escritorio instalada debe actualizarse mediante el actualizador integrado.',
+      });
+      return;
+    }
+
+    const cwd = process.cwd();
+    if (!fs.existsSync(path.join(cwd, '.git'))) {
+      res.status(400).json({
+        ok: false,
+        error: 'Esta carpeta no es un repositorio Git. Ejecuta ACTUALIZAR-PIAGENT.bat o descarga el nuevo instalador .exe.',
+      });
+      return;
+    }
+
+    const previousVersion = PIAGENT_VERSION;
+    try {
+      const statusOut = execFileSync('git', ['status', '--porcelain'], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 15000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+      if (statusOut) {
+        res.status(409).json({
+          ok: false,
+          error: 'Hay cambios locales sin guardar en la carpeta. Ejecuta ACTUALIZAR-PIAGENT.bat o guarda tus cambios antes de actualizar.',
+        });
+        return;
+      }
+
+      const pullOut = execFileSync('git', ['pull', '--ff-only'], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 60000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+
+      const alreadyUpToDate = /already up to date|ya está actualizado/i.test(pullOut);
+
+      const checkScript = path.join(cwd, 'electron', 'build-win-exe.mjs');
+      let depsWarning = '';
+      if (fs.existsSync(checkScript)) {
+        try {
+          execFileSync(process.execPath, [checkScript, '--check-build-deps'], {
+            cwd,
+            encoding: 'utf8',
+            timeout: 20000,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch {
+          depsWarning = ' Algunas dependencias cambiaron; si notas errores ejecuta ACTUALIZAR-PIAGENT.bat.';
+        }
+      }
+
+      let updatedVersion = previousVersion;
+      try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')) as { version?: string };
+        if (typeof pkg.version === 'string' && pkg.version.trim()) {
+          updatedVersion = pkg.version.trim();
+        }
+      } catch {
+        // keep previousVersion
+      }
+
+      updateCheckCache = null;
+
+      res.json({
+        ok: true,
+        updated: !alreadyUpToDate,
+        reloadRequired: !alreadyUpToDate,
+        previousVersion,
+        currentVersion: updatedVersion,
+        message: alreadyUpToDate
+          ? `PiAgent v${updatedVersion} ya está en la última versión del repositorio.`
+          : `Actualización aplicada (v${previousVersion} → v${updatedVersion}). Reinicia el servidor local o recarga para aplicar todos los cambios.${depsWarning}`,
+      });
+    } catch (err) {
+      const stderr =
+        err && typeof err === 'object' && 'stderr' in err
+          ? String((err as { stderr?: Buffer | string }).stderr || '').trim().slice(0, 200)
+          : '';
+      res.status(500).json({
+        ok: false,
+        error: stderr
+          ? `No se pudo actualizar desde Git: ${stderr}`
+          : 'No se pudo completar git pull. Verifica tu conexión a internet o usa ACTUALIZAR-PIAGENT.bat.',
+      });
     }
   });
 
