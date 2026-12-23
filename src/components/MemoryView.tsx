@@ -1,12 +1,42 @@
-import { useMemo, useState } from 'react';
-import { Columns2, List, Network, Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Columns2,
+  FileBarChart2,
+  FileJson,
+  List,
+  Loader2,
+  Network,
+  Pin,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { MemoryNetworkGraph } from './MemoryNetworkGraph';
-import type { MemoryCategory, MemoryItem } from '../types/pi';
+import {
+  exportKnowledgeBaseJson,
+  generateSystemGraphicLogbookPdf,
+} from '../lib/memoryLogbookExport';
+import type {
+  AgentRole,
+  BoardroomProject,
+  ConversationSession,
+  MemoryCategory,
+  MemoryItem,
+  PiControlConfig,
+  UserProfile,
+} from '../types/pi';
 
 interface MemoryViewProps {
   memories: MemoryItem[];
   activeRoleTitle: string;
   lowGraphicsMode?: boolean;
+  roles?: AgentRole[];
+  sessions?: ConversationSession[];
+  boardroomProjects?: BoardroomProject[];
+  config?: PiControlConfig;
+  activeUser?: UserProfile | null;
+  logoSrc?: string;
   onAddMemory: (content: string, category: MemoryCategory, importance: number) => void;
   onTogglePin: (id: string) => void;
   onDeleteMemory: (id: string) => void;
@@ -26,6 +56,12 @@ export function MemoryView({
   memories,
   activeRoleTitle,
   lowGraphicsMode = false,
+  roles,
+  sessions,
+  boardroomProjects,
+  config,
+  activeUser,
+  logoSrc,
   onAddMemory,
   onTogglePin,
   onDeleteMemory,
@@ -37,6 +73,84 @@ export function MemoryView({
   const [category, setCategory] = useState<MemoryCategory>('preferencias');
   const [importance, setImportance] = useState(4);
   const [viewMode, setViewMode] = useState<'split' | 'graph' | 'list'>('split');
+  const [isExportingLogbook, setIsExportingLogbook] = useState(false);
+  const [exportNotice, setExportNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showExportNotice = (kind: 'success' | 'error', text: string) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    setExportNotice({ kind, text });
+    noticeTimerRef.current = window.setTimeout(() => {
+      setExportNotice(null);
+      noticeTimerRef.current = null;
+    }, 5000);
+  };
+
+  const handleExportJson = () => {
+    try {
+      const res = exportKnowledgeBaseJson({
+        memories,
+        activeRoleTitle,
+        roles,
+        sessions,
+        boardroomProjects,
+        config,
+        activeUser,
+        logoSrc,
+      });
+      const kb = (res.sizeBytes / 1024).toFixed(1);
+      showExportNotice(
+        'success',
+        `JSON exportado: ${res.totalMemories} registros (${kb} KB).`,
+      );
+    } catch (err) {
+      showExportNotice(
+        'error',
+        `No se pudo exportar JSON: ${err instanceof Error ? err.message : 'error inesperado'}.`,
+      );
+    }
+  };
+
+  const handleExportGraphicLogbook = async () => {
+    if (isExportingLogbook) return;
+    setIsExportingLogbook(true);
+    try {
+      const res = await generateSystemGraphicLogbookPdf({
+        memories,
+        activeRoleTitle,
+        roles,
+        sessions,
+        boardroomProjects,
+        config,
+        activeUser,
+        logoSrc,
+      });
+      showExportNotice(
+        'success',
+        `BITÁCORA GRÁFICA DE SISTEMA generada (${res.pageCount} págs.).`,
+      );
+    } catch (err) {
+      showExportNotice(
+        'error',
+        `No se pudo generar la bitácora: ${err instanceof Error ? err.message : 'error inesperado'}.`,
+      );
+    } finally {
+      setIsExportingLogbook(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -77,18 +191,59 @@ export function MemoryView({
               Recuerdos almacenados exclusivamente en tu dispositivo para que Pi se adapte a tus metas y estilo sin depender de la nube.
             </p>
           </div>
-          <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            <span>{memories.length} registros</span>
-            <span aria-hidden="true">·</span>
-            <span>{pinnedCount} fijados</span>
-            {memories.length > 0 && (
+          <div className="flex flex-col items-start sm:items-end gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onClearAllMemories}
-                className="text-red-600 hover:underline dark:text-red-400"
+                onClick={handleExportJson}
+                title="Exportar la base de conocimiento completa a un archivo JSON estructurado"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 shadow-2xs transition-colors hover:bg-slate-100 hover:text-slate-950 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
               >
-                Vaciar memoria
+                <FileJson className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                <span>Exportar JSON</span>
               </button>
+              <button
+                type="button"
+                disabled={isExportingLogbook}
+                onClick={handleExportGraphicLogbook}
+                title="Generar la BITÁCORA GRÁFICA DE SISTEMA en PDF con gráficos e interpretación completa"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0 dark:bg-sky-600 dark:text-white dark:hover:bg-sky-500"
+              >
+                {isExportingLogbook ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileBarChart2 className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {isExportingLogbook ? 'Generando bitácora...' : 'Bitácora Gráfica'}
+                </span>
+              </button>
+            </div>
+            <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              <span>{memories.length} registros</span>
+              <span aria-hidden="true">·</span>
+              <span>{pinnedCount} fijados</span>
+              {memories.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearAllMemories}
+                  className="text-red-600 hover:underline dark:text-red-400"
+                >
+                  Vaciar memoria
+                </button>
+              )}
+            </div>
+            {exportNotice && (
+              <p
+                role="status"
+                className={`text-[11px] font-medium ${
+                  exportNotice.kind === 'error'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {exportNotice.text}
+              </p>
             )}
           </div>
         </div>

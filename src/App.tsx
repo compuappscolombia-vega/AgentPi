@@ -3820,6 +3820,12 @@ export default function App() {
               memories={memories}
               activeRoleTitle={activeRole.title}
               lowGraphicsMode={Boolean(config.lowGraphicsMode)}
+              roles={roles}
+              sessions={sessions}
+              boardroomProjects={boardroomProjects}
+              config={config}
+              activeUser={activeUser}
+              logoSrc={activeLogoSrc}
               onAddMemory={addManualMemory}
               onTogglePin={(id) =>
                 setMemories((prev) =>
