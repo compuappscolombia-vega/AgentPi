@@ -57,16 +57,126 @@ interface ProjectedTag {
   pinned?: boolean;
 }
 
-const CATEGORY_META: Record<MemoryCategory, { label: string; color: string; angle: number }> = {
-  preferencias: { label: 'Preferencias', color: '#38bdf8', angle: 0 },
-  conocimiento: { label: 'Conocimiento', color: '#2dd4bf', angle: (Math.PI * 2) / 5 },
-  tecnico: { label: 'Técnico', color: '#a78bfa', angle: ((Math.PI * 2) / 5) * 2 },
-  proyectos: { label: 'Proyectos', color: '#34d399', angle: ((Math.PI * 2) / 5) * 3 },
-  adaptacion: { label: 'Adaptación', color: '#fbbf24', angle: ((Math.PI * 2) / 5) * 4 },
+type NeuralPaletteId = 'aurora' | 'oceano' | 'atardecer';
+
+interface NeuralPalette {
+  id: NeuralPaletteId;
+  label: string;
+  bg: string;
+  fog: string;
+  root: string;
+  coreEmissive: string;
+  cage: string;
+  ringA: string;
+  ringB: string;
+  ringC: string;
+  dust: string;
+  hemiSky: string;
+  hemiGround: string;
+  rimLight: string;
+  role: string;
+  synapse: string;
+  ringEdge: string;
+  pinHalo: string;
+  categories: Record<MemoryCategory, string>;
+}
+
+const NEURAL_PALETTES: Record<NeuralPaletteId, NeuralPalette> = {
+  aurora: {
+    id: 'aurora',
+    label: 'Aurora',
+    bg: '#070b1a',
+    fog: '#090e22',
+    root: '#7ce8ff',
+    coreEmissive: '#0891b2',
+    cage: '#c4b5fd',
+    ringA: '#5eead4',
+    ringB: '#c4b5fd',
+    ringC: '#fcd34d',
+    dust: '#bae6fd',
+    hemiSky: '#a5f3fc',
+    hemiGround: '#1e1b4b',
+    rimLight: '#e879f9',
+    role: '#f9a8d4',
+    synapse: '#a5b4fc',
+    ringEdge: '#64748b',
+    pinHalo: '#fde68a',
+    categories: {
+      preferencias: '#67e8f9',
+      conocimiento: '#5eead4',
+      tecnico: '#c4b5fd',
+      proyectos: '#6ee7b7',
+      adaptacion: '#fcd34d',
+    },
+  },
+  oceano: {
+    id: 'oceano',
+    label: 'Océano',
+    bg: '#05131f',
+    fog: '#061826',
+    root: '#38bdf8',
+    coreEmissive: '#0369a1',
+    cage: '#67e8f9',
+    ringA: '#2dd4bf',
+    ringB: '#818cf8',
+    ringC: '#fda4af',
+    dust: '#7dd3fc',
+    hemiSky: '#bae6fd',
+    hemiGround: '#082f49',
+    rimLight: '#2dd4bf',
+    role: '#f5d0fe',
+    synapse: '#67e8f9',
+    ringEdge: '#38bdf8',
+    pinHalo: '#fef08a',
+    categories: {
+      preferencias: '#7dd3fc',
+      conocimiento: '#2dd4bf',
+      tecnico: '#818cf8',
+      proyectos: '#4ade80',
+      adaptacion: '#fda4af',
+    },
+  },
+  atardecer: {
+    id: 'atardecer',
+    label: 'Atardecer',
+    bg: '#12091c',
+    fog: '#170c24',
+    root: '#fde68a',
+    coreEmissive: '#d97706',
+    cage: '#f9a8d4',
+    ringA: '#fb7185',
+    ringB: '#c4b5fd',
+    ringC: '#fdba74',
+    dust: '#f5d0fe',
+    hemiSky: '#fde68a',
+    hemiGround: '#2e1065',
+    rimLight: '#fb7185',
+    role: '#fb7185',
+    synapse: '#e9d5ff',
+    ringEdge: '#a78bfa',
+    pinHalo: '#fef3c7',
+    categories: {
+      preferencias: '#fdba74',
+      conocimiento: '#f9a8d4',
+      tecnico: '#c4b5fd',
+      proyectos: '#6ee7b7',
+      adaptacion: '#fcd34d',
+    },
+  },
 };
 
-const ROLE_COLOR = '#f472b6';
-const ROOT_COLOR = '#0ea5e9';
+const PALETTE_STORAGE_KEY = 'piagent_neural_palette';
+
+const CATEGORY_META: Record<MemoryCategory, { label: string; color: string; angle: number }> = {
+  preferencias: { label: 'Preferencias', color: '#67e8f9', angle: 0 },
+  conocimiento: { label: 'Conocimiento', color: '#5eead4', angle: (Math.PI * 2) / 5 },
+  tecnico: { label: 'Técnico', color: '#c4b5fd', angle: ((Math.PI * 2) / 5) * 2 },
+  proyectos: { label: 'Proyectos', color: '#6ee7b7', angle: ((Math.PI * 2) / 5) * 3 },
+  adaptacion: { label: 'Adaptación', color: '#fcd34d', angle: ((Math.PI * 2) / 5) * 4 },
+};
+
+const ROLE_COLOR = '#f9a8d4';
+const ROOT_COLOR = '#7ce8ff';
 const MAX_DISPLAY_MEMORIES = 150;
 
 function truncateLabel(text: string, maxLen = 36): string {
@@ -153,6 +263,7 @@ function afterDraw(
 function buildNeuralSpiderwebTopology(
   memories: MemoryItem[],
   denseWeb: boolean,
+  palette: NeuralPalette,
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
@@ -163,7 +274,7 @@ function buildNeuralSpiderwebTopology(
     kind: 'root',
     label: 'Red Neuronal PiAgent',
     subLabel: `${memories.length} memorias locales`,
-    colorHex: ROOT_COLOR,
+    colorHex: palette.root || ROOT_COLOR,
     radius: 1.55,
     position: new THREE.Vector3(0, 0, 0),
   });
@@ -188,6 +299,7 @@ function buildNeuralSpiderwebTopology(
   const catNodeIndexMap = new Map<MemoryCategory, number>();
   categoriesToDraw.forEach((cat, i) => {
     const meta = CATEGORY_META[cat];
+    const catColor = palette.categories[cat] || meta.color;
     const theta = (i / Math.max(1, categoriesToDraw.length)) * Math.PI * 2;
     const r = 10.5;
     const pos = new THREE.Vector3(
@@ -201,7 +313,7 @@ function buildNeuralSpiderwebTopology(
       id: `cat-${cat}`,
       kind: 'category',
       label: meta.label,
-      colorHex: meta.color,
+      colorHex: catColor,
       radius: 0.92,
       position: pos,
     });
@@ -209,8 +321,8 @@ function buildNeuralSpiderwebTopology(
       sourceIdx: 0,
       targetIdx: idx,
       kind: 'structural',
-      colorHex: meta.color,
-      alpha: 0.72,
+      colorHex: catColor,
+      alpha: 0.78,
     });
   });
 
@@ -224,8 +336,8 @@ function buildNeuralSpiderwebTopology(
         sourceIdx: a,
         targetIdx: b,
         kind: 'cobweb-ring',
-        colorHex: '#64748b',
-        alpha: 0.45,
+        colorHex: palette.ringEdge,
+        alpha: 0.42,
       });
     }
   }
@@ -250,7 +362,7 @@ function buildNeuralSpiderwebTopology(
       id: `role-${roleName}`,
       kind: 'role',
       label: truncateLabel(roleName, 26),
-      colorHex: ROLE_COLOR,
+      colorHex: palette.role || ROLE_COLOR,
       radius: 0.74,
       position: pos,
     });
@@ -258,8 +370,8 @@ function buildNeuralSpiderwebTopology(
       sourceIdx: 0,
       targetIdx: idx,
       kind: 'role-link',
-      colorHex: ROLE_COLOR,
-      alpha: 0.38,
+      colorHex: palette.role || ROLE_COLOR,
+      alpha: 0.44,
     });
   });
 
@@ -293,14 +405,14 @@ function buildNeuralSpiderwebTopology(
     const nodeRadius =
       0.34 + Math.min(0.32, (mem.importance || 3) * 0.055) + (mem.pinned ? 0.12 : 0);
     const memIdx = nodes.length;
-    const meta = CATEGORY_META[mem.category];
+    const catColor = palette.categories[mem.category] || CATEGORY_META[mem.category].color;
 
     nodes.push({
       id: mem.id,
       kind: 'memory',
       label: truncateLabel(mem.content, 42),
       subLabel: mem.sourceRole,
-      colorHex: meta.color,
+      colorHex: catColor,
       radius: nodeRadius,
       position: pos,
       importance: mem.importance,
@@ -322,8 +434,8 @@ function buildNeuralSpiderwebTopology(
         sourceIdx: catIdx,
         targetIdx: memIdx,
         kind: 'structural',
-        colorHex: meta.color,
-        alpha: 0.54,
+        colorHex: catColor,
+        alpha: 0.62,
       });
     }
 
@@ -333,15 +445,15 @@ function buildNeuralSpiderwebTopology(
         sourceIdx: roleIdx,
         targetIdx: memIdx,
         kind: 'role-link',
-        colorHex: ROLE_COLOR,
-        alpha: 0.24,
+        colorHex: palette.role || ROLE_COLOR,
+        alpha: 0.28,
       });
     }
   });
 
   // Cobweb circumferential & radial web threads inside each category sector
   memoriesByCategory.forEach((indices, cat) => {
-    const color = CATEGORY_META[cat].color;
+    const color = palette.categories[cat] || CATEGORY_META[cat].color;
     for (let i = 0; i < indices.length; i++) {
       const aIdx = indices[i];
       // Connect along concentric spiral ring
@@ -387,8 +499,8 @@ function buildNeuralSpiderwebTopology(
           sourceIdx: a.idx,
           targetIdx: b.idx,
           kind: 'synapse',
-          colorHex: '#818cf8',
-          alpha: denseWeb ? 0.36 : 0.22,
+          colorHex: palette.synapse,
+          alpha: denseWeb ? 0.42 : 0.26,
         });
         added += 1;
       }
@@ -418,6 +530,28 @@ export function MemoryNetworkGraph({
   const [denseWeb, setDenseWeb] = useState(true);
   const [expandedHeight, setExpandedHeight] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [paletteId, setPaletteId] = useState<NeuralPaletteId>(() => {
+    try {
+      const saved = window.localStorage.getItem(PALETTE_STORAGE_KEY);
+      if (saved === 'aurora' || saved === 'oceano' || saved === 'atardecer') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'aurora';
+  });
+
+  const activePalette = NEURAL_PALETTES[paletteId];
+
+  const handleSelectPalette = (nextId: NeuralPaletteId) => {
+    setPaletteId(nextId);
+    try {
+      window.localStorage.setItem(PALETTE_STORAGE_KEY, nextId);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const autoOrbitRef = useRef(autoOrbit);
   autoOrbitRef.current = autoOrbit;
@@ -430,8 +564,8 @@ export function MemoryNetworkGraph({
   const renderOnceRef = useRef<(() => void) | null>(null);
 
   const graphData = useMemo(
-    () => buildNeuralSpiderwebTopology(memories, denseWeb),
-    [memories, denseWeb],
+    () => buildNeuralSpiderwebTopology(memories, denseWeb, activePalette),
+    [memories, denseWeb, activePalette],
   );
 
   const selectedMemory = useMemo(
@@ -479,8 +613,8 @@ export function MemoryNetworkGraph({
     mountEl.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#040816');
-    scene.fog = new THREE.FogExp2('#040816', 0.0115);
+    scene.background = new THREE.Color(activePalette.bg);
+    scene.fog = new THREE.FogExp2(activePalette.fog, 0.0105);
 
     const camera = new THREE.PerspectiveCamera(46, width / height, 0.25, 220);
     camera.position.set(0, 18, 44);
@@ -505,19 +639,23 @@ export function MemoryNetworkGraph({
       renderOnceRef.current?.();
     };
 
-    // 3-point neural lighting
-    const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0f172a, 0.75);
+    // 3-point harmonious neural lighting
+    const hemiLight = new THREE.HemisphereLight(
+      new THREE.Color(activePalette.hemiSky),
+      new THREE.Color(activePalette.hemiGround),
+      0.92,
+    );
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xf8fafc, 1.38);
     keyLight.position.set(22, 32, 24);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xa78bfa, 0.9);
+    const rimLight = new THREE.DirectionalLight(new THREE.Color(activePalette.rimLight), 1.05);
     rimLight.position.set(-28, -14, -22);
     scene.add(rimLight);
 
-    const coreLight = new THREE.PointLight(0x38bdf8, 2.2, 48, 1.4);
+    const coreLight = new THREE.PointLight(new THREE.Color(activePalette.root), 2.6, 52, 1.35);
     coreLight.position.set(0, 0, 0);
     scene.add(coreLight);
 
@@ -538,11 +676,11 @@ export function MemoryNetworkGraph({
     const dustGeom = new THREE.BufferGeometry();
     dustGeom.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
     const dustMat = new THREE.PointsMaterial({
-      color: 0x67e8f9,
-      size: 0.45,
+      color: new THREE.Color(activePalette.dust),
+      size: 0.55,
       map: glowTex,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.44,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -554,11 +692,11 @@ export function MemoryNetworkGraph({
     const rootCoreGroup = new THREE.Group();
     const somaGeom = new THREE.IcosahedronGeometry(1.55, 2);
     const somaMat = new THREE.MeshStandardMaterial({
-      color: 0x0ea5e9,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.9,
-      roughness: 0.25,
-      metalness: 0.35,
+      color: new THREE.Color(activePalette.root),
+      emissive: new THREE.Color(activePalette.coreEmissive),
+      emissiveIntensity: 1.05,
+      roughness: 0.2,
+      metalness: 0.32,
     });
     const somaMesh = new THREE.Mesh(somaGeom, somaMat);
     somaMesh.userData = { nodeIndex: 0 };
@@ -566,35 +704,35 @@ export function MemoryNetworkGraph({
 
     const cageGeom = new THREE.IcosahedronGeometry(2.15, 1);
     const cageMat = new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
+      color: new THREE.Color(activePalette.cage),
       wireframe: true,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.46,
     });
     const cageMesh = new THREE.Mesh(cageGeom, cageMat);
     rootCoreGroup.add(cageMesh);
 
-    const ringGeom = new THREE.TorusGeometry(2.75, 0.042, 10, 64);
+    const ringGeom = new THREE.TorusGeometry(2.75, 0.045, 10, 64);
     const ringMatA = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.75,
-      metalness: 0.75,
-      roughness: 0.25,
+      color: new THREE.Color(activePalette.ringA),
+      emissive: new THREE.Color(activePalette.ringA),
+      emissiveIntensity: 0.72,
+      metalness: 0.72,
+      roughness: 0.22,
     });
     const ringMatB = new THREE.MeshStandardMaterial({
-      color: 0xa78bfa,
-      emissive: 0x7c3aed,
-      emissiveIntensity: 0.75,
-      metalness: 0.75,
-      roughness: 0.25,
+      color: new THREE.Color(activePalette.ringB),
+      emissive: new THREE.Color(activePalette.ringB),
+      emissiveIntensity: 0.72,
+      metalness: 0.72,
+      roughness: 0.22,
     });
     const ringMatC = new THREE.MeshStandardMaterial({
-      color: 0xfbbf24,
-      emissive: 0xd97706,
-      emissiveIntensity: 0.55,
-      metalness: 0.8,
-      roughness: 0.28,
+      color: new THREE.Color(activePalette.ringC),
+      emissive: new THREE.Color(activePalette.ringC),
+      emissiveIntensity: 0.62,
+      metalness: 0.76,
+      roughness: 0.24,
     });
     const ringA = new THREE.Mesh(ringGeom, ringMatA);
     ringA.rotation.set(Math.PI / 3, 0.2, 0);
@@ -693,14 +831,14 @@ export function MemoryNetworkGraph({
       return mat;
     };
 
-    const pinHaloMat = getStdMat('#fbbf24', 0.95);
+    const pinHaloMat = getStdMat(activePalette.pinHalo, 0.95);
     disposables.push(sphereGeom, octaGeom, haloRingGeom);
 
     for (let i = 1; i < nodes.length; i++) {
       const n = nodes[i];
       const geom = n.kind === 'role' ? octaGeom : sphereGeom;
       const emissiveFactor =
-        n.kind === 'category' ? 0.78 : n.kind === 'role' ? 0.72 : n.pinned ? 0.9 : 0.62;
+        n.kind === 'category' ? 0.84 : n.kind === 'role' ? 0.78 : n.pinned ? 0.95 : 0.7;
       const mesh = new THREE.Mesh(geom, getStdMat(n.colorHex, emissiveFactor));
       mesh.position.copy(n.position);
       mesh.scale.setScalar(n.radius);
@@ -711,7 +849,10 @@ export function MemoryNetworkGraph({
 
       if (n.kind === 'category' || n.kind === 'role' || n.pinned) {
         const sprite = new THREE.Sprite(
-          getGlowSpriteMat(n.pinned ? '#fbbf24' : n.colorHex, n.kind === 'memory' ? 0.55 : 0.68),
+          getGlowSpriteMat(
+            n.pinned ? activePalette.pinHalo : n.colorHex,
+            n.kind === 'memory' ? 0.62 : 0.76,
+          ),
         );
         sprite.scale.setScalar(n.radius * 4.4);
         mesh.add(sprite);
@@ -991,7 +1132,7 @@ export function MemoryNetworkGraph({
       resetViewRef.current = null;
       renderOnceRef.current = null;
     };
-  }, [graphData, lowGraphicsMode]);
+  }, [graphData, lowGraphicsMode, activePalette]);
 
   const zoomStep = (factor: number) => {
     const cam = cameraRef.current;
@@ -1023,7 +1164,7 @@ export function MemoryNetworkGraph({
       className="pi-neon-card relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800"
     >
       {/* Top Legend Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-950 px-3.5 py-2.5 text-slate-100 dark:border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#070b1a] px-3.5 py-2.5 text-slate-100">
         <div className="flex flex-wrap items-center gap-3 text-[11px]">
           <span className="font-semibold text-white">
             Red Neuronal &amp; Telaraña 3D
@@ -1031,26 +1172,54 @@ export function MemoryNetworkGraph({
           {(Object.keys(CATEGORY_META) as MemoryCategory[]).map((cat) => (
             <span
               key={cat}
-              className="inline-flex items-center gap-1.5 text-[10px] text-slate-300"
+              className="inline-flex items-center gap-1.5 text-[10px] text-slate-200"
             >
               <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: CATEGORY_META[cat].color }}
+                className="h-2 w-2 rounded-full shadow-sm"
+                style={{ backgroundColor: activePalette.categories[cat] }}
               />
               {CATEGORY_META[cat].label}
             </span>
           ))}
-          <span className="inline-flex items-center gap-1.5 text-[10px] text-slate-300">
+          <span className="inline-flex items-center gap-1.5 text-[10px] text-slate-200">
             <span
               className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: ROLE_COLOR }}
+              style={{ backgroundColor: activePalette.role }}
             />
             Roles
           </span>
         </div>
 
-        <div className="flex items-center gap-1 text-[10px] text-slate-400">
-          <span>
+        <div className="flex flex-wrap items-center gap-2 text-[10px]">
+          <div
+            role="group"
+            aria-label="Paleta de colores de la red neuronal"
+            className="flex items-center gap-0.5 rounded-md border border-slate-700/80 bg-slate-900/90 p-0.5"
+          >
+            {(['aurora', 'oceano', 'atardecer'] as NeuralPaletteId[]).map((pid) => {
+              const p = NEURAL_PALETTES[pid];
+              const active = paletteId === pid;
+              return (
+                <button
+                  key={pid}
+                  type="button"
+                  onClick={() => handleSelectPalette(pid)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                    active
+                      ? 'bg-white/15 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: p.categories.preferencias }}
+                  />
+                  <span>{p.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-slate-400">
             {memories.length > MAX_DISPLAY_MEMORIES
               ? `Mostrando ${MAX_DISPLAY_MEMORIES} de ${memories.length} neuronas`
               : `${memories.length} neuronas · ${graphData.edges.length} sinapsis`}
@@ -1060,7 +1229,8 @@ export function MemoryNetworkGraph({
 
       {/* Interactive 3D Viewport */}
       <div
-        className={`relative w-full overflow-hidden bg-[#040816] select-none transition-[height] duration-200 ${
+        style={{ backgroundColor: activePalette.bg }}
+        className={`relative w-full overflow-hidden select-none transition-[height,background-color] duration-300 ${
           expandedHeight
             ? 'h-[460px] sm:h-[580px] lg:h-[660px]'
             : 'h-[340px] sm:h-[430px] lg:h-[490px]'
@@ -1070,7 +1240,7 @@ export function MemoryNetworkGraph({
         <div ref={canvasMountRef} className="h-full w-full" />
 
         {webglError && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#040816] p-6 text-center text-xs text-rose-300">
+          <div className="absolute inset-0 flex items-center justify-center bg-[#070b1a] p-6 text-center text-xs text-rose-300">
             No se pudo inicializar el visor 3D WebGL ({webglError}). Usa el modo Lista mientras tanto.
           </div>
         )}
@@ -1133,7 +1303,7 @@ export function MemoryNetworkGraph({
                 <span
                   className="h-2.5 w-2.5 rounded-full shrink-0"
                   style={{
-                    backgroundColor: CATEGORY_META[selectedMemory.category].color,
+                    backgroundColor: activePalette.categories[selectedMemory.category],
                   }}
                 />
                 <span className="font-semibold text-white">

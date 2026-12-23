@@ -3827,6 +3827,21 @@ export default function App() {
               activeUser={activeUser}
               logoSrc={activeLogoSrc}
               onAddMemory={addManualMemory}
+              onApplyLearnedMemories={(candidates, sourceRole) => {
+                const preview = mergeLearnedMemories(
+                  memories,
+                  candidates,
+                  sourceRole,
+                  'auto',
+                );
+                setMemories((prev) =>
+                  mergeLearnedMemories(prev, candidates, sourceRole, 'auto').nextMemories,
+                );
+                return {
+                  addedCount: preview.addedCount,
+                  reinforcedCount: preview.reinforcedCount,
+                };
+              }}
               onTogglePin={(id) =>
                 setMemories((prev) =>
                   prev.map((m) => (m.id === id ? { ...m, pinned: !m.pinned } : m)),

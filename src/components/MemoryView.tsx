@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { MemoryNetworkGraph } from './MemoryNetworkGraph';
+import { MemoryPerformanceStats } from './MemoryPerformanceStats';
+import { DeepLearningPanel } from './DeepLearningPanel';
 import {
   exportKnowledgeBaseJson,
   generateSystemGraphicLogbookPdf,
@@ -38,6 +40,10 @@ interface MemoryViewProps {
   activeUser?: UserProfile | null;
   logoSrc?: string;
   onAddMemory: (content: string, category: MemoryCategory, importance: number) => void;
+  onApplyLearnedMemories?: (
+    candidates: Array<{ content: string; category: string; importance: number }>,
+    sourceRole: string,
+  ) => { addedCount: number; reinforcedCount: number };
   onTogglePin: (id: string) => void;
   onDeleteMemory: (id: string) => void;
   onClearAllMemories: () => void;
@@ -63,6 +69,7 @@ export function MemoryView({
   activeUser,
   logoSrc,
   onAddMemory,
+  onApplyLearnedMemories,
   onTogglePin,
   onDeleteMemory,
   onClearAllMemories,
@@ -247,6 +254,26 @@ export function MemoryView({
             )}
           </div>
         </div>
+
+        {/* Animated Performance Stats & Dynamic Progress Bars */}
+        <MemoryPerformanceStats
+          memories={memories}
+          roles={roles}
+          sessions={sessions}
+          boardroomProjects={boardroomProjects}
+          config={config}
+          lowGraphicsMode={lowGraphicsMode}
+        />
+
+        {/* Autonomous Weekly Deep Learning (First role -> Last learned role) */}
+        <DeepLearningPanel
+          memories={memories}
+          roles={roles}
+          config={config}
+          logoSrc={logoSrc}
+          lowGraphicsMode={lowGraphicsMode}
+          onApplyLearnedMemories={onApplyLearnedMemories}
+        />
 
         {/* Manual Memory Composer */}
         <form
