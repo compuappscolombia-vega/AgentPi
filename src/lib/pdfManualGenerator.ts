@@ -647,7 +647,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFontSize(9.4);
   y = writeParagraph(
     doc,
-    `Cada compilación e instalador incrementa automáticamente la versión de PiAgent (actualmente ${PIAGENT_DISPLAY_VERSION}) para identificar con exactitud cada entrega. Sigue siempre uno de estos tres procedimientos seguros para actualizar sin perder tus API keys, conectores, sesiones ni memoria:`,
+    `La versión de PiAgent (actualmente ${PIAGENT_DISPLAY_VERSION}) se mantiene sincronizada y persistida de forma estricta entre archivos del proyecto, disco local y navegador sin revertirse a versiones anteriores (para incrementar al publicar una release usa npm run version:bump). Sigue siempre uno de estos tres procedimientos seguros para actualizar sin perder tus API keys, conectores, sesiones ni memoria:`,
     14,
     33,
     182,

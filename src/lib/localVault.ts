@@ -105,7 +105,11 @@ async function idbSet<T>(key: string, value: T, fallbackLsKey: string): Promise<
       req.onerror = () => reject(req.error);
     });
   } catch {
-    localStorage.setItem(fallbackLsKey, JSON.stringify(value));
+    try {
+      localStorage.setItem(fallbackLsKey, JSON.stringify(value));
+    } catch {
+      // Avoid crashing app when browser storage quota or privacy mode blocks fallback write
+    }
   }
 }
 
@@ -122,7 +126,11 @@ async function idbDelete(key: string, fallbackLsKey: string): Promise<void> {
   } catch {
     // ignore
   }
-  localStorage.removeItem(fallbackLsKey);
+  try {
+    localStorage.removeItem(fallbackLsKey);
+  } catch {
+    // ignore restricted storage
+  }
 }
 
 export function savePlainSnapshotSyncMirror(
@@ -131,6 +139,20 @@ export function savePlainSnapshotSyncMirror(
 ): void {
   try {
     const { fallbackLsKey } = getKeys(scopeId);
+    const existingRaw = localStorage.getItem(fallbackLsKey);
+    if (existingRaw) {
+      try {
+        const existing = JSON.parse(existingRaw) as Partial<PiLocalSnapshot>;
+        const existingTs = typeof existing?.exportedAt === 'number' ? existing.exportedAt : 0;
+        const nextTs = typeof snapshot?.exportedAt === 'number' ? snapshot.exportedAt : 0;
+        if (existingTs > 0 && nextTs > 0 && nextTs < existingTs) {
+          // Never overwrite a newer snapshot mirror with a stale tab snapshot
+          return;
+        }
+      } catch {
+        // Proceed to overwrite corrupted JSON mirror
+      }
+    }
     const compacted = compactSnapshotAttachments(snapshot);
     localStorage.setItem(fallbackLsKey, JSON.stringify(compacted));
   } catch {
@@ -186,8 +208,12 @@ export async function clearAllLocalVault(scopeId?: string | null): Promise<void>
   const { snapshotKey, encryptedKey, fallbackLsKey, fallbackEncKey } = getKeys(scopeId);
   await idbDelete(snapshotKey, fallbackLsKey);
   await idbDelete(encryptedKey, fallbackEncKey);
-  localStorage.removeItem(fallbackLsKey);
-  localStorage.removeItem(fallbackEncKey);
+  try {
+    localStorage.removeItem(fallbackLsKey);
+    localStorage.removeItem(fallbackEncKey);
+  } catch {
+    // ignore restricted storage
+  }
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -278,7 +304,11 @@ export async function lockVaultWithPassphrase(
   const envelope = await encryptSnapshotLocally(snapshot, passphrase);
   await idbSet(encryptedKey, envelope, fallbackEncKey);
   await idbDelete(snapshotKey, fallbackLsKey);
-  localStorage.removeItem(fallbackLsKey);
+  try {
+    localStorage.removeItem(fallbackLsKey);
+  } catch {
+    // ignore restricted storage
+  }
 }
 
 export async function unlockVaultWithPassphrase(

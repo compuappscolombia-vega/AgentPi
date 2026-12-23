@@ -1089,3 +1089,100 @@ export function writeLocalWorkspaceSnapshot(
     workspaceFile: getWorkspaceFilePath(),
   };
 }
+
+export interface PersistedVersionState {
+  version: string;
+  highestVersion: string;
+  displayVersion: string;
+  previousVersion: string | null;
+  versionHistory: string[];
+  updatedAt: string;
+}
+
+const MIN_DISK_VERSION = '3.2.4';
+
+function parseDiskSemver(raw: string | null | undefined): [number, number, number] | null {
+  if (typeof raw !== 'string') return null;
+  const m = raw.trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function compareDiskSemver(a: string | null | undefined, b: string | null | undefined): number {
+  const ta = parseDiskSemver(a);
+  const tb = parseDiskSemver(b);
+  if (!ta && !tb) return 0;
+  if (!ta) return -1;
+  if (!tb) return 1;
+  if (ta[0] !== tb[0]) return ta[0] - tb[0];
+  if (ta[1] !== tb[1]) return ta[1] - tb[1];
+  return ta[2] - tb[2];
+}
+
+function formatDiskDisplayVersion(version: string): string {
+  const t = parseDiskSemver(version);
+  if (!t) return `PiAgent ${MIN_DISK_VERSION}`;
+  return t[2] === 0 ? `PiAgent ${t[0]}.${t[1]}` : `PiAgent ${t[0]}.${t[1]}.${t[2]}`;
+}
+
+export function syncPersistedVersionState(runtimeVersion: string): PersistedVersionState {
+  const dataDir = resolvePiAgentDataDir();
+  const statePath = path.join(dataDir, 'version-state.json');
+
+  let existing: Partial<PersistedVersionState> | null = null;
+  if (fs.existsSync(statePath)) {
+    try {
+      const raw = fs.readFileSync(statePath, 'utf8');
+      if (raw.trim()) existing = JSON.parse(raw) as Partial<PersistedVersionState>;
+    } catch {
+      existing = null;
+    }
+  }
+
+  let best = MIN_DISK_VERSION;
+  for (const cand of [existing?.highestVersion, existing?.version, runtimeVersion]) {
+    if (typeof cand === 'string' && parseDiskSemver(cand) && compareDiskSemver(cand, best) > 0) {
+      best = cand.trim().replace(/^v/i, '');
+    }
+  }
+
+  const prevStored =
+    typeof existing?.highestVersion === 'string' && parseDiskSemver(existing.highestVersion)
+      ? existing.highestVersion
+      : typeof existing?.version === 'string' && parseDiskSemver(existing.version)
+        ? existing.version
+        : null;
+
+  const isUpgrade = !prevStored || compareDiskSemver(best, prevStored) > 0;
+  const history = Array.from(
+    new Set([
+      ...(Array.isArray(existing?.versionHistory)
+        ? existing.versionHistory.filter((v): v is string => typeof v === 'string' && Boolean(parseDiskSemver(v)))
+        : []),
+      best,
+    ]),
+  ).slice(-12);
+
+  const nextState: PersistedVersionState = {
+    version: best,
+    highestVersion: best,
+    displayVersion: formatDiskDisplayVersion(best),
+    previousVersion: isUpgrade && prevStored && prevStored !== best
+      ? prevStored
+      : typeof existing?.previousVersion === 'string' && parseDiskSemver(existing.previousVersion)
+        ? existing.previousVersion
+        : null,
+    versionHistory: history,
+    updatedAt: isUpgrade || !existing?.updatedAt ? new Date().toISOString() : existing.updatedAt,
+  };
+
+  if (isUpgrade || !fs.existsSync(statePath) || existing?.version !== best || existing?.highestVersion !== best) {
+    try {
+      atomicWritePrivateFile(statePath, `${JSON.stringify(nextState, null, 2)}\n`);
+    } catch {
+      // non-fatal disk write warning
+    }
+  }
+
+  return nextState;
+}
+

@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth';
 import { BookOpen, KeyRound, Plug, Server, ShieldCheck, X } from 'lucide-react';
 import { PIAGENT_DISPLAY_VERSION, PIAGENT_VERSION } from './lib/appVersion';
+import { persistMonotonicSystemVersion } from './lib/versionGuard';
 import { mergeImportedBoardroomProjects } from './lib/boardroomExport';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
@@ -984,29 +985,9 @@ export default function App() {
     link.href = activeLogoSrc;
   }, [activeLogoSrc]);
 
-  // Persist current system version metadata in localStorage (monotonic record)
+  // Persist current system version metadata in localStorage (strict monotonic >= 3.2.4 record)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const storageKey = 'pi_31416_system_version_v1';
-      const raw = window.localStorage.getItem(storageKey);
-      const parsed = raw
-        ? (JSON.parse(raw) as { version?: string; previousVersion?: string; updatedAt?: string })
-        : null;
-      if (parsed?.version !== PIAGENT_VERSION) {
-        window.localStorage.setItem(
-          storageKey,
-          JSON.stringify({
-            version: PIAGENT_VERSION,
-            displayLabel: PIAGENT_DISPLAY_VERSION,
-            previousVersion: parsed?.version || null,
-            updatedAt: new Date().toISOString(),
-          }),
-        );
-      }
-    } catch {
-      // Ignore storage quota/privacy mode errors
-    }
+    persistMonotonicSystemVersion(PIAGENT_VERSION, PIAGENT_DISPLAY_VERSION);
   }, []);
 
   // Persist locally via sync mirror (skipped while streaming to avoid UI freezes) + scoped IndexedDB + PC disk backup

@@ -16,9 +16,18 @@ const skipBump =
 const bumpMinor = args.has('--minor');
 
 function atomicWriteUtf8(targetPath, content) {
-  const tmpPath = `${targetPath}.tmp`;
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, content, 'utf8');
-  fs.renameSync(tmpPath, targetPath);
+  try {
+    fs.renameSync(tmpPath, targetPath);
+  } catch {
+    fs.copyFileSync(tmpPath, targetPath);
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore temp cleanup failure on Windows antivirus lock
+    }
+  }
 }
 
 function readPackageJsonSafe() {
@@ -42,17 +51,21 @@ function readPackageJsonSafe() {
   throw new Error('package.json esta vacio o dañado y no existe electron/package.backup.json.');
 }
 
+const MIN_BASELINE = { major: 3, minor: 2, patch: 4 };
+
 function parseSemver(raw) {
-  const match = String(raw || '').trim().match(/^(\d+)\.(\d+)\.(\d+)/);
-  if (!match) return { major: 3, minor: 2, patch: 0 };
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  // Ensure minimum baseline 3.2.0 (PiAgent 3.2)
-  if (major < 3 || (major === 3 && minor < 2)) {
-    return { major: 3, minor: 2, patch: 0 };
+  const match = String(raw || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return { ...MIN_BASELINE };
+  const parsed = {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+  };
+  // Strict monotonic floor: never drop below 3.2.4
+  if (compareSemver(parsed, MIN_BASELINE) < 0) {
+    return { ...MIN_BASELINE };
   }
-  return { major, minor, patch };
+  return parsed;
 }
 
 function compareSemver(a, b) {
@@ -87,19 +100,36 @@ function readBackupVersion() {
   return null;
 }
 
+function readAppVersionModule() {
+  if (!fs.existsSync(versionModulePath)) return null;
+  try {
+    const raw = fs.readFileSync(versionModulePath, 'utf8');
+    const match = raw.match(/PIAGENT_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (match?.[1]) return parseSemver(match[1]);
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 const pkg = readPackageJsonSafe();
 let ver = explicitSetVersion ? parseSemver(explicitSetVersion) : parseSemver(pkg.version);
 const floorVer = readFloorVersion();
 const backupVer = readBackupVersion();
+const moduleVer = readAppVersionModule();
 
-if (floorVer && compareSemver(floorVer, ver) > 0) {
-  console.warn(
-    `[version] Se detecto rollback (${ver.major}.${ver.minor}.${ver.patch} < ${floorVer.major}.${floorVer.minor}.${floorVer.patch}); manteniendo version persistente.`,
-  );
-  ver = floorVer;
-}
-if (backupVer && compareSemver(backupVer, ver) > 0) {
-  ver = backupVer;
+for (const [label, candidate] of [
+  ['.piagent-version.json', floorVer],
+  ['electron/package.backup.json', backupVer],
+  ['src/lib/appVersion.ts', moduleVer],
+  ['baseline minimo', MIN_BASELINE],
+]) {
+  if (candidate && compareSemver(candidate, ver) > 0) {
+    console.warn(
+      `[version] Se detecto rollback (${ver.major}.${ver.minor}.${ver.patch} < ${candidate.major}.${candidate.minor}.${candidate.patch} en ${label}); manteniendo version superior persistente.`,
+    );
+    ver = candidate;
+  }
 }
 
 if (!skipBump) {

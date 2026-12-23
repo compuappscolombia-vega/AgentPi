@@ -28,6 +28,7 @@ import {
   readLocalWorkspaceSnapshot,
   SAFE_VAULT_KEY_REGEX,
   setVaultSecret,
+  syncPersistedVersionState,
   writeLocalAccountsState,
   writeLocalWorkspaceSnapshot,
 } from './server/pcVault.ts';
@@ -637,6 +638,7 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
 
 async function startServer() {
   const vaultSummary = initPcVault();
+  const persistedVersionState = syncPersistedVersionState(PIAGENT_VERSION);
   const app = express();
   app.use(express.json({ limit: '50mb' }));
 
@@ -673,7 +675,8 @@ async function startServer() {
     res.json({
       ok: true,
       agent: 'Agent',
-      version: PIAGENT_VERSION,
+      version: persistedVersionState.version,
+      buildVersion: PIAGENT_VERSION,
       storage: 'local-only',
       desktopApp: vaultSummary.isDesktopApp,
       vaultInitialized: vaultSummary.initialized,
@@ -681,10 +684,14 @@ async function startServer() {
   });
 
   app.get('/api/system/version', (_req, res) => {
+    const latestState = syncPersistedVersionState(PIAGENT_VERSION);
     res.json({
       ok: true,
-      version: PIAGENT_VERSION,
-      displayVersion: `PiAgent ${PIAGENT_VERSION}`,
+      version: latestState.version,
+      buildVersion: PIAGENT_VERSION,
+      highestVersion: latestState.highestVersion,
+      previousVersion: latestState.previousVersion,
+      displayVersion: latestState.displayVersion,
       desktopApp: vaultSummary.isDesktopApp,
     });
   });

@@ -439,9 +439,109 @@ function validateUpdateFeedUrl(rawUrl) {
   }
 }
 
+const MIN_DESKTOP_VERSION = '3.2.4';
+
+function parseDesktopSemver(raw) {
+  if (typeof raw !== 'string') return null;
+  const m = raw.trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function compareDesktopSemver(a, b) {
+  const ta = parseDesktopSemver(a);
+  const tb = parseDesktopSemver(b);
+  if (!ta && !tb) return 0;
+  if (!ta) return -1;
+  if (!tb) return 1;
+  if (ta[0] !== tb[0]) return ta[0] - tb[0];
+  if (ta[1] !== tb[1]) return ta[1] - tb[1];
+  return ta[2] - tb[2];
+}
+
+function resolveMonotonicAppVersion(userDataDir) {
+  const candidates = [MIN_DESKTOP_VERSION];
+  if (app.isPackaged) {
+    const appVer = app.getVersion();
+    if (parseDesktopSemver(appVer)) candidates.push(appVer);
+  }
+  try {
+    const pkgPath = path.join(app.getAppPath(), 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      if (pkg && typeof pkg.version === 'string') candidates.push(pkg.version);
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const floorPath = path.join(app.getAppPath(), '.piagent-version.json');
+    if (fs.existsSync(floorPath)) {
+      const floor = JSON.parse(fs.readFileSync(floorPath, 'utf8'));
+      if (floor && typeof floor.version === 'string') candidates.push(floor.version);
+    }
+  } catch {
+    // ignore
+  }
+
+  let existing = null;
+  const statePath = userDataDir ? path.join(userDataDir, 'version-state.json') : '';
+  if (statePath && fs.existsSync(statePath)) {
+    try {
+      existing = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+      if (existing && typeof existing.highestVersion === 'string') candidates.push(existing.highestVersion);
+      if (existing && typeof existing.version === 'string') candidates.push(existing.version);
+    } catch {
+      existing = null;
+    }
+  }
+
+  let best = MIN_DESKTOP_VERSION;
+  for (const c of candidates) {
+    if (parseDesktopSemver(c) && compareDesktopSemver(c, best) > 0) {
+      best = c.trim().replace(/^v/i, '');
+    }
+  }
+
+  if (statePath) {
+    try {
+      const prevBest = existing && (existing.highestVersion || existing.version);
+      const isUpgrade = !prevBest || compareDesktopSemver(best, prevBest) > 0;
+      if (isUpgrade || !fs.existsSync(statePath)) {
+        fs.mkdirSync(userDataDir, { recursive: true });
+        const history = Array.from(
+          new Set([
+            ...(Array.isArray(existing && existing.versionHistory) ? existing.versionHistory : []),
+            best,
+          ]),
+        ).slice(-12);
+        const payload = {
+          version: best,
+          highestVersion: best,
+          displayVersion: `PiAgent ${best}`,
+          previousVersion: isUpgrade && prevBest && prevBest !== best ? prevBest : (existing && existing.previousVersion) || null,
+          versionHistory: history,
+          updatedAt: new Date().toISOString(),
+        };
+        const tmp = `${statePath}.${process.pid}.${Date.now()}.tmp`;
+        fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+        try {
+          fs.renameSync(tmp, statePath);
+        } catch {
+          fs.copyFileSync(tmp, statePath);
+          try { fs.unlinkSync(tmp); } catch {}
+        }
+      }
+    } catch {
+      // non-fatal desktop version state write warning
+    }
+  }
+
+  return best;
+}
+
 const updaterState = {
   status: 'idle',
-  currentVersion: app.getVersion(),
+  currentVersion: resolveMonotonicAppVersion(''),
   availableVersion: null,
   progressPercent: 0,
   feedUrl: '',
@@ -459,7 +559,7 @@ function broadcastUpdaterState() {
 function configureAutoUpdater(userDataDir) {
   const cfg = readUpdateConfig(userDataDir);
   updaterState.feedUrl = cfg.feedUrl;
-  updaterState.currentVersion = app.getVersion();
+  updaterState.currentVersion = resolveMonotonicAppVersion(userDataDir);
   updaterState.isPackaged = app.isPackaged;
 
   if (!autoUpdater) {
@@ -491,7 +591,7 @@ function configureAutoUpdater(userDataDir) {
     updaterState.status = 'up-to-date';
     updaterState.availableVersion = null;
     updaterState.checkedAt = Date.now();
-    updaterState.message = `PiAgent v${app.getVersion()} está actualizado.`;
+    updaterState.message = `PiAgent v${updaterState.currentVersion} está actualizado.`;
     broadcastUpdaterState();
   });
 
