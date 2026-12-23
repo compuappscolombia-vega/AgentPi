@@ -7,9 +7,12 @@ const backupPkgPath = path.join(rootDir, 'electron', 'package.backup.json');
 const versionModulePath = path.join(rootDir, 'src', 'lib', 'appVersion.ts');
 const versionFloorPath = path.join(rootDir, '.piagent-version.json');
 
-const args = new Set(process.argv.slice(2));
+const rawArgs = process.argv.slice(2);
+const args = new Set(rawArgs);
+const setIdx = rawArgs.indexOf('--set');
+const explicitSetVersion = setIdx >= 0 ? String(rawArgs[setIdx + 1] || '').trim() : '';
 const skipBump =
-  process.env.PIAGENT_SKIP_VERSION_BUMP === '1' || args.has('--sync-only');
+  process.env.PIAGENT_SKIP_VERSION_BUMP === '1' || args.has('--sync-only') || Boolean(explicitSetVersion);
 const bumpMinor = args.has('--minor');
 
 function atomicWriteUtf8(targetPath, content) {
@@ -85,7 +88,7 @@ function readBackupVersion() {
 }
 
 const pkg = readPackageJsonSafe();
-let ver = parseSemver(pkg.version);
+let ver = explicitSetVersion ? parseSemver(explicitSetVersion) : parseSemver(pkg.version);
 const floorVer = readFloorVersion();
 const backupVer = readBackupVersion();
 

@@ -38,8 +38,21 @@ const CRITICAL_MODULE_FILES = [
   '@jridgewell/trace-mapping/dist/trace-mapping.mjs',
   '@tailwindcss/node/dist/index.mjs',
   '@tailwindcss/vite/dist/index.mjs',
+  '@vitejs/plugin-react/dist/index.js',
   'vite/dist/node/index.js',
+  'vite-plugin-pwa/dist/index.js',
+  'vite-plugin-pwa/dist/index.cjs',
+  'workbox-window/build/workbox-window.prod.es5.mjs',
   'esbuild/lib/main.js',
+  'tsx/dist/cli.mjs',
+  'electron/package.json',
+  'electron-updater/package.json',
+  'electron-updater/out/main.js',
+  'electron-builder/cli.js',
+  'express/index.js',
+  'dotenv/lib/main.js',
+  'react/index.js',
+  'react-dom/index.js',
 ];
 
 function extractPackageEntryPaths(pkgJson) {
@@ -72,6 +85,23 @@ function extractPackageEntryPaths(pkgJson) {
   return Array.from(rels);
 }
 
+function checkDiskSpaceWarning() {
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const stats = fs.statfsSync(rootDir);
+      const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+      const freeMb = Math.round(freeBytes / (1024 * 1024));
+      if (freeMb > 0 && freeMb < 1536) {
+        console.warn(
+          `[AVISO] Poco espacio libre en disco (${freeMb} MB). Se recomiendan al menos 1536 MB para instalar dependencias y crear el .EXE.`,
+        );
+      }
+    }
+  } catch {
+    // ignore on filesystems without statfs support
+  }
+}
+
 function findMissingCriticalFiles() {
   const nmDir = path.join(rootDir, 'node_modules');
   if (!fs.existsSync(nmDir)) return ['node_modules'];
@@ -83,6 +113,16 @@ function findMissingCriticalFiles() {
       if (!stat.isFile() || stat.size === 0) missing.push(rel);
     } catch {
       missing.push(rel);
+    }
+  }
+  if (process.platform === 'win32') {
+    const winElectronExe = path.join(nmDir, 'electron', 'dist', 'electron.exe');
+    try {
+      if (!fs.existsSync(winElectronExe) || fs.statSync(winElectronExe).size === 0) {
+        missing.push('electron/dist/electron.exe');
+      }
+    } catch {
+      missing.push('electron/dist/electron.exe');
     }
   }
   return missing;
@@ -113,7 +153,11 @@ function repairCorruptModules() {
     pkgName === 'esbuild' ||
     pkgName === 'tailwindcss' ||
     pkgName === 'lightningcss' ||
-    pkgName === 'electron-builder';
+    pkgName === 'electron-builder' ||
+    pkgName === 'electron-updater' ||
+    pkgName === 'electron' ||
+    pkgName === 'tsx' ||
+    pkgName === 'vite-plugin-pwa';
 
   const scan = (dir, scopePrefix = '') => {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -278,6 +322,7 @@ function runElectronBuilder(extraArgs = []) {
 }
 
 async function main() {
+  checkDiskSpaceWarning();
   repairPackageJson();
   const removedCorrupt = repairCorruptModules();
 

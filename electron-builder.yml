@@ -75,6 +75,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: PiAgent
   uninstallDisplayName: PiAgent
+  deleteAppDataOnUninstall: false
   installerIcon: electron/icon.ico
   uninstallerIcon: electron/icon.ico
   installerHeaderIcon: electron/icon.ico

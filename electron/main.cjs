@@ -7,10 +7,13 @@ const path = require('node:path');
 const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, safeStorage } = require('electron');
 
 let autoUpdater = null;
+let autoUpdaterLoadError = '';
 try {
   ({ autoUpdater } = require('electron-updater'));
-} catch {
+} catch (err) {
   autoUpdater = null;
+  autoUpdaterLoadError = err instanceof Error ? err.message : String(err);
+  console.error('[electron] No se pudo cargar electron-updater:', autoUpdaterLoadError);
 }
 
 app.setName('PiAgent');
@@ -78,7 +81,7 @@ function getOrCreateMasterKeyBase64(userDataDir) {
     return keyToProtectB64;
   } catch (err) {
     console.warn(
-      '[electron] safeStorage unavailable, falling back to local 0600 vault.key:',
+      '[electron] Almacenamiento seguro del sistema (safeStorage) no disponible; se conserva respaldo cifrado local en vault.key:',
       err instanceof Error ? err.message : String(err),
     );
     return '';
@@ -461,7 +464,9 @@ function configureAutoUpdater(userDataDir) {
 
   if (!autoUpdater) {
     updaterState.status = 'unsupported';
-    updaterState.message = 'Módulo electron-updater no disponible en esta ejecución.';
+    updaterState.message = autoUpdaterLoadError
+      ? `Módulo electron-updater no disponible: ${autoUpdaterLoadError}`
+      : 'Módulo electron-updater no disponible en esta ejecución.';
     return;
   }
 
@@ -526,7 +531,9 @@ async function runUpdateCheck() {
 
   if (!autoUpdater) {
     updaterState.status = 'unsupported';
-    updaterState.message = 'electron-updater no está disponible.';
+    updaterState.message = autoUpdaterLoadError
+      ? `electron-updater no está disponible: ${autoUpdaterLoadError}`
+      : 'electron-updater no está disponible.';
     return { ...updaterState };
   }
 
