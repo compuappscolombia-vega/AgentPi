@@ -35,17 +35,12 @@ if not exist "node_modules\tsx\dist\cli.mjs" set "NEED_INSTALL=1"
 if not exist "node_modules\esbuild\lib\main.js" set "NEED_INSTALL=1"
 
 if "%NEED_INSTALL%"=="1" (
-  echo [INFO] Faltan modulos necesarios; instalando dependencias...
-  call npm install --legacy-peer-deps --no-audit --no-fund
+  echo [INFO] Instalando modulos faltantes en silencio...
+  call npm install --legacy-peer-deps --no-audit --no-fund --loglevel=error
   if errorlevel 1 (
-    call npm cache clean --force >nul 2>nul
-    if exist "package-lock.json" del /f /q "package-lock.json" >nul 2>nul
-    call npm install --legacy-peer-deps --no-audit --no-fund
-    if errorlevel 1 (
-      echo [ERROR] No se pudieron instalar las dependencias. Verifica internet y espacio libre en disco.
-      pause
-      exit /b 1
-    )
+    echo [ERROR] No se pudieron instalar las dependencias. Verifica internet y espacio libre en disco.
+    pause
+    exit /b 1
   )
 )
 

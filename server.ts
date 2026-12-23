@@ -1033,11 +1033,18 @@ async function startServer() {
     }
 
     const previousVersion = PIAGENT_VERSION;
+    const nonInteractiveGitEnv = {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+      GIT_ASKPASS: 'echo',
+    };
     try {
       const statusOut = execFileSync('git', ['status', '--porcelain'], {
         cwd,
+        env: nonInteractiveGitEnv,
         encoding: 'utf8',
-        timeout: 15000,
+        timeout: 10000,
         stdio: ['ignore', 'pipe', 'pipe'],
       }).trim();
       if (statusOut) {
@@ -1048,12 +1055,17 @@ async function startServer() {
         return;
       }
 
-      const pullOut = execFileSync('git', ['pull', '--ff-only'], {
-        cwd,
-        encoding: 'utf8',
-        timeout: 60000,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }).trim();
+      const pullOut = execFileSync(
+        'git',
+        ['-c', 'credential.interactive=never', 'pull', '--ff-only'],
+        {
+          cwd,
+          env: nonInteractiveGitEnv,
+          encoding: 'utf8',
+          timeout: 20000,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      ).trim();
 
       const alreadyUpToDate = /already up to date|ya está actualizado/i.test(pullOut);
 
@@ -1097,13 +1109,19 @@ async function startServer() {
     } catch (err) {
       const stderr =
         err && typeof err === 'object' && 'stderr' in err
-          ? String((err as { stderr?: Buffer | string }).stderr || '').trim().slice(0, 200)
+          ? String((err as { stderr?: Buffer | string }).stderr || '').trim().slice(0, 260)
           : '';
-      res.status(500).json({
+      const isAuthIssue = /could not read username|authentication failed|permission denied|terminal prompts disabled|invalid username or token|repository not found|\b401\b|\b403\b/i.test(stderr);
+      const isTimeout = Boolean(err && typeof err === 'object' && 'killed' in err && (err as { killed?: boolean }).killed);
+      res.status(isAuthIssue ? 401 : 500).json({
         ok: false,
-        error: stderr
-          ? `No se pudo actualizar desde Git: ${stderr}`
-          : 'No se pudo completar git pull. Verifica tu conexión a internet o usa ACTUALIZAR-PIAGENT.bat.',
+        error: isAuthIssue
+          ? 'El repositorio de GitHub es privado o requiere inicio de sesión en Git. Actualiza copiando la carpeta completa nueva o ejecutando ACTUALIZAR-PIAGENT.bat.'
+          : isTimeout
+            ? 'Git tardó demasiado en responder (posible solicitud de inicio de sesión). Actualiza localmente copiando la carpeta nueva y ejecutando ACTUALIZAR-PIAGENT.bat.'
+            : stderr
+              ? `No se pudo actualizar desde Git: ${stderr}`
+              : 'No se pudo completar git pull. Verifica tu conexión o usa ACTUALIZAR-PIAGENT.bat.',
       });
     }
   });

@@ -30,6 +30,7 @@ function repairPackageJson() {
 }
 
 const checkBuildDepsOnly = args.includes('--check-build-deps');
+const repairDepsOnly = args.includes('--repair-deps');
 
 const CRITICAL_MODULE_FILES = [
   '@jridgewell/remapping/dist/remapping.mjs',
@@ -202,24 +203,47 @@ function repairCorruptModules() {
   };
   scan(nmDir);
 
-  if (removedAny && fs.existsSync(lockPath)) {
-    fs.rmSync(lockPath, { force: true });
-    console.log('[INFO] Se regenerara package-lock.json al instalar dependencias.');
+  if (fs.existsSync(nmDir)) {
+    const missingCritical = findMissingCriticalFiles();
+    const removedPkgs = new Set();
+    for (const rel of missingCritical) {
+      if (rel === 'node_modules') continue;
+      const parts = rel.split('/');
+      const pkgName = parts[0].startsWith('@') && parts.length >= 2 ? `${parts[0]}/${parts[1]}` : parts[0];
+      if (!pkgName || removedPkgs.has(pkgName)) continue;
+      const targetDir = path.join(nmDir, ...pkgName.split('/'));
+      if (fs.existsSync(targetDir)) {
+        fs.rmSync(targetDir, { recursive: true, force: true });
+        removedPkgs.add(pkgName);
+        removedAny = true;
+        console.log(
+          `[INFO] Paquete incompleto reparado (se reinstalara): ${pkgName} (faltaba ${rel})`,
+        );
+      }
+    }
   }
+
   return removedAny;
 }
 
 function validateAssetsAndBuildOutputs() {
   const requiredAssets = [
+    path.join(rootDir, 'package.json'),
+    path.join(rootDir, 'electron-builder.yml'),
     path.join(rootDir, 'electron', 'icon.ico'),
     path.join(rootDir, 'electron', 'icon.png'),
     path.join(rootDir, 'electron', 'main.cjs'),
     path.join(rootDir, 'electron', 'preload.cjs'),
+    path.join(rootDir, 'electron', 'build-server.mjs'),
+    path.join(rootDir, 'electron', 'bump-version.mjs'),
   ];
-  for (const p of requiredAssets) {
-    if (!fs.existsSync(p)) {
-      throw new Error(`Falta archivo requerido: ${path.relative(rootDir, p)}`);
-    }
+  const missingAssets = requiredAssets
+    .filter((p) => !fs.existsSync(p))
+    .map((p) => path.relative(rootDir, p));
+  if (missingAssets.length > 0) {
+    throw new Error(
+      `Faltan archivos requeridos del proyecto: ${missingAssets.join(', ')}. Extrae la carpeta completa de PiAgent.`,
+    );
   }
 
   for (const jsonRel of ['electron/package.backup.json', '.piagent-version.json']) {
@@ -324,15 +348,12 @@ function runElectronBuilder(extraArgs = []) {
 async function main() {
   checkDiskSpaceWarning();
   repairPackageJson();
-  const removedCorrupt = repairCorruptModules();
 
   if (checkBuildDepsOnly) {
     const missing = findMissingCriticalFiles();
-    if (removedCorrupt || missing.length > 0) {
+    if (missing.length > 0) {
       console.error(
-        `[ERROR] Dependencias de compilacion incompletas: ${
-          missing.length > 0 ? missing.join(', ') : 'paquetes reparados'
-        }`,
+        `[FALTA] Modulos o archivos incompletos en node_modules: ${missing.join(', ')}`,
       );
       process.exit(2);
     }
@@ -340,12 +361,24 @@ async function main() {
     return;
   }
 
+  if (repairDepsOnly) {
+    const repaired = repairCorruptModules();
+    console.log(
+      repaired
+        ? '[OK] Paquetes corruptos/incompletos eliminados para su reinstalacion limpia.'
+        : '[OK] No se detectaron paquetes corruptos en node_modules.',
+    );
+    return;
+  }
+
   validateAssetsAndBuildOutputs();
 
   if (preflightOnly) {
-    console.log('[OK] Preflight validado.');
+    console.log('[OK] Preflight validado (todos los archivos requeridos estan presentes).');
     return;
   }
+
+  repairCorruptModules();
 
   cleanStaleRelease();
 
