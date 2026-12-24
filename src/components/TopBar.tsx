@@ -19,6 +19,7 @@ import {
   NavViewIcon3D,
   SessionsIcon3D,
 } from './TopBarIcons3D';
+import { PushNotificationBell } from './PushNotificationCenter';
 import type { WorkspaceView } from '../types/pi';
 
 interface TopBarProps {
@@ -208,8 +209,9 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Control Panel Icon (synchronized 3D or Flat) */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Zone 3: Real-time Notifications Bell + Control Panel Icon */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <PushNotificationBell onNavigateView={onSelectView} />
           <button
             type="button"
             data-no-neon-hover="true"

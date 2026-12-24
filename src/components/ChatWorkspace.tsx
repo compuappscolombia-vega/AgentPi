@@ -36,6 +36,10 @@ import {
 } from '../lib/mcpChatOrchestrator';
 import { McpBrandBadge } from './McpBrandBadge';
 import {
+  AssetBridgeVideoPlayer,
+  extractAssetBridgeVideos,
+} from './AssetBridgeVideoPlayer';
+import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   parseAttachmentFile,
 } from '../lib/fileAttachments';
@@ -1232,6 +1236,21 @@ export function ChatWorkspace({
                             </div>
                           );
                         })}
+
+                        {!isUser && (() => {
+                          const bridgeVideos = extractAssetBridgeVideos(msg.content);
+                          if (bridgeVideos.length === 0) return null;
+                          return (
+                            <div className="flex w-full min-w-[260px] max-w-[560px] flex-col gap-2">
+                              {bridgeVideos.map((vid) => (
+                                <AssetBridgeVideoPlayer
+                                  key={`${msg.id}-bridge-${vid.filename}`}
+                                  video={vid}
+                                />
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })()}

@@ -81,9 +81,21 @@ if errorlevel 1 (
   )
   node electron\build-win-exe.mjs --check-build-deps
   if errorlevel 1 (
-    echo [ERROR] Aun faltan modulos criticos tras npm install. Revisa el mensaje exacto arriba.
-    echo Faltan modulos tras npm install>> "%ERR_LOG%"
-    goto :fail
+    echo [AVISO] Algunos modulos siguen incompletos; limpiando copia danada y reintentando en linea...
+    if exist "node_modules\@jridgewell\remapping" rmdir /S /Q "node_modules\@jridgewell\remapping" >nul 2>nul
+    node electron\build-win-exe.mjs --repair-deps
+    call npm install --prefer-online --legacy-peer-deps --no-audit --no-fund --loglevel=error
+    if errorlevel 1 (
+      echo [ERROR] Fallo el reintento de npm install. Verifica tu conexion a internet o antivirus.
+      echo Fallo en reintento npm install>> "%ERR_LOG%"
+      goto :fail
+    )
+    node electron\build-win-exe.mjs --check-build-deps
+    if errorlevel 1 (
+      echo [ERROR] Aun faltan modulos criticos tras el reintento. Revisa el mensaje exacto arriba.
+      echo Faltan modulos tras npm install>> "%ERR_LOG%"
+      goto :fail
+    )
   )
 )
 echo [OK] Todas las dependencias estan completas.

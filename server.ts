@@ -33,6 +33,11 @@ import {
   writeLocalWorkspaceSnapshot,
 } from './server/pcVault.ts';
 import {
+  attachTunnelHeadersFromRequest,
+  registerSessionTunnelRoutes,
+} from './server/sessionTunnel.ts';
+import { registerAssetBridgeRoutes } from './server/assetBridge.ts';
+import {
   activateLocalModel,
   readGgufHeaderSummary,
   scanLocalModelsOnPc,
@@ -649,6 +654,7 @@ async function startServer() {
     '/api/connectors/available',
     '/api/vault/info',
     '/api/mcp/oauth/callback',
+    '/api/asset-bridge/health',
   ]);
 
   app.use('/api', (req, res, next) => {
@@ -660,12 +666,30 @@ async function startServer() {
     piRequestVaultContext.run({ userScope, reqSecrets }, () => {
       const cleanPath = req.path.replace(/\/+$/, '') || '/';
       const fullApiPath = `/api${cleanPath === '/' ? '' : cleanPath}`;
-      if (PUBLIC_API_PATHS.has(fullApiPath)) {
+      const isPublicAssetBridgePlayback =
+        req.method === 'GET' &&
+        (fullApiPath.startsWith('/api/asset-bridge/video/') ||
+          fullApiPath.startsWith('/api/asset-bridge/status/'));
+      if (PUBLIC_API_PATHS.has(fullApiPath) || isPublicAssetBridgePlayback) {
         next();
         return;
       }
       if (!requireAuthScope(req, res)) {
         return;
+      }
+      if (userScope && !fullApiPath.startsWith('/api/session-tunnel/')) {
+        const tunnelStatus = attachTunnelHeadersFromRequest(userScope, req, res);
+        if (!tunnelStatus.allowed) {
+          res.status(429).json({
+            ok: false,
+            limitExceeded: true,
+            error:
+              'No es permitido tener 3 o más sesiones abiertas simultáneamente con la misma cuenta.',
+            peerSessionIds: tunnelStatus.peerSessionIds,
+            revision: tunnelStatus.revision,
+          });
+          return;
+        }
       }
       next();
     });
@@ -682,6 +706,9 @@ async function startServer() {
       vaultInitialized: vaultSummary.initialized,
     });
   });
+
+  registerSessionTunnelRoutes(app, requireAuthScope);
+  registerAssetBridgeRoutes(app, requireAuthScope);
 
   app.get('/api/system/version', (_req, res) => {
     const latestState = syncPersistedVersionState(PIAGENT_VERSION);

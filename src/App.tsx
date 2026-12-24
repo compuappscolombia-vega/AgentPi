@@ -24,6 +24,9 @@ import { TopBar } from './components/TopBar';
 import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { WebAgentModal } from './components/WebAgentModal';
+import { ConcurrentSessionBlockedModal } from './components/ConcurrentSessionBlockedModal';
+import { PushToastStack } from './components/PushNotificationCenter';
+import { emitPushNotification } from './lib/pushNotifications';
 import { DEFAULT_CONFIG, DEFAULT_ROLES } from './data/presetRoles';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
 import {
@@ -93,7 +96,23 @@ import {
 } from './lib/ollamaClient';
 import { downloadConversationMarkdown } from './lib/markdownExport';
 import { downloadConversationPdf } from './lib/pdfDeliverableGenerator';
+import { downloadSessionSummaryPdf } from './lib/sessionSummaryPdf';
 import { generateCorporateReportPdf } from './lib/corporateReportPdf';
+import {
+  claimOrHeartbeatLocalSession,
+  createSessionBroadcastChannel,
+  getOrCreateDeviceSessionId,
+  HEARTBEAT_INTERVAL_MS,
+  mergeMemoriesBidirectional,
+  mergeRolesBidirectional,
+  openEncryptedTunnelStream,
+  postSessionBroadcast,
+  releaseLocalSession,
+  releaseTunnelSession,
+  syncThroughEncryptedTunnel,
+  type ActiveSessionLease,
+} from './lib/sessionGuard';
+import type { TunnelHeaderSignal } from './lib/activeUserSession';
 import {
   fetchPcWorkspaceSnapshot,
   savePcWorkspaceSnapshot,
@@ -478,6 +497,349 @@ export default function App() {
     attachments?: ChatAttachment[];
   } | null>(null);
   const scopeId = activeUser?.id ?? null;
+
+  const [sessionLimitBlocked, setSessionLimitBlocked] = useState<ActiveSessionLease[] | null>(null);
+  const [sessionLimitChecking, setSessionLimitChecking] = useState(false);
+  const [activePeerSessions, setActivePeerSessions] = useState<ActiveSessionLease[]>([]);
+  const [sessionSyncNotice, setSessionSyncNotice] = useState<string | null>(null);
+  const activeUserRef = useRef<UserProfile | null>(activeUser);
+  const memoriesRef = useRef<MemoryItem[]>(memories);
+  const rolesRef = useRef<AgentRole[]>(roles);
+  const sessionGuardChannelRef = useRef<BroadcastChannel | null>(null);
+  const syncNoticeTimerRef = useRef<number | null>(null);
+  const lastTunnelRevisionRef = useRef<number>(0);
+  const isRemoteTunnelApplyRef = useRef<boolean>(false);
+  const tunnelPushTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    activeUserRef.current = activeUser;
+  }, [activeUser]);
+
+  useEffect(() => {
+    memoriesRef.current = memories;
+  }, [memories]);
+
+  useEffect(() => {
+    rolesRef.current = roles;
+  }, [roles]);
+
+  const showSessionSyncNotice = useCallback((text: string) => {
+    setSessionSyncNotice(text);
+    if (syncNoticeTimerRef.current) {
+      window.clearTimeout(syncNoticeTimerRef.current);
+    }
+    syncNoticeTimerRef.current = window.setTimeout(() => {
+      setSessionSyncNotice(null);
+      syncNoticeTimerRef.current = null;
+    }, 5500);
+  }, []);
+
+  const applyRemoteTunnelMerge = useCallback(
+    (remoteMemories: MemoryItem[], remoteRoles: AgentRole[], nextRev: number) => {
+      let addedMem = 0;
+      let addedRoles = 0;
+      isRemoteTunnelApplyRef.current = true;
+      try {
+        if (remoteMemories.length > 0) {
+          const memRes = mergeMemoriesBidirectional(memoriesRef.current, remoteMemories);
+          if (memRes.addedFromRemote > 0) {
+            addedMem = memRes.addedFromRemote;
+            setMemories(memRes.merged);
+          }
+        }
+        if (remoteRoles.length > 0) {
+          const roleRes = mergeRolesBidirectional(rolesRef.current, remoteRoles);
+          if (roleRes.addedFromRemote > 0) {
+            addedRoles = roleRes.addedFromRemote;
+            setRoles(roleRes.merged);
+          }
+        }
+      } finally {
+        window.setTimeout(() => {
+          isRemoteTunnelApplyRef.current = false;
+        }, 50);
+      }
+
+      if (nextRev > lastTunnelRevisionRef.current) {
+        lastTunnelRevisionRef.current = nextRev;
+      }
+
+      if (addedMem > 0 || addedRoles > 0) {
+        const parts: string[] = [];
+        if (addedMem > 0) parts.push(`+${addedMem} memorias`);
+        if (addedRoles > 0) parts.push(`+${addedRoles} roles`);
+        const summary = parts.join(', ');
+        showSessionSyncNotice(`Túnel cuántico sincronizado (${summary})`);
+        emitPushNotification({
+          kind: 'quantum_tunnel',
+          title: 'Túnel cuántico sincronizado',
+          body: `Se integraron ${summary} desde tu otra sesión activa (ML-KEM-768 + AES-256-GCM).`,
+          targetView: 'memory',
+        });
+      }
+    },
+    [showSessionSyncNotice],
+  );
+
+  const runSessionGuardCheck = useCallback(
+    async (opts?: { forceSync?: boolean }) => {
+      const user = activeUserRef.current;
+      if (!user) {
+        setSessionLimitBlocked(null);
+        setActivePeerSessions([]);
+        return;
+      }
+
+      const accountKey = (user.email || user.id).trim().toLowerCase();
+      setSessionLimitChecking(true);
+      try {
+        // Fast local same-browser multi-tab check
+        const localCheck = claimOrHeartbeatLocalSession(accountKey);
+        if (localCheck.blocked) {
+          setSessionLimitBlocked(localCheck.activeSessions);
+          setActivePeerSessions(localCheck.activeSessions);
+          return;
+        }
+
+        await setActiveUserSessionScope(user.id);
+
+        // Automatic post-quantum encrypted proxy/tunnel handshake & bidirectional sync (zero Firestore)
+        let effectiveSessions = localCheck.activeSessions;
+        try {
+          const tunnelRes = await syncThroughEncryptedTunnel(
+            memoriesRef.current,
+            rolesRef.current,
+          );
+          if (tunnelRes.blocked) {
+            setSessionLimitBlocked(tunnelRes.activeSessions);
+            setActivePeerSessions(tunnelRes.activeSessions);
+            return;
+          }
+          if (tunnelRes.ok) {
+            effectiveSessions =
+              tunnelRes.activeSessions.length > 0
+                ? tunnelRes.activeSessions
+                : localCheck.activeSessions;
+            if (tunnelRes.memories || tunnelRes.roles) {
+              applyRemoteTunnelMerge(
+                tunnelRes.memories || [],
+                tunnelRes.roles || [],
+                tunnelRes.revision,
+              );
+            } else if (tunnelRes.revision > lastTunnelRevisionRef.current) {
+              lastTunnelRevisionRef.current = tunnelRes.revision;
+            }
+          }
+        } catch (err) {
+          console.warn('[PiAgent Tunnel] Sync fallback to local channel:', err);
+        }
+
+        setSessionLimitBlocked(null);
+        setActivePeerSessions(effectiveSessions);
+
+        // Broadcast instantly to any sibling tab inside the same browser
+        const selfId = getOrCreateDeviceSessionId();
+        if (localCheck.otherSessions.length > 0 || opts?.forceSync) {
+          postSessionBroadcast(sessionGuardChannelRef.current, {
+            type: 'sync-snapshot',
+            accountKey,
+            senderSessionId: selfId,
+            memories: memoriesRef.current,
+            roles: rolesRef.current,
+            sentAt: Date.now(),
+          });
+        }
+      } finally {
+        setSessionLimitChecking(false);
+      }
+    },
+    [applyRemoteTunnelMerge],
+  );
+
+  // Automatic push when local memories or roles change while paired with another session
+  useEffect(() => {
+    if (!activeUser?.id || sessionLimitBlocked || isRemoteTunnelApplyRef.current) return;
+    if (activePeerSessions.length < 2) return;
+
+    if (tunnelPushTimerRef.current) {
+      window.clearTimeout(tunnelPushTimerRef.current);
+    }
+    tunnelPushTimerRef.current = window.setTimeout(() => {
+      tunnelPushTimerRef.current = null;
+      void runSessionGuardCheck({ forceSync: true });
+    }, 1500);
+
+    return () => {
+      if (tunnelPushTimerRef.current) {
+        window.clearTimeout(tunnelPushTimerRef.current);
+        tunnelPushTimerRef.current = null;
+      }
+    };
+  }, [activePeerSessions.length, activeUser?.id, memories, roles, runSessionGuardCheck, sessionLimitBlocked]);
+
+  useEffect(() => {
+    if (!activeUser?.id) {
+      setSessionLimitBlocked(null);
+      setActivePeerSessions([]);
+      lastTunnelRevisionRef.current = 0;
+      return;
+    }
+
+    const userId = activeUser.id;
+    const accountKey = (activeUser.email || userId).trim().toLowerCase();
+    const selfId = getOrCreateDeviceSessionId();
+    let stopStream: (() => void) | null = null;
+    let reconnectTimer: number | null = null;
+    let disposed = false;
+
+    const channel = createSessionBroadcastChannel();
+    sessionGuardChannelRef.current = channel;
+    if (channel) {
+      channel.onmessage = (event) => {
+        const payload = event.data as {
+          type?: string;
+          accountKey?: string;
+          senderSessionId?: string;
+          memories?: MemoryItem[];
+          roles?: AgentRole[];
+        } | null;
+        if (
+          !payload ||
+          payload.accountKey !== accountKey ||
+          payload.senderSessionId === selfId
+        ) {
+          return;
+        }
+        if (payload.type === 'sync-snapshot') {
+          applyRemoteTunnelMerge(
+            Array.isArray(payload.memories) ? payload.memories : [],
+            Array.isArray(payload.roles) ? payload.roles : [],
+            lastTunnelRevisionRef.current,
+          );
+        } else if (payload.type === 'session-release') {
+          void runSessionGuardCheck({ forceSync: false });
+        }
+      };
+    }
+
+    const connectStream = () => {
+      if (disposed) return;
+      stopStream?.();
+      stopStream = openEncryptedTunnelStream({
+        onStatus: ({ activeSessions, revision }) => {
+          if (activeSessions.length > 0) {
+            setActivePeerSessions(activeSessions);
+            setSessionLimitBlocked(null);
+          }
+          if (revision > lastTunnelRevisionRef.current) {
+            void runSessionGuardCheck({ forceSync: true });
+          }
+        },
+        onEncryptedSync: ({ memories: remMem, roles: remRoles, activeSessions, revision }) => {
+          if (activeSessions.length > 0) {
+            setActivePeerSessions(activeSessions);
+            setSessionLimitBlocked(null);
+          }
+          applyRemoteTunnelMerge(remMem, remRoles, revision);
+        },
+        onBlocked: (activeSessions) => {
+          setSessionLimitBlocked(activeSessions);
+          setActivePeerSessions(activeSessions);
+        },
+        onNeedsReconnect: () => {
+          if (disposed || document.hidden) return;
+          if (reconnectTimer) window.clearTimeout(reconnectTimer);
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            connectStream();
+          }, 12_000);
+        },
+      });
+    };
+
+    const bootTunnel = async () => {
+      await setActiveUserSessionScope(userId);
+      if (disposed) return;
+      await runSessionGuardCheck({ forceSync: true });
+      if (!disposed) {
+        connectStream();
+      }
+    };
+    void bootTunnel();
+
+    // React immediately to discovery headers returned automatically by ANY apiFetch() request
+    const onTunnelHeaderSignal = (event: Event) => {
+      const sig = (event as CustomEvent<TunnelHeaderSignal>).detail;
+      if (!sig) return;
+      if (sig.limitExceeded) {
+        void runSessionGuardCheck({ forceSync: false });
+        return;
+      }
+      if (sig.revision > lastTunnelRevisionRef.current) {
+        void runSessionGuardCheck({ forceSync: true });
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.hidden) return;
+      void runSessionGuardCheck({ forceSync: false });
+    }, HEARTBEAT_INTERVAL_MS);
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void runSessionGuardCheck({ forceSync: true });
+        connectStream();
+      }
+    };
+    const onOnline = () => {
+      void runSessionGuardCheck({ forceSync: true });
+      connectStream();
+    };
+    const onUnload = () => {
+      releaseLocalSession(accountKey);
+      postSessionBroadcast(channel, {
+        type: 'session-release',
+        accountKey,
+        senderSessionId: selfId,
+        sentAt: Date.now(),
+      });
+      releaseTunnelSession(true);
+    };
+
+    window.addEventListener('pi:tunnel-signal', onTunnelHeaderSignal);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
+
+    return () => {
+      disposed = true;
+      stopStream?.();
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      window.clearInterval(intervalId);
+      window.removeEventListener('pi:tunnel-signal', onTunnelHeaderSignal);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+      releaseLocalSession(accountKey);
+      postSessionBroadcast(channel, {
+        type: 'session-release',
+        accountKey,
+        senderSessionId: selfId,
+        sentAt: Date.now(),
+      });
+      releaseTunnelSession(true);
+      channel?.close();
+      if (sessionGuardChannelRef.current === channel) {
+        sessionGuardChannelRef.current = null;
+      }
+      if (syncNoticeTimerRef.current) {
+        window.clearTimeout(syncNoticeTimerRef.current);
+        syncNoticeTimerRef.current = null;
+      }
+    };
+  }, [activeUser?.email, activeUser?.id, applyRemoteTunnelMerge, runSessionGuardCheck]);
 
   const requireAuthForAction = useCallback(
     (actionLabel: string): boolean => {
@@ -1686,6 +2048,19 @@ export default function App() {
       if (!booting && !isLocked && activeSessionId) {
         await savePlainSnapshot(buildSnapshot(), scopeId);
       }
+      if (activeUser) {
+        const accountKey = (activeUser.email || activeUser.id).trim().toLowerCase();
+        releaseLocalSession(accountKey);
+        postSessionBroadcast(sessionGuardChannelRef.current, {
+          type: 'session-release',
+          accountKey,
+          senderSessionId: getOrCreateDeviceSessionId(),
+          sentAt: Date.now(),
+        });
+        releaseTunnelSession(false);
+      }
+      setSessionLimitBlocked(null);
+      setActivePeerSessions([]);
       logoutLocalAccount();
       if (auth.currentUser) {
         await signOut(auth).catch(() => {});
@@ -1709,7 +2084,7 @@ export default function App() {
       isSwitchingScopeRef.current = false;
       setIsSwitchingScope(false);
     }
-  }, [activeSessionId, activeUser?.authSource, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId]);
+  }, [activeSessionId, activeUser, booting, buildSnapshot, hydrateVaultForScope, isLocked, scopeId]);
 
   const updateActiveRole = useCallback(
     (patch: Partial<AgentRole>) => {
@@ -3397,6 +3772,16 @@ export default function App() {
     });
   }, [activeLogoSrc, activeRole, activeSession, roles]);
 
+  const handleExportActiveSummaryPdf = useCallback(async () => {
+    if (!activeSession) return;
+    await downloadSessionSummaryPdf({
+      session: activeSession,
+      allRoles: roles,
+      activeRole,
+      logoSrc: activeLogoSrc,
+    });
+  }, [activeLogoSrc, activeRole, activeSession, roles]);
+
   const handleDownloadCorporateReport = useCallback(async () => {
     await generateCorporateReportPdf({
       roles,
@@ -3500,6 +3885,7 @@ export default function App() {
             onDeleteSession={handleDeleteSession}
             onExportActiveMarkdown={handleExportActiveMarkdown}
             onExportActivePdf={handleExportActivePdf}
+            onExportActiveSummaryPdf={handleExportActiveSummaryPdf}
             onDownloadCorporateReportPdf={handleDownloadCorporateReport}
             onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
             onNavigateView={setActiveView}
@@ -3529,6 +3915,7 @@ export default function App() {
                 onDeleteSession={handleDeleteSession}
                 onExportActiveMarkdown={handleExportActiveMarkdown}
                 onExportActivePdf={handleExportActivePdf}
+                onExportActiveSummaryPdf={handleExportActiveSummaryPdf}
                 onDownloadCorporateReportPdf={handleDownloadCorporateReport}
                 onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
                 onNavigateView={setActiveView}
@@ -4130,6 +4517,27 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {(sessionSyncNotice || (activeUser && activePeerSessions.length === 2 && !sessionLimitBlocked)) && (
+        <div className="pointer-events-none fixed bottom-12 right-4 z-40 flex items-center gap-2 rounded-full border border-emerald-500/40 bg-white/95 px-3 py-1.5 text-[11px] font-medium text-emerald-900 shadow-lg backdrop-blur-sm dark:border-emerald-400/40 dark:bg-slate-900/95 dark:text-emerald-200">
+          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+          <span>
+            {sessionSyncNotice || '2/2 sesiones · Túnel cuántico sincronizado'}
+          </span>
+        </div>
+      )}
+
+      <PushToastStack onNavigateView={setActiveView} />
+
+      {sessionLimitBlocked && activeUser && (
+        <ConcurrentSessionBlockedModal
+          accountEmail={activeUser.email || activeUser.name}
+          activeSessions={sessionLimitBlocked}
+          checking={sessionLimitChecking}
+          onRetry={() => void runSessionGuardCheck({ forceSync: true })}
+          onLogout={() => void handleLogout()}
+        />
       )}
     </div>
   );

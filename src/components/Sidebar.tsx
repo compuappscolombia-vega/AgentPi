@@ -7,6 +7,7 @@ import {
   Loader2,
   PanelLeftClose,
   Search,
+  Sparkles,
   Trash2,
   UserCircle2,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ interface SidebarProps {
   onDeleteSession: (sessionId: string) => void;
   onExportActiveMarkdown: () => void;
   onExportActivePdf?: () => Promise<void> | void;
+  onExportActiveSummaryPdf?: () => Promise<void> | void;
   onDownloadCorporateReportPdf?: () => Promise<void> | void;
   onSelectTheme: (theme: AppThemeId) => void;
   onNavigateView: (view: WorkspaceView) => void;
@@ -51,6 +53,7 @@ export function Sidebar({
   onDeleteSession,
   onExportActiveMarkdown,
   onExportActivePdf,
+  onExportActiveSummaryPdf,
   onDownloadCorporateReportPdf,
   onSelectTheme,
   onNavigateView,
@@ -62,6 +65,8 @@ export function Sidebar({
   const [exportedMd, setExportedMd] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportedPdf, setExportedPdf] = useState(false);
+  const [exportingSummaryPdf, setExportingSummaryPdf] = useState(false);
+  const [exportedSummaryPdf, setExportedSummaryPdf] = useState(false);
   const [exportingReport, setExportingReport] = useState(false);
   const [exportedReport, setExportedReport] = useState(false);
 
@@ -103,6 +108,18 @@ export function Sidebar({
       window.setTimeout(() => setExportedReport(false), 2400);
     } finally {
       setExportingReport(false);
+    }
+  };
+
+  const handleExportSummaryPdfClick = async () => {
+    if (!onExportActiveSummaryPdf || exportingSummaryPdf) return;
+    setExportingSummaryPdf(true);
+    try {
+      await onExportActiveSummaryPdf();
+      setExportedSummaryPdf(true);
+      window.setTimeout(() => setExportedSummaryPdf(false), 2400);
+    } finally {
+      setExportingSummaryPdf(false);
     }
   };
 
@@ -195,6 +212,31 @@ export function Sidebar({
             </button>
           )}
         </div>
+
+        {onExportActiveSummaryPdf && (
+          <button
+            type="button"
+            disabled={exportingSummaryPdf}
+            onClick={() => void handleExportSummaryPdfClick()}
+            title="Generar y descargar un reporte resumen en PDF con los puntos clave de la sesión actual"
+            className="pi-neon-subtle flex w-full items-center justify-between rounded-md border border-indigo-500/30 bg-indigo-500/5 px-3 py-1.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-500/15 disabled:opacity-50 dark:text-indigo-200 dark:hover:bg-indigo-500/20"
+          >
+            <span className="truncate">
+              {exportingSummaryPdf
+                ? 'Generando resumen PDF...'
+                : exportedSummaryPdf
+                  ? 'Resumen PDF listo'
+                  : 'Resumen (.pdf)'}
+            </span>
+            {exportingSummaryPdf ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-500" />
+            ) : exportedSummaryPdf ? (
+              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            )}
+          </button>
+        )}
 
         {onDownloadCorporateReportPdf && (
           <button

@@ -52,6 +52,7 @@ const CRITICAL_MODULE_FILES = [
   'electron-builder/cli.js',
   'express/index.js',
   'dotenv/lib/main.js',
+  '@noble/post-quantum/ml-kem.js',
   'react/index.js',
   'react-dom/index.js',
 ];
@@ -220,6 +221,21 @@ function repairCorruptModules() {
           `[INFO] Paquete incompleto reparado (se reinstalara): ${pkgName} (faltaba ${rel})`,
         );
       }
+    }
+  }
+
+  const nestedTailwindRemapping = path.join(nmDir, '@tailwindcss', 'node', 'node_modules', '@jridgewell', 'remapping');
+  if (fs.existsSync(nestedTailwindRemapping)) {
+    const nestedMjs = path.join(nestedTailwindRemapping, 'dist', 'remapping.mjs');
+    try {
+      if (!fs.existsSync(nestedMjs) || fs.statSync(nestedMjs).size === 0) {
+        fs.rmSync(nestedTailwindRemapping, { recursive: true, force: true });
+        removedAny = true;
+        console.log('[INFO] Copia anidada incompleta eliminada: @tailwindcss/node -> @jridgewell/remapping');
+      }
+    } catch {
+      fs.rmSync(nestedTailwindRemapping, { recursive: true, force: true });
+      removedAny = true;
     }
   }
 

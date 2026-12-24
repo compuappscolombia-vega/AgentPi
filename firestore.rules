@@ -347,6 +347,40 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidActiveSession(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'deviceSessionId',
+          'platform',
+          'label',
+          'lastSeenAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'deviceSessionId',
+          'platform',
+          'label',
+          'lastSeenAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.deviceSessionId)
+        && data.platform is string
+        && data.platform in ['desktop', 'telegram', 'web']
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 120
+        && data.lastSeenAtMs is number
+        && data.lastSeenAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow create: if isOwner(userId)
@@ -503,6 +537,30 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId))
             && get(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId)).data.ownerId == request.auth.uid;
         }
+      }
+
+      match /activeSessions/{sessionKey} {
+        allow get: if isOwner(userId) && isValidId(sessionKey);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(sessionKey)
+          && isValidActiveSession(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(sessionKey)
+          && isValidActiveSession(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceSessionId == existing().deviceSessionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'platform',
+            'label',
+            'lastSeenAtMs',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(sessionKey);
       }
     }
   }

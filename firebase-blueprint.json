@@ -328,6 +328,54 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ActiveSessionDoc": {
+      "title": "ActiveSessionDoc",
+      "description": "Active client session lease used to enforce a maximum of 2 simultaneous sessions per user (e.g. PC + Telegram Mini App) and coordinate bidirectional memory/role sync.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["desktop", "telegram", "web"]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "lastSeenAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "deviceSessionId",
+        "platform",
+        "label",
+        "lastSeenAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -354,6 +402,10 @@
     "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessageDoc" },
       "description": "Individual messages belonging to a user's conversation session."
+    },
+    "/users/{userId}/activeSessions/{sessionKey}": {
+      "schema": { "$ref": "#/entities/ActiveSessionDoc" },
+      "description": "Active simultaneous device/client session leases (strictly max 2 active per account)."
     }
   }
 }

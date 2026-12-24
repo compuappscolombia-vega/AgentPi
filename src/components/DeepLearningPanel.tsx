@@ -22,6 +22,7 @@ import {
   type DeepLearningProgress,
   type DeepLearningState,
 } from '../lib/deepLearningEngine';
+import { emitPushNotification } from '../lib/pushNotifications';
 import type { AgentRole, MemoryItem, PiControlConfig } from '../types/pi';
 
 interface DeepLearningPanelProps {
@@ -96,6 +97,18 @@ export function DeepLearningPanel({
         setStatusMsg(
           `Ciclo #${report.cycleNumber} completado y Bitácora PDF descargada (${pdfRes.pageCount} págs.).`,
         );
+      }
+
+      if (!controller.signal.aborted) {
+        emitPushNotification({
+          kind: 'deep_learning',
+          title:
+            trigger === 'weekly_auto'
+              ? `Sobreaprendizaje semanal #${report.cycleNumber} finalizado`
+              : `Sobreaprendizaje #${report.cycleNumber} completado`,
+          body: `${report.totalNewConcepts} nuevos conceptos y ${report.totalReinforced} reforzados en ${report.roleResults.length} roles.`,
+          targetView: 'memory',
+        });
       }
     } catch (err) {
       setStatusMsg(

@@ -51,7 +51,8 @@ function readPackageJsonSafe() {
   throw new Error('package.json esta vacio o dañado y no existe electron/package.backup.json.');
 }
 
-const MIN_BASELINE = { major: 3, minor: 2, patch: 4 };
+const MIN_BASELINE = { major: 3, minor: 2, patch: 6 };
+const BUILDS_PER_VERSION_BUMP = 3;
 
 function parseSemver(raw) {
   const match = String(raw || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -61,7 +62,7 @@ function parseSemver(raw) {
     minor: Number(match[2]),
     patch: Number(match[3]),
   };
-  // Strict monotonic floor: never drop below 3.2.4
+  // Strict monotonic floor: never drop below 3.2.6
   if (compareSemver(parsed, MIN_BASELINE) < 0) {
     return { ...MIN_BASELINE };
   }
@@ -74,15 +75,23 @@ function compareSemver(a, b) {
   return a.patch - b.patch;
 }
 
-function readFloorVersion() {
+function readFloorRecord() {
   if (!fs.existsSync(versionFloorPath)) return null;
   try {
     const parsed = JSON.parse(fs.readFileSync(versionFloorPath, 'utf8'));
-    if (parsed && typeof parsed.version === 'string' && parsed.version.trim()) {
-      return parseSemver(parsed.version);
+    if (parsed && typeof parsed === 'object') {
+      return parsed;
     }
   } catch {
     // ignore corrupt floor file
+  }
+  return null;
+}
+
+function readFloorVersion() {
+  const parsed = readFloorRecord();
+  if (parsed && typeof parsed.version === 'string' && parsed.version.trim()) {
+    return parseSemver(parsed.version);
   }
   return null;
 }
@@ -113,6 +122,11 @@ function readAppVersionModule() {
 }
 
 const pkg = readPackageJsonSafe();
+const prevRecord = readFloorRecord();
+let buildCount =
+  prevRecord && Number.isInteger(prevRecord.buildCount) && prevRecord.buildCount >= 0
+    ? prevRecord.buildCount
+    : 0;
 let ver = explicitSetVersion ? parseSemver(explicitSetVersion) : parseSemver(pkg.version);
 const floorVer = readFloorVersion();
 const backupVer = readBackupVersion();
@@ -132,11 +146,18 @@ for (const [label, candidate] of [
   }
 }
 
-if (!skipBump) {
+if (explicitSetVersion) {
+  buildCount = 0;
+} else if (!skipBump) {
   if (bumpMinor) {
     ver = { major: ver.major, minor: ver.minor + 1, patch: 0 };
+    buildCount = 0;
   } else {
-    ver = { major: ver.major, minor: ver.minor, patch: ver.patch + 1 };
+    buildCount += 1;
+    if (buildCount >= BUILDS_PER_VERSION_BUMP) {
+      ver = { major: ver.major, minor: ver.minor, patch: ver.patch + 1 };
+      buildCount = 0;
+    }
   }
 }
 
@@ -153,24 +174,21 @@ if (pkg.version !== nextVersion) {
   atomicWriteUtf8(pkgPath, serialized);
 }
 
-// Persist monotonic version floor record
+// Persist monotonic version floor + 3-build cadence counter
 try {
-  let prevRecord = null;
-  if (fs.existsSync(versionFloorPath)) {
-    try {
-      prevRecord = JSON.parse(fs.readFileSync(versionFloorPath, 'utf8'));
-    } catch {
-      prevRecord = null;
-    }
-  }
-  if (!prevRecord || prevRecord.version !== nextVersion) {
+  const versionChanged = !prevRecord || prevRecord.version !== nextVersion;
+  const counterChanged = !prevRecord || prevRecord.buildCount !== buildCount;
+  const ruleChanged = !prevRecord || prevRecord.buildsPerBump !== BUILDS_PER_VERSION_BUMP;
+  if (versionChanged || counterChanged || ruleChanged) {
     const floorPayload = {
       version: nextVersion,
       displayLabel,
       previousVersion:
-        prevRecord && typeof prevRecord.version === 'string'
+        versionChanged && prevRecord && typeof prevRecord.version === 'string'
           ? prevRecord.version
-          : null,
+          : prevRecord?.previousVersion || null,
+      buildCount,
+      buildsPerBump: BUILDS_PER_VERSION_BUMP,
       updatedAt: new Date().toISOString(),
     };
     atomicWriteUtf8(versionFloorPath, `${JSON.stringify(floorPayload, null, 2)}\n`);
@@ -190,6 +208,8 @@ try {
 const tsContent = `// Auto-generated on compile/installer build by electron/bump-version.mjs
 export const PIAGENT_VERSION = '${nextVersion}';
 export const PIAGENT_DISPLAY_VERSION = '${displayLabel}';
+export const PIAGENT_BUILD_COUNT = ${buildCount};
+export const PIAGENT_BUILDS_PER_BUMP = ${BUILDS_PER_VERSION_BUMP};
 `;
 
 const prevTs = fs.existsSync(versionModulePath)
@@ -199,4 +219,6 @@ if (prevTs !== tsContent) {
   atomicWriteUtf8(versionModulePath, tsContent);
 }
 
-console.log(`[version] ${displayLabel} (${nextVersion})`);
+console.log(
+  `[version] ${displayLabel} (${nextVersion}) · compilacion ${buildCount}/${BUILDS_PER_VERSION_BUMP}`,
+);

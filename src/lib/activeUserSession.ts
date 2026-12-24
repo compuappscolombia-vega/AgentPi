@@ -245,6 +245,71 @@ function buildSecretsHeaderValue(): string | null {
   }
 }
 
+export interface TunnelHeaderSignal {
+  activeCount: number;
+  peerSessionIds: string[];
+  revision: number;
+  limitExceeded: boolean;
+}
+
+const SESSION_ID_KEY = 'piagent_device_session_id_v1';
+
+function detectRequestPlatform(): 'desktop' | 'telegram' | 'web' {
+  if (typeof window === 'undefined') return 'web';
+  const w = window as unknown as Record<string, unknown>;
+  const tg = w.Telegram as { WebApp?: { initData?: string } } | undefined;
+  const searchAndHash = `${window.location.search || ''}${window.location.hash || ''}`;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (
+    Boolean(tg?.WebApp?.initData) ||
+    /tgWebAppData|tgWebAppPlatform|tgWebAppStartParam/i.test(searchAndHash) ||
+    /Telegram/i.test(ua)
+  ) {
+    return 'telegram';
+  }
+  if ('piDesktop' in w || /Electron/i.test(ua)) {
+    return 'desktop';
+  }
+  return 'web';
+}
+
+function getRequestSessionIdentity(): {
+  sessionId: string;
+  platform: 'desktop' | 'telegram' | 'web';
+  label: string;
+} {
+  const platform = detectRequestPlatform();
+  const label =
+    platform === 'telegram'
+      ? 'PiAgent Telegram'
+      : platform === 'desktop'
+        ? 'PiAgent PC'
+        : 'PiAgent Web';
+
+  if (typeof window === 'undefined') {
+    return { sessionId: `srv_${platform}_00000000`, platform, label };
+  }
+  try {
+    const existing = window.sessionStorage.getItem(SESSION_ID_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,100}$/.test(existing)) {
+      return { sessionId: existing, platform, label };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/[^a-zA-Z0-9_-]/g, '')
+      : `${Math.random().toString(36).slice(2, 12)}${Date.now().toString(36)}`;
+  const nextId = `${platform}_${Date.now().toString(36)}_${rand}`.slice(0, 96);
+  try {
+    window.sessionStorage.setItem(SESSION_ID_KEY, nextId);
+  } catch {
+    // ignore storage errors
+  }
+  return { sessionId: nextId, platform, label };
+}
+
 export async function apiFetch(
   input: string,
   init: RequestInit = {},
@@ -256,6 +321,10 @@ export async function apiFetch(
   const headers = new Headers(init.headers || {});
   if (activeUserScope) {
     headers.set('X-Pi-User-Scope', activeUserScope);
+    const identity = getRequestSessionIdentity();
+    headers.set('X-Pi-Session-Id', identity.sessionId);
+    headers.set('X-Pi-Session-Platform', identity.platform);
+    headers.set('X-Pi-Session-Label', identity.label);
     const secretsB64 = buildSecretsHeaderValue();
     if (secretsB64) {
       headers.set('X-Pi-User-Secrets', secretsB64);
@@ -266,6 +335,25 @@ export async function apiFetch(
     ...init,
     headers,
   });
+
+  if (typeof window !== 'undefined' && activeUserScope) {
+    const countHdr = response.headers.get('X-Pi-Tunnel-Sessions');
+    const limitHdr = response.headers.get('X-Pi-Tunnel-Limit-Exceeded');
+    if (countHdr !== null || limitHdr !== null) {
+      const peersRaw = response.headers.get('X-Pi-Tunnel-Peers') || '';
+      const revRaw = Number(response.headers.get('X-Pi-Tunnel-Rev') || 0);
+      const signal: TunnelHeaderSignal = {
+        activeCount: Number(countHdr || 0),
+        peerSessionIds: peersRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        revision: Number.isFinite(revRaw) ? revRaw : 0,
+        limitExceeded: limitHdr === '1' || response.status === 429,
+      };
+      window.dispatchEvent(new CustomEvent('pi:tunnel-signal', { detail: signal }));
+    }
+  }
 
   if (response.status === 401 && typeof window !== 'undefined') {
     try {
