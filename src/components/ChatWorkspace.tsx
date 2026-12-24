@@ -18,6 +18,7 @@ import {
   Globe,
   HeartHandshake,
   Image as ImageIcon,
+  Loader2,
   MessagesSquare,
   Mic,
   MicOff,
@@ -57,6 +58,11 @@ import {
   buildAndDownloadProjectZip,
   extractProjectDeliverablesFromMarkdown,
 } from '../lib/zipProjectEngine';
+import {
+  downloadCurrentProjectZip,
+  formatZipBytes,
+  type ProjectZipExportResult,
+} from '../lib/projectZipClient';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CodeBlockCard } from './CodeBlockCard';
 import {
@@ -133,6 +139,8 @@ interface ChatWorkspaceProps {
   onToggleGroupChat?: (enabled: boolean) => void;
   onContinueGroupRound?: () => void;
   onEscalateToBoardroom?: (focusMessage?: ChatMessage) => void;
+  onRequireAuth?: (actionLabel: string) => boolean;
+  onProjectZipExported?: (result: ProjectZipExportResult) => void;
 }
 
 const SENTIMENT_STYLES: Record<
@@ -253,6 +261,8 @@ export function ChatWorkspace({
   onToggleGroupChat,
   onContinueGroupRound,
   onEscalateToBoardroom,
+  onRequireAuth,
+  onProjectZipExported,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -266,6 +276,11 @@ export function ChatWorkspace({
   const [zipExportedStatus, setZipExportedStatus] = useState<{
     msgId: string;
     label: string;
+  } | null>(null);
+  const [isExportingProjectZip, setIsExportingProjectZip] = useState(false);
+  const [projectZipNotice, setProjectZipNotice] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
   } | null>(null);
   const [laneFilter, setLaneFilter] = useState<'active-role' | 'all'>('active-role');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -625,6 +640,36 @@ export function ChatWorkspace({
     );
   };
 
+  const handleDownloadCurrentProjectZip = async () => {
+    if (isExportingProjectZip) return;
+    if (onRequireAuth && !onRequireAuth('empaquetar y descargar el proyecto actual en .zip')) {
+      return;
+    }
+    setIsExportingProjectZip(true);
+    setProjectZipNotice(null);
+    try {
+      const result = await downloadCurrentProjectZip({ includeAttachments: false });
+      const sizeLabel = formatZipBytes(result.compressedBytes);
+      setProjectZipNotice({
+        kind: 'ok',
+        text: `ZIP listo: ${result.fileCount} archivos · ${sizeLabel} (-${result.savedPct}% optimizado)`,
+      });
+      onProjectZipExported?.(result);
+      window.setTimeout(() => setProjectZipNotice(null), 5000);
+    } catch (err) {
+      setProjectZipNotice({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo empaquetar el proyecto actual.',
+      });
+      window.setTimeout(() => setProjectZipNotice(null), 6000);
+    } finally {
+      setIsExportingProjectZip(false);
+    }
+  };
+
   return (
     <div className={`flex h-full min-w-0 flex-1 flex-col transition-colors ${roleTheme.canvasBg}`}>
       {/* Collapsible Workspace Multi-Role Assignment Bar (Max 5 Independent Roles per Session) */}
@@ -739,6 +784,21 @@ export function ChatWorkspace({
                   </div>
                 )}
 
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadCurrentProjectZip()}
+                  disabled={isExportingProjectZip}
+                  title="Empaquetar y descargar el proyecto actual en un archivo .zip optimizado (sin node_modules, cachés ni secretos)"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-900/60 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  {isExportingProjectZip ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700 dark:text-emerald-300" />
+                  ) : (
+                    <FileArchive className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-300" />
+                  )}
+                  <span>{isExportingProjectZip ? 'Empaquetando...' : 'Proyecto .zip'}</span>
+                </button>
+
                 {onEscalateToBoardroom && messages.length > 0 && (
                   <button
                     type="button"
@@ -809,6 +869,20 @@ export function ChatWorkspace({
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleDownloadCurrentProjectZip()}
+                disabled={isExportingProjectZip}
+                title="Empaquetar y descargar el proyecto actual en un .zip optimizado"
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60 disabled:cursor-not-allowed dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-900/60 whitespace-nowrap transition-colors"
+              >
+                {isExportingProjectZip ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-emerald-700 dark:text-emerald-300" />
+                ) : (
+                  <FileArchive className="h-3 w-3 text-emerald-700 dark:text-emerald-300" />
+                )}
+                <span>{isExportingProjectZip ? 'ZIP...' : 'Proyecto .zip'}</span>
+              </button>
               {onEscalateToBoardroom && messages.length > 0 && (
                 <button
                   type="button"
@@ -842,6 +916,32 @@ export function ChatWorkspace({
                 <span>Roles ({sessionRoles.length}/5)</span>
               </button>
             </div>
+          </div>
+        )}
+        {projectZipNotice && (
+          <div
+            className={`mt-1.5 flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-[11px] font-medium ${
+              projectZipNotice.kind === 'ok'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+                : 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {projectZipNotice.kind === 'ok' ? (
+                <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+              )}
+              <span>{projectZipNotice.text}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setProjectZipNotice(null)}
+              className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
+              aria-label="Cerrar aviso"
+            >
+              <X className="h-3 w-3" />
+            </button>
           </div>
         )}
       </div>

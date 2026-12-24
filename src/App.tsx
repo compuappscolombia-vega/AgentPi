@@ -27,6 +27,7 @@ import { WebAgentModal } from './components/WebAgentModal';
 import { ConcurrentSessionBlockedModal } from './components/ConcurrentSessionBlockedModal';
 import { PushToastStack } from './components/PushNotificationCenter';
 import { emitPushNotification } from './lib/pushNotifications';
+import { formatZipBytes } from './lib/projectZipClient';
 import { DEFAULT_CONFIG, DEFAULT_ROLES, DIRECTOR_GENERAL_ROLE } from './data/presetRoles';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
 import {
@@ -4190,6 +4191,14 @@ export default function App() {
                     onToggleGroupChat={toggleSessionGroupChat}
                     onContinueGroupRound={handleContinueGroupRound}
                     onEscalateToBoardroom={handleEscalateToBoardroom}
+                    onRequireAuth={requireAuthForAction}
+                    onProjectZipExported={(result) =>
+                      emitPushNotification({
+                        kind: 'system',
+                        title: 'Proyecto empaquetado (.zip)',
+                        body: `${result.filename} · ${result.fileCount} archivos · ${formatZipBytes(result.compressedBytes)} (-${result.savedPct}%).`,
+                      })
+                    }
                   />
                 </div>
               </div>
