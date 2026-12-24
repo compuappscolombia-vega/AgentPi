@@ -1874,11 +1874,17 @@ async function startServer() {
             },
           };
 
-          const response = await ttsAi.models.generateContent({
-            model: 'gemini-3.8-flash-lite-tts',
-            contents: [{ parts: [{ text: cleanedSpeech }] }],
-            config: ttsConfig as never,
-          });
+          const response = await Promise.race([
+            ttsAi.models.generateContent({
+              model: 'gemini-3.8-flash-lite-tts',
+              contents: [{ parts: [{ text: cleanedSpeech }] }],
+              config: ttsConfig as never,
+            }),
+            new Promise<never>((_, reject) => {
+              const t = setTimeout(() => reject(new Error('Gemini TTS timeout (6500ms)')), 6500);
+              if (typeof t.unref === 'function') t.unref();
+            }),
+          ]);
 
           const parts = response.candidates?.[0]?.content?.parts || [];
           const audioPart = parts.find((p) => p?.inlineData?.data);
@@ -1923,6 +1929,7 @@ async function startServer() {
         try {
           const oaRes = await fetch('https://api.openai.com/v1/audio/speech', {
             method: 'POST',
+            signal: AbortSignal.timeout(6500),
             headers: {
               Authorization: `Bearer ${openAiKey}`,
               'Content-Type': 'application/json',

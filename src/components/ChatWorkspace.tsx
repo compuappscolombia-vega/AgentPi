@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Compass,
   Copy,
+  Crown,
   Download,
   Eye,
   FileArchive,
@@ -131,6 +132,7 @@ interface ChatWorkspaceProps {
   groupChatEnabled?: boolean;
   onToggleGroupChat?: (enabled: boolean) => void;
   onContinueGroupRound?: () => void;
+  onEscalateToBoardroom?: (focusMessage?: ChatMessage) => void;
 }
 
 const SENTIMENT_STYLES: Record<
@@ -250,6 +252,7 @@ export function ChatWorkspace({
   groupChatEnabled = false,
   onToggleGroupChat,
   onContinueGroupRound,
+  onEscalateToBoardroom,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -736,6 +739,18 @@ export function ChatWorkspace({
                   </div>
                 )}
 
+                {onEscalateToBoardroom && messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onEscalateToBoardroom()}
+                    title="Escalar esta conversación a Mesa Redonda para que el Director General convoque al equipo e inicie la ejecución"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/60 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <Crown className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>Escalar a Mesa Redonda</span>
+                  </button>
+                )}
+
                 {isSpeaking && (
                   <button
                     type="button"
@@ -794,6 +809,18 @@ export function ChatWorkspace({
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {onEscalateToBoardroom && messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onEscalateToBoardroom()}
+                  title="Escalar esta conversación a Mesa Redonda con el Director General"
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/60 whitespace-nowrap transition-colors"
+                >
+                  <Crown className="h-3 w-3 text-amber-600 dark:text-amber-400" />
+                  <span className="hidden sm:inline">Escalar a Mesa Redonda</span>
+                  <span className="sm:hidden">Mesa Redonda</span>
+                </button>
+              )}
               {isSpeaking && (
                 <button
                   type="button"
@@ -1314,6 +1341,18 @@ export function ChatWorkspace({
                             {savedMemId === msg.id ? 'Guardado en memoria' : 'Recordar'}
                           </span>
                         </button>
+
+                        {onEscalateToBoardroom && (
+                          <button
+                            type="button"
+                            onClick={() => onEscalateToBoardroom(msg)}
+                            title="Escalar este tema a Mesa Redonda para que el Director General convoque al equipo necesario"
+                            className="inline-flex items-center gap-1 font-medium text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-200 transition-colors"
+                          >
+                            <Crown className="h-3 w-3" />
+                            <span>Escalar a Mesa Redonda</span>
+                          </button>
+                        )}
 
                         <button
                           type="button"

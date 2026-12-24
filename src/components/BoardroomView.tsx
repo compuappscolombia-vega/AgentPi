@@ -107,6 +107,13 @@ import type {
   WebSearchResultItem,
 } from '../types/pi';
 
+export interface BoardroomEscalationRequest {
+  nonce: number;
+  projectId: string;
+  directive: string;
+  sourceRoleTitle: string;
+}
+
 interface BoardroomViewProps {
   roles: AgentRole[];
   projects: BoardroomProject[];
@@ -149,6 +156,8 @@ interface BoardroomViewProps {
     onDeltaText: (accumulated: string) => void;
   }) => Promise<{ accumulated: string; modelUsed: string }>;
   onRequireAuth?: (actionLabel: string) => boolean;
+  escalationRequest?: BoardroomEscalationRequest | null;
+  onEscalationHandled?: () => void;
 }
 
 const PROJECT_STATUS_META: Record<
@@ -350,6 +359,8 @@ export function BoardroomView({
   onUpdateConfig,
   onRunRoleTurn,
   onRequireAuth,
+  escalationRequest = null,
+  onEscalationHandled,
 }: BoardroomViewProps) {
   const effectiveProjects = useMemo(
     () => (projects.length > 0 ? projects : [createStarterProject(roles)]),
@@ -427,6 +438,7 @@ export function BoardroomView({
   const abortRef = useRef<AbortController | null>(null);
   const chatFeedEndRef = useRef<HTMLDivElement | null>(null);
   const lastVoiceDraftIdRef = useRef<number | null>(null);
+  const lastHandledEscalationNonceRef = useRef<number | null>(null);
 
   const isBoardVoicePreview =
     isListening &&
@@ -761,7 +773,10 @@ export function BoardroomView({
     }));
   };
 
-  const buildBoardroomContextHeader = (proj: BoardroomProject) => {
+  const buildBoardroomContextHeader = (
+    proj: BoardroomProject,
+    participantTitlesOverride?: string[],
+  ) => {
     const taskLines =
       proj.tasks.length > 0
         ? proj.tasks
@@ -772,12 +787,17 @@ export function BoardroomView({
             .join('\n')
         : 'Aún no hay tareas registradas en este proyecto.';
 
+    const participantsLabel =
+      participantTitlesOverride && participantTitlesOverride.length > 0
+        ? participantTitlesOverride.join(', ')
+        : participantRoles.map((r) => r.title).join(', ') || 'Equipo PiAgent';
+
     return [
       `[CONTEXTO MESA REDONDA - SALA DE JUNTAS]`,
       `Proyecto: ${proj.name}`,
       `Estado del proyecto: ${PROJECT_STATUS_META[proj.status].label}`,
       `Objetivo / Resumen: ${proj.objective}`,
-      `Participantes activos: ${participantRoles.map((r) => r.title).join(', ') || 'Equipo PiAgent'}`,
+      `Participantes activos: ${participantsLabel}`,
       `Nota de formato: Cuando entregues código fuente, scripts, configuraciones o actualices un proyecto .zip, usa bloques Markdown con lenguaje explícito indicando SIEMPRE la ruta relativa exacta antes del bloque (\`**Archivo:** \\\`ruta/archivo.ext\\\`\`) o en la primera línea (\`// filepath: ruta/archivo.ext\`) para empaquetado automático en .zip. Si solicitan documentación PDF, estructura con encabezados claros, listas y tablas.`,
       `Tablero de tareas y entregas:\n${taskLines}`,
     ].join('\n');
@@ -788,12 +808,13 @@ export function BoardroomView({
     history: BoardroomMessage[],
     speakerRole: AgentRole,
     extraUserDirective?: string,
+    participantTitlesOverride?: string[],
   ): Array<{
     role: 'user' | 'assistant';
     content: string;
     attachments?: ChatAttachment[];
   }> => {
-    const contextHeader = buildBoardroomContextHeader(proj);
+    const contextHeader = buildBoardroomContextHeader(proj, participantTitlesOverride);
     const recent = history.slice(-18);
     const payload: Array<{
       role: 'user' | 'assistant';
@@ -862,12 +883,22 @@ export function BoardroomView({
     speakers: AgentRole[],
     initialMessages: BoardroomMessage[],
     directiveForSpeakers?: string,
+    projectOverride?: BoardroomProject,
   ) => {
+    const targetProject = projectOverride || activeProject;
     const controller = new AbortController();
     abortRef.current = controller;
     setBoardError(null);
     let workingHistory = [...initialMessages];
-    const teamTitles = participantRoles.map((r) => r.title);
+    const teamTitles = projectOverride
+      ? Array.from(
+          new Set(
+            projectOverride.participantRoleIds
+              .map((id) => roleTitleById(id))
+              .concat(speakers.map((s) => s.title)),
+          ),
+        )
+      : participantRoles.map((r) => r.title);
 
     try {
       for (const speaker of speakers) {
@@ -877,10 +908,11 @@ export function BoardroomView({
         setStreamingText('');
 
         const payload = buildRoleMessagesForBoardroom(
-          activeProject,
+          targetProject,
           workingHistory,
           speaker,
           directiveForSpeakers,
+          teamTitles,
         );
 
         const res = await onRunRoleTurn({
@@ -905,7 +937,7 @@ export function BoardroomView({
 
         workingHistory = [...workingHistory, newMsg];
         const snapshotMessages = [...workingHistory];
-        mutateProject(activeProject.id, (p) => ({
+        mutateProject(targetProject.id, (p) => ({
           ...p,
           messages: snapshotMessages,
         }));
@@ -925,6 +957,28 @@ export function BoardroomView({
       abortRef.current = null;
     }
   };
+
+  useEffect(() => {
+    if (!escalationRequest) return;
+    if (lastHandledEscalationNonceRef.current === escalationRequest.nonce) return;
+    const targetProj = effectiveProjects.find((p) => p.id === escalationRequest.projectId);
+    if (!targetProj) return;
+    if (runningRoleId) return;
+
+    lastHandledEscalationNonceRef.current = escalationRequest.nonce;
+    setSelectedProjectId(targetProj.id);
+    if (!hasDirectorRole) {
+      onAddRole({ ...DIRECTOR_GENERAL_ROLE, updatedAt: Date.now() });
+    }
+    onEscalationHandled?.();
+    void executeRoleSequence(
+      [directorRoleObj],
+      targetProj.messages,
+      escalationRequest.directive,
+      targetProj,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [escalationRequest, effectiveProjects, runningRoleId, hasDirectorRole, directorRoleObj]);
 
   const handleSendToBoardroom = async (e: React.FormEvent) => {
     e.preventDefault();

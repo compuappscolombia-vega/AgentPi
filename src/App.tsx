@@ -12,7 +12,7 @@ import { persistMonotonicSystemVersion } from './lib/versionGuard';
 import { mergeImportedBoardroomProjects } from './lib/boardroomExport';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { ControlPanel } from './components/ControlPanel';
-import { BoardroomView } from './components/BoardroomView';
+import { BoardroomView, type BoardroomEscalationRequest } from './components/BoardroomView';
 import { ManualView } from './components/ManualView';
 import { MediaStudioView } from './components/MediaStudioView';
 import { MemoryView } from './components/MemoryView';
@@ -27,7 +27,7 @@ import { WebAgentModal } from './components/WebAgentModal';
 import { ConcurrentSessionBlockedModal } from './components/ConcurrentSessionBlockedModal';
 import { PushToastStack } from './components/PushNotificationCenter';
 import { emitPushNotification } from './lib/pushNotifications';
-import { DEFAULT_CONFIG, DEFAULT_ROLES } from './data/presetRoles';
+import { DEFAULT_CONFIG, DEFAULT_ROLES, DIRECTOR_GENERAL_ROLE } from './data/presetRoles';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
 import {
   auth,
@@ -140,6 +140,7 @@ import type {
   AppThemeId,
   AutoLearnMessageType,
   AutoLearnMode,
+  BoardroomMessage,
   BoardroomProject,
   ChatAttachment,
   ChatMessage,
@@ -463,6 +464,8 @@ export default function App() {
   const autoResearchCacheRef = useRef<Map<string, number>>(new Map());
   const [mediaGallery, setMediaGallery] = useState<GeneratedMediaItem[]>([]);
   const [boardroomProjects, setBoardroomProjects] = useState<BoardroomProject[]>([]);
+  const [pendingBoardroomEscalation, setPendingBoardroomEscalation] =
+    useState<BoardroomEscalationRequest | null>(null);
   const [webAgentModalOpen, setWebAgentModalOpen] = useState(false);
   const [webSteps, setWebSteps] = useState<WebAgentLogStep[]>([]);
   const [studioChatAttachment, setStudioChatAttachment] = useState<{
@@ -3757,6 +3760,120 @@ export default function App() {
     }, 20);
   }, [handleSendMessage, isStreaming, requireAuthForAction]);
 
+  const handleEscalateToBoardroom = useCallback(
+    (focusMessage?: ChatMessage) => {
+      if (!activeSession) return;
+      if (!requireAuthForAction('escalar esta conversación a la Mesa Redonda')) return;
+
+      const now = Date.now();
+      const sourceRoleTitle = focusMessage?.roleTitle || activeRole.title || 'Rol activo';
+      const hasDirector = roles.some((r) => r.id === DIRECTOR_GENERAL_ROLE.id);
+      const allAvailableRoles = hasDirector
+        ? roles
+        : [{ ...DIRECTOR_GENERAL_ROLE, updatedAt: now }, ...roles];
+
+      if (!hasDirector) {
+        setRoles(allAvailableRoles);
+      }
+
+      const sessionRoleIds = activeSession.roleIds?.length
+        ? activeSession.roleIds
+        : [activeSession.roleId];
+      const participantRoleIds = Array.from(
+        new Set([DIRECTOR_GENERAL_ROLE.id, activeRole.id, ...sessionRoleIds].filter(Boolean)),
+      );
+
+      const recentSourceMessages = activeSession.messages.slice(-14);
+      const includedMessages =
+        focusMessage && !recentSourceMessages.some((m) => m.id === focusMessage.id)
+          ? [...recentSourceMessages.slice(-13), focusMessage]
+          : recentSourceMessages;
+
+      const convertedMessages: BoardroomMessage[] = includedMessages.map((msg) => ({
+        id: `bmsg_esc_${msg.id}_${Math.random().toString(36).slice(2, 5)}`,
+        senderType: msg.role === 'user' ? 'user' : 'role',
+        senderId: msg.role === 'user' ? 'user' : msg.roleId || activeRole.id,
+        senderName:
+          msg.role === 'user' ? 'Usuario / Socio Directivo' : msg.roleTitle || activeRole.title,
+        content: msg.content,
+        modelUsed: msg.modelUsed,
+        timestamp: msg.timestamp || now,
+        ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
+      }));
+
+      const rawTopic =
+        (activeSession.title && !/^nueva conversaci[oó]n/i.test(activeSession.title.trim())
+          ? activeSession.title.trim()
+          : '') ||
+        (focusMessage?.content || includedMessages[includedMessages.length - 1]?.content || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 72) ||
+        `Escalación desde ${sourceRoleTitle}`;
+
+      const projectId = `proj_esc_${now}_${Math.random().toString(36).slice(2, 5)}`;
+      const focusSnippet = focusMessage?.content
+        ? focusMessage.content.replace(/\s+/g, ' ').trim().slice(0, 500)
+        : '';
+
+      const newProject: BoardroomProject = {
+        id: projectId,
+        name: `Escalación: ${rawTopic}`,
+        objective: `Proceso escalado desde el chat con ${sourceRoleTitle}. El Director General asume la solicitud, convoca al equipo necesario e inicia la ejecución.`,
+        status: 'active',
+        participantRoleIds,
+        directorEnabled: true,
+        tasks: [],
+        messages: [
+          ...convertedMessages,
+          {
+            id: `bmsg_esc_notice_${now}`,
+            senderType: 'user',
+            senderId: 'user',
+            senderName: 'Usuario / Socio Directivo',
+            content: focusSnippet
+              ? `Escalo esta conversación (trabajada con ${sourceRoleTitle}) a Mesa Redonda, enfocándonos en: "${focusSnippet}${focusMessage && focusMessage.content.length > 500 ? '...' : ''}". Director General, asume la solicitud y convoca al equipo de trabajo necesario para iniciar la ejecución.`
+              : `Escalo esta conversación (trabajada con ${sourceRoleTitle}) a Mesa Redonda. Director General, asume la solicitud y convoca al equipo de trabajo necesario para iniciar la ejecución.`,
+            timestamp: now,
+          },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const availableRoleNames = allAvailableRoles
+        .filter((r) => r.id !== DIRECTOR_GENERAL_ROLE.id)
+        .map((r) => r.title)
+        .join(', ');
+
+      const directive = [
+        `[ESCALACIÓN DESDE CHAT INDIVIDUAL A MESA REDONDA]`,
+        `El usuario ha escalado una conversación activa trabajada previamente con el rol "${sourceRoleTitle}".`,
+        `Como Director General, ASUME inmediatamente esta solicitud:`,
+        `1. Resume brevemente el objetivo y el estado actual según el historial escalado.`,
+        `2. Convoca explícitamente al equipo de trabajo necesario seleccionando roles del catálogo disponible (${availableRoleNames || 'ninguno adicional'}) y sugiere si conviene sumar algún especialista nuevo.`,
+        `3. Asigna tareas concretas, entregables iniciales, prioridades y orden de ejecución para arrancar el trabajo de inmediato.`,
+        `4. Indica el primer paso táctico listo para ejecutar ahora mismo.`,
+      ].join('\n');
+
+      setBoardroomProjects((prev) => [newProject, ...prev]);
+      setPendingBoardroomEscalation({
+        nonce: now,
+        projectId,
+        directive,
+        sourceRoleTitle,
+      });
+      setActiveView('boardroom');
+      emitPushNotification({
+        kind: 'system',
+        title: 'Chat escalado a Mesa Redonda',
+        body: `El Director General asumió "${rawTopic}" desde ${sourceRoleTitle} y está convocando al equipo.`,
+        targetView: 'boardroom',
+      });
+    },
+    [activeRole.id, activeRole.title, activeSession, requireAuthForAction, roles],
+  );
+
   const handleExportActiveMarkdown = useCallback(() => {
     if (!activeSession) return;
     downloadConversationMarkdown(activeSession, roles, activeRole);
@@ -4072,6 +4189,7 @@ export default function App() {
                     groupChatEnabled={Boolean(activeSession.groupChatEnabled)}
                     onToggleGroupChat={toggleSessionGroupChat}
                     onContinueGroupRound={handleContinueGroupRound}
+                    onEscalateToBoardroom={handleEscalateToBoardroom}
                   />
                 </div>
               </div>
@@ -4186,6 +4304,8 @@ export default function App() {
               onOpenMediaStudio={() => setActiveView('media')}
               onUpdateConfig={updateConfig}
               onRequireAuth={requireAuthForAction}
+              escalationRequest={pendingBoardroomEscalation}
+              onEscalationHandled={() => setPendingBoardroomEscalation(null)}
               onRunRoleTurn={(params) =>
                 runModelTurnStream({
                   sessionId: 'boardroom_virtual',
