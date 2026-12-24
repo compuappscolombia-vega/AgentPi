@@ -1,4 +1,4 @@
-export const MIN_SYSTEM_VERSION = '3.2.6';
+export const MIN_SYSTEM_VERSION = '3.2.7';
 export const SYSTEM_VERSION_STORAGE_KEY = 'pi_31416_system_version_v1';
 
 export interface SemverTuple {

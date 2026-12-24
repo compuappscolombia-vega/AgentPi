@@ -29,6 +29,7 @@ import {
   Sparkles,
   Square,
   Sticker,
+  Terminal,
   Trash2,
   Upload,
   UserPlus,
@@ -84,6 +85,18 @@ import {
   extractProjectDeliverablesFromMarkdown,
 } from '../lib/zipProjectEngine';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
+import {
+  BoardroomCliModal,
+  type BoardroomCliLaunchRequest,
+} from './BoardroomCliModal';
+import {
+  applyBoardroomCliFiles,
+  downloadBoardroomCliWorkspaceZip,
+  extractAssignedRoleFromDirectorReply,
+  prepareBoardroomCliWorkspace,
+} from '../lib/boardroomCliClient';
+import { emitPushNotification } from '../lib/pushNotifications';
+import { formatZipBytes } from '../lib/projectZipClient';
 import { CodeBlockCard } from './CodeBlockCard';
 import {
   ComposerActionsSelector,
@@ -431,6 +444,16 @@ export function BoardroomView({
   const [atCursorPos, setAtCursorPos] = useState<number>(0);
   const [atSelectedIndex, setAtSelectedIndex] = useState<number>(0);
   const [atDismissedKey, setAtDismissedKey] = useState<string | null>(null);
+  const [cliModalOpen, setCliModalOpen] = useState(false);
+  const [cliRunningStatus, setCliRunningStatus] = useState<string | null>(null);
+  const [latestCliWorkspace, setLatestCliWorkspace] = useState<{
+    workspaceId: string;
+    projectName: string;
+    assignedRoleTitle: string;
+    appliedCount: number;
+    totalFiles: number;
+    issuesCount: number;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1491,6 +1514,300 @@ export function BoardroomView({
     );
   };
 
+  const handleRunPiAgentCliFlow = async (req: BoardroomCliLaunchRequest) => {
+    if (runningRoleId || cliRunningStatus) return;
+    if (
+      onRequireAuth &&
+      !onRequireAuth('ejecutar PiAgentCLI desde la Mesa Redonda')
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBoardError(null);
+
+    if (!hasDirectorRole || !activeProject.directorEnabled) {
+      handleActivateDirectorSuperRole();
+    }
+
+    const targetProject = activeProject;
+    let workingHistory = [...targetProject.messages];
+    const pushMsg = (msg: BoardroomMessage) => {
+      workingHistory = [...workingHistory, msg];
+      const snap = [...workingHistory];
+      mutateProject(targetProject.id, (p) => ({
+        ...p,
+        directorEnabled: true,
+        participantRoleIds: p.participantRoleIds.includes(DIRECTOR_GENERAL_ROLE.id)
+          ? p.participantRoleIds
+          : [DIRECTOR_GENERAL_ROLE.id, ...p.participantRoleIds],
+        messages: snap,
+      }));
+    };
+
+    try {
+      setCliRunningStatus('Preparando y analizando espacio de trabajo con PiAgentCLI...');
+      setRunningRoleId(DIRECTOR_GENERAL_ROLE.id);
+      setRunningLabel('PiAgentCLI escaneando proyecto y archivos...');
+
+      const prepared = await prepareBoardroomCliWorkspace({
+        projectName: req.projectName,
+        existingWorkspaceId: req.existingWorkspaceId,
+        objective: req.objective,
+        mode: req.mode,
+        uploadedZipBase64: req.uploadedZipBase64,
+        uploadedZipName: req.uploadedZipName,
+        uploadedFiles: req.uploadedFiles,
+      });
+
+      const stackLabel =
+        prepared.stackTags.length > 0
+          ? prepared.stackTags.join(', ')
+          : 'Proyecto general / por definir';
+
+      const initLines = [
+        `### Solicitud de ejecución con **PiAgentCLI v${prepared.cliVersion}**`,
+        `- **Proyecto:** ${prepared.projectName} (\`${prepared.workspaceId}\`)`,
+        `- **Modo:** ${prepared.mode === 'update' ? 'Leer y actualizar proyecto existente' : 'Implementar desde 0'}`,
+        `- **Archivos en workspace:** ${prepared.fileCount} (${formatZipBytes(prepared.rawBytes)} · Stack detectado: ${stackLabel})`,
+        req.uploadedFileLabels.length > 0
+          ? `- **Adjuntos ingresados:** ${req.uploadedFileLabels.join(', ')}`
+          : '',
+        `- **Objetivo:** ${req.objective}`,
+      ].filter(Boolean);
+
+      pushMsg({
+        id: `bmsg_cli_init_${Date.now()}`,
+        senderType: 'user',
+        senderId: 'user-cli',
+        senderName: 'Usuario / PiAgentCLI',
+        content: initLines.join('\n'),
+        timestamp: Date.now(),
+      });
+
+      // Step 1: Director General PiAgent analyzes PiAgentCLI scan and assigns the implementing role
+      setCliRunningStatus('Director General evaluando con PiAgentCLI y asignando rol...');
+      setRunningRoleId(directorRoleObj.id);
+      setRunningLabel(`${directorRoleObj.title} invocando PiAgentCLI y asignando rol...`);
+      setStreamingText('');
+
+      const nonDirectorCatalog = roles.filter((r) => r.id !== DIRECTOR_GENERAL_ROLE.id);
+      const preferredRoleObj = req.preferredRoleId
+        ? nonDirectorCatalog.find((r) => r.id === req.preferredRoleId) || null
+        : null;
+
+      const availableTitlesList = nonDirectorCatalog.map((r) => r.title).join(', ');
+      const fileTreePreview =
+        prepared.fileTree.length > 0
+          ? prepared.fileTree.slice(0, 60).join('\n')
+          : '(espacio vacío — crear proyecto desde 0)';
+
+      const directorDirective = [
+        `[ORDEN EJECUTIVA — LLAMADO A PiAgentCLI v${prepared.cliVersion}]`,
+        `El usuario solicita ejecutar el proyecto "${prepared.projectName}" (workspace: \`${prepared.workspaceId}\`, modo: ${prepared.mode}) usando PiAgentCLI.`,
+        `Stack detectado: ${stackLabel}. Archivos actuales: ${prepared.fileCount}.`,
+        `Árbol actual:\n\`\`\`text\n${fileTreePreview}\n\`\`\``,
+        `Objetivo del usuario:\n${req.objective}`,
+        preferredRoleObj
+          ? `Rol sugerido por el usuario: ${preferredRoleObj.title}.`
+          : `Catálogo de roles disponibles: ${availableTitlesList || 'ninguno adicional'}.`,
+        '',
+        'Instrucciones obligatorias para ti como Director General PiAgent:',
+        '1. Confirma el llamado a **PiAgentCLI** y resume brevemente el diagnóstico del proyecto/archivos.',
+        '2. **Asigna exactamente UN rol encargado de implementar** colocando en una línea propia el formato exacto: `ROL_ASIGNADO: <Nombre exacto del rol>`.',
+        '3. Define la arquitectura, archivos a crear/actualizar y criterios de validación para que el rol encargado implemente de inmediato.',
+      ].join('\n');
+
+      const directorTurn = await onRunRoleTurn({
+        role: directorRoleObj,
+        messagesPayload: buildRoleMessagesForBoardroom(
+          targetProject,
+          workingHistory,
+          directorRoleObj,
+          directorDirective,
+        ),
+        memoriesPayload: memories.slice(0, 6),
+        groupParticipants: nonDirectorCatalog.slice(0, 6).map((r) => r.title),
+        signal: controller.signal,
+        onDeltaText: (acc) => setStreamingText(acc),
+      });
+
+      const assignedRole =
+        preferredRoleObj ||
+        extractAssignedRoleFromDirectorReply(
+          directorTurn.accumulated,
+          roles,
+          DIRECTOR_GENERAL_ROLE.id,
+          participantRoles.find((r) => r.id !== DIRECTOR_GENERAL_ROLE.id) || nonDirectorCatalog[0] || null,
+        ) ||
+        directorRoleObj;
+
+      pushMsg({
+        id: `bmsg_cli_dir_${Date.now()}`,
+        senderType: 'director',
+        senderId: directorRoleObj.id,
+        senderName: directorRoleObj.title,
+        content: directorTurn.accumulated,
+        modelUsed: directorTurn.modelUsed,
+        timestamp: Date.now(),
+      });
+
+      // Ensure assigned role is a participant and create a tracked task
+      const taskId = `task_cli_${Date.now()}`;
+      const cliTask: BoardroomTask = {
+        id: taskId,
+        title: `[PiAgentCLI] ${prepared.mode === 'update' ? 'Actualizar' : 'Implementar'} ${prepared.projectName}`,
+        description: req.objective.slice(0, 300),
+        assignedRoleId: assignedRole.id,
+        status: 'in_progress',
+        updatedAt: Date.now(),
+      };
+
+      mutateProject(targetProject.id, (p) => ({
+        ...p,
+        status: 'active',
+        directorEnabled: true,
+        participantRoleIds: Array.from(
+          new Set([DIRECTOR_GENERAL_ROLE.id, assignedRole.id, ...p.participantRoleIds]),
+        ),
+        tasks: [cliTask, ...p.tasks],
+      }));
+
+      // Step 2: Assigned specialist executes implementation with full workspace context
+      setCliRunningStatus(`${assignedRole.title} implementando proyecto para PiAgentCLI...`);
+      setRunningRoleId(assignedRole.id);
+      setRunningLabel(`${assignedRole.title} implementando archivos del proyecto...`);
+      setStreamingText('');
+
+      const implDirective = [
+        `[EJECUCIÓN DE IMPLEMENTACIÓN ASIGNADA POR DIRECTOR GENERAL · PiAgentCLI]`,
+        `Has sido asignado como rol responsable: **${assignedRole.title}**.`,
+        `Proyecto: "${prepared.projectName}" (workspace: \`${prepared.workspaceId}\`, modo: ${prepared.mode === 'update' ? 'LEER Y ACTUALIZAR' : 'DESDE 0'}).`,
+        `Objetivo:\n${req.objective}`,
+        '',
+        `Árbol de archivos del workspace actual:\n\`\`\`text\n${fileTreePreview}\n\`\`\``,
+        prepared.sourceExcerpts
+          ? `\nCódigo fuente existente leído por PiAgentCLI:\n${prepared.sourceExcerpts}`
+          : '',
+        '',
+        'REGLA CRÍTICA DE EMPAQUETADO AUTOMÁTICO:',
+        '- Entrega TODOS los archivos nuevos o actualizados como bloques de código Markdown completos (sin placeholders ni "// ... resto igual").',
+        '- Antes de cada bloque indica la ruta exacta así: `**Archivo:** \\`ruta/relativa/archivo.ext\\``.',
+        '- PiAgentCLI escribirá automáticamente cada bloque en el workspace, validará sintaxis y habilitará la descarga en `.zip`.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const implTurn = await onRunRoleTurn({
+        role: assignedRole,
+        messagesPayload: buildRoleMessagesForBoardroom(
+          targetProject,
+          workingHistory,
+          assignedRole,
+          implDirective,
+        ),
+        memoriesPayload: memories.slice(0, 6),
+        groupParticipants: [directorRoleObj.title],
+        signal: controller.signal,
+        onDeltaText: (acc) => setStreamingText(acc),
+      });
+
+      pushMsg({
+        id: `bmsg_cli_impl_${Date.now()}`,
+        senderType: assignedRole.id === DIRECTOR_GENERAL_ROLE.id ? 'director' : 'role',
+        senderId: assignedRole.id,
+        senderName: assignedRole.title,
+        content: implTurn.accumulated,
+        modelUsed: implTurn.modelUsed,
+        timestamp: Date.now(),
+      });
+
+      // Step 3: Extract generated files & apply to real workspace via PiAgentCLI bridge
+      setCliRunningStatus('PiAgentCLI aplicando archivos y validando sintaxis...');
+      setRunningLabel('PiAgentCLI guardando y validando archivos...');
+      const extractedFiles = extractProjectDeliverablesFromMarkdown(implTurn.accumulated);
+
+      const applied = await applyBoardroomCliFiles({
+        workspaceId: prepared.workspaceId,
+        projectName: prepared.projectName,
+        objective: req.objective,
+        assignedRoleTitle: assignedRole.title,
+        mode: prepared.mode,
+        files: extractedFiles.map((f) => ({ path: f.path, content: f.content })),
+      });
+
+      const issuesCount = applied.validation.issues.length;
+      setLatestCliWorkspace({
+        workspaceId: applied.workspaceId,
+        projectName: applied.projectName,
+        assignedRoleTitle: applied.assignedRoleTitle,
+        appliedCount: applied.appliedCount,
+        totalFiles: applied.totalFiles,
+        issuesCount,
+      });
+
+      const summaryLines = [
+        `### Resultado de automatización · **PiAgentCLI**`,
+        `- **Workspace:** \`${applied.workspaceId}\``,
+        `- **Rol ejecutor asignado:** ${applied.assignedRoleTitle}`,
+        `- **Archivos escritos / actualizados:** ${applied.appliedCount} (${applied.totalFiles} en total en el proyecto)`,
+        applied.appliedPaths.length > 0
+          ? `- **Rutas aplicadas:** ${applied.appliedPaths.slice(0, 12).map((p) => `\`${p}\``).join(', ')}${applied.appliedPaths.length > 12 ? ` (+${applied.appliedPaths.length - 12} más)` : ''}`
+          : `- *No se detectaron bloques de archivo con ruta explícita; revisa el plan generado arriba.*`,
+        issuesCount === 0
+          ? `- **Validación automática:** Sintaxis JS/JSON correcta (${applied.validation.checkedFiles} archivos verificados).`
+          : `- **Validación automática:** ${issuesCount} observación(es) detectada(s) (ej. \`${applied.validation.issues[0].file}\`: ${applied.validation.issues[0].message}).`,
+        `- **Receta CLI generada:** \`piagent-cli-task.json\` lista para automatización local. Pulsa **Descargar ZIP CLI** en la barra superior de la sala.`,
+      ];
+
+      pushMsg({
+        id: `bmsg_cli_done_${Date.now()}`,
+        senderType: 'director',
+        senderId: DIRECTOR_GENERAL_ROLE.id,
+        senderName: 'PiAgentCLI · Director General',
+        content: summaryLines.join('\n'),
+        timestamp: Date.now(),
+      });
+
+      mutateProject(targetProject.id, (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                status: 'delivered',
+                reviewedByDirector: issuesCount === 0,
+                deliverable: `${applied.appliedCount} archivo(s) aplicados · ${applied.totalFiles} total`,
+                updatedAt: Date.now(),
+              }
+            : t,
+        ),
+      }));
+
+      emitPushNotification({
+        kind: 'system',
+        title: 'PiAgentCLI completó la ejecución',
+        body: `${applied.projectName}: ${applied.appliedCount} archivos aplicados por ${applied.assignedRoleTitle}.`,
+        targetView: 'boardroom',
+      });
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setBoardError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo completar la ejecución automatizada con PiAgentCLI.',
+        );
+      }
+    } finally {
+      setCliRunningStatus(null);
+      setRunningRoleId(null);
+      setStreamingText('');
+      setRunningLabel('');
+      abortRef.current = null;
+    }
+  };
+
   const deliveredCount = activeProject.tasks.filter(
     (t) => t.status === 'delivered',
   ).length;
@@ -1528,6 +1845,29 @@ export function BoardroomView({
                   ? 'Director General PiAgent activo'
                   : 'Crear Super Rol: Director General PiAgent'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  onRequireAuth &&
+                  !onRequireAuth('ejecutar PiAgentCLI desde Mesa Redonda')
+                ) {
+                  return;
+                }
+                setCliModalOpen(true);
+              }}
+              disabled={Boolean(runningRoleId || cliRunningStatus)}
+              title="El Director General convoca a PiAgentCLI para crear o actualizar proyectos (desde 0, ZIP completo o archivos de cualquier formato)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-cyan-600 dark:border-cyan-400/50 dark:hover:bg-cyan-500 whitespace-nowrap shrink-0 transition-colors"
+            >
+              {cliRunningStatus ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Terminal className="h-3.5 w-3.5 text-cyan-300 dark:text-white" />
+              )}
+              <span>Ejecutar con PiAgentCLI</span>
             </button>
 
             <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900 max-w-full">
@@ -2043,16 +2383,65 @@ export function BoardroomView({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={Boolean(runningRoleId)}
-                  onClick={() => void handleDirectorSupervisionAudit()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50/80 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                  <span>Supervisar y entregar (Director General)</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {latestCliWorkspace && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void downloadBoardroomCliWorkspaceZip(
+                          latestCliWorkspace.workspaceId,
+                        ).catch((err) =>
+                          setBoardError(
+                            err instanceof Error
+                              ? err.message
+                              : 'No se pudo descargar el ZIP del proyecto CLI.',
+                          ),
+                        )
+                      }
+                      title={`Descargar ${latestCliWorkspace.projectName} (${latestCliWorkspace.totalFiles} archivos)`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/60 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-600/50 dark:bg-emerald-950/40 dark:text-emerald-200"
+                    >
+                      <FileArchive className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Descargar ZIP CLI ({latestCliWorkspace.totalFiles})</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={Boolean(runningRoleId || cliRunningStatus)}
+                    onClick={() => {
+                      if (
+                        onRequireAuth &&
+                        !onRequireAuth('ejecutar PiAgentCLI desde Mesa Redonda')
+                      ) {
+                        return;
+                      }
+                      setCliModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-50 px-3 py-1.5 text-xs font-semibold text-cyan-900 hover:bg-cyan-100 disabled:opacity-50 dark:border-cyan-500/40 dark:bg-cyan-950/40 dark:text-cyan-200"
+                  >
+                    <Terminal className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
+                    <span>PiAgentCLI</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={Boolean(runningRoleId)}
+                    onClick={() => void handleDirectorSupervisionAudit()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50/80 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>Supervisar y entregar (Director General)</span>
+                  </button>
+                </div>
               </div>
+
+              {cliRunningStatus && (
+                <div className="mt-2 flex items-center gap-2 rounded-lg border border-cyan-300 bg-cyan-50 px-3 py-2 text-xs font-medium text-cyan-900 dark:border-cyan-700/60 dark:bg-cyan-950/40 dark:text-cyan-200">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-cyan-600 dark:text-cyan-400" />
+                  <span>{cliRunningStatus}</span>
+                </div>
+              )}
 
               {/* Roundtable Feed */}
               <div className="flex-1 overflow-y-auto py-4 space-y-3.5 max-h-[520px] pr-1">
@@ -3110,6 +3499,17 @@ export function BoardroomView({
           onClose={() => setPreviewAttachment(null)}
         />
       )}
+
+      <BoardroomCliModal
+        open={cliModalOpen}
+        initialProjectName={activeProject.name}
+        initialObjective={activeProject.objective}
+        roles={roles}
+        directorId={DIRECTOR_GENERAL_ROLE.id}
+        isBusy={Boolean(runningRoleId || cliRunningStatus)}
+        onClose={() => setCliModalOpen(false)}
+        onLaunch={handleRunPiAgentCliFlow}
+      />
     </div>
   );
 }

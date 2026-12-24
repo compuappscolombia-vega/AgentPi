@@ -39,6 +39,7 @@ const EXCLUDED_DIR_NAMES = new Set([
 // Paths relative to workspace root (POSIX separators) excluded from optimized export
 const EXCLUDED_RELATIVE_PREFIXES = [
   'assets/render_output',
+  'cli-projects',
   '.piagent-vault',
   '.piagent-data',
 ];

@@ -51,7 +51,7 @@ function readPackageJsonSafe() {
   throw new Error('package.json esta vacio o dañado y no existe electron/package.backup.json.');
 }
 
-const MIN_BASELINE = { major: 3, minor: 2, patch: 6 };
+const MIN_BASELINE = { major: 3, minor: 2, patch: 7 };
 const BUILDS_PER_VERSION_BUMP = 3;
 
 function parseSemver(raw) {
@@ -62,7 +62,7 @@ function parseSemver(raw) {
     minor: Number(match[2]),
     patch: Number(match[3]),
   };
-  // Strict monotonic floor: never drop below 3.2.6
+  // Strict monotonic floor: never drop below 3.2.7
   if (compareSemver(parsed, MIN_BASELINE) < 0) {
     return { ...MIN_BASELINE };
   }

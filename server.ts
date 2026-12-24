@@ -38,6 +38,7 @@ import {
 } from './server/sessionTunnel.ts';
 import { registerAssetBridgeRoutes } from './server/assetBridge.ts';
 import { registerProjectZipExportRoutes } from './server/projectZipExport.ts';
+import { registerBoardroomCliRoutes } from './server/boardroomCliBridge.ts';
 import {
   activateLocalModel,
   readGgufHeaderSummary,
@@ -711,6 +712,7 @@ async function startServer() {
   registerSessionTunnelRoutes(app, requireAuthScope);
   registerAssetBridgeRoutes(app, requireAuthScope);
   registerProjectZipExportRoutes(app, requireAuthScope);
+  registerBoardroomCliRoutes(app, requireAuthScope);
 
   app.get('/api/system/version', (_req, res) => {
     const latestState = syncPersistedVersionState(PIAGENT_VERSION);
