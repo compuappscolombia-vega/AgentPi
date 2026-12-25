@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -797,69 +797,193 @@ export async function executeCliTool(
         notify(`Ejecutando: ${cmd.slice(0, 72)}`);
 
         return await new Promise<Record<string, unknown>>((resolve) => {
-          const child = spawn(cmd, {
-            cwd: runCwd,
-            shell: true,
-            env: process.env,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          });
+          const MAX_BUFFER_BYTES = 24 * 1024;
+          const EXIT_DRAIN_MS = 200;
+          const KILL_GRACE_MS = 400;
 
-          let stdout = '';
-          let stderr = '';
-          let finished = false;
-
-          const cap = (prev: string, chunk: Buffer) => {
-            const next = prev + chunk.toString('utf8');
-            return next.length > 24000 ? next.slice(-24000) : next;
+          const createRollingByteBuffer = (maxBytes: number) => {
+            const chunks: Buffer[] = [];
+            let retainedBytes = 0;
+            let truncated = false;
+            return {
+              push(raw: Buffer | string) {
+                const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw, 'utf8');
+                if (buf.byteLength === 0) return;
+                if (buf.byteLength >= maxBytes) {
+                  chunks.length = 0;
+                  chunks.push(buf.subarray(buf.byteLength - maxBytes));
+                  retainedBytes = maxBytes;
+                  truncated = true;
+                  return;
+                }
+                chunks.push(buf);
+                retainedBytes += buf.byteLength;
+                while (retainedBytes > maxBytes && chunks.length > 0) {
+                  const overflow = retainedBytes - maxBytes;
+                  const head = chunks[0];
+                  if (head.byteLength <= overflow) {
+                    chunks.shift();
+                    retainedBytes -= head.byteLength;
+                  } else {
+                    chunks[0] = head.subarray(overflow);
+                    retainedBytes -= overflow;
+                  }
+                  truncated = true;
+                }
+              },
+              toText() {
+                if (chunks.length === 0) return '';
+                const text = Buffer.concat(chunks, retainedBytes).toString('utf8').trim();
+                return truncated ? `...[salida previa truncada]\n${text}` : text;
+              },
+            };
           };
 
-          child.stdout?.on('data', (d: Buffer) => {
-            stdout = cap(stdout, d);
-          });
-          child.stderr?.on('data', (d: Buffer) => {
-            stderr = cap(stderr, d);
-          });
-
-          const timer = setTimeout(() => {
-            if (!finished) {
-              finished = true;
-              try {
-                child.kill('SIGTERM');
-              } catch {
-                // ignore
+          const terminateChild = (proc: ReturnType<typeof spawn>, force: boolean) => {
+            const pid = proc.pid;
+            try {
+              if (!proc.killed) {
+                proc.kill(force ? 'SIGKILL' : 'SIGTERM');
               }
-              resolve({
-                ok: false,
-                timedOut: true,
-                exitCode: -1,
-                stdout: stdout.trim(),
-                stderr: `${stderr.trim()}\n[Tiempo límite excedido (${timeoutMs} ms)]`.trim(),
-              });
+            } catch {
+              // ignore already exited child
             }
-          }, timeoutMs);
+            if (force && process.platform === 'win32' && typeof pid === 'number' && pid > 0) {
+              try {
+                execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+              } catch {
+                // ignore missing taskkill
+              }
+            }
+          };
 
-          child.on('error', (err) => {
-            if (finished) return;
-            finished = true;
-            clearTimeout(timer);
+          let child: ReturnType<typeof spawn>;
+          try {
+            child = spawn(cmd, {
+              cwd: runCwd,
+              shell: true,
+              env: process.env,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              windowsHide: true,
+            });
+          } catch (err) {
             resolve({
               ok: false,
               exitCode: -1,
+              error: err instanceof Error ? err.message : String(err),
+              stdout: '',
+              stderr: '',
+            });
+            return;
+          }
+
+          const stdoutBuf = createRollingByteBuffer(MAX_BUFFER_BYTES);
+          const stderrBuf = createRollingByteBuffer(MAX_BUFFER_BYTES);
+          let finished = false;
+          let childExited = false;
+          let drainTimer: ReturnType<typeof setTimeout> | null = null;
+          let killTimer: ReturnType<typeof setTimeout> | null = null;
+
+          const clearTimers = () => {
+            clearTimeout(timer);
+            if (drainTimer) {
+              clearTimeout(drainTimer);
+              drainTimer = null;
+            }
+          };
+
+          const clearKillTimer = () => {
+            if (killTimer) {
+              clearTimeout(killTimer);
+              killTimer = null;
+            }
+          };
+
+          const finish = (payload: Record<string, unknown>) => {
+            if (finished) return;
+            finished = true;
+            clearTimers();
+            child.stdout?.removeAllListeners('data');
+            child.stderr?.removeAllListeners('data');
+            try {
+              child.stdout?.destroy();
+            } catch {
+              // ignore
+            }
+            try {
+              child.stderr?.destroy();
+            } catch {
+              // ignore
+            }
+            resolve(payload);
+          };
+
+          // Always drain both streams via events and swallow pipe errors to prevent deadlocks/crashes.
+          child.stdout?.on('error', () => {});
+          child.stderr?.on('error', () => {});
+          child.stdout?.on('data', (d: Buffer) => {
+            stdoutBuf.push(d);
+          });
+          child.stderr?.on('data', (d: Buffer) => {
+            stderrBuf.push(d);
+          });
+
+          const timer = setTimeout(() => {
+            if (finished) return;
+            terminateChild(child, false);
+            if (!childExited) {
+              killTimer = setTimeout(() => {
+                killTimer = null;
+                if (!childExited) {
+                  terminateChild(child, true);
+                }
+              }, KILL_GRACE_MS);
+              killTimer.unref?.();
+            }
+            finish({
+              ok: false,
+              timedOut: true,
+              exitCode: -1,
+              stdout: stdoutBuf.toText(),
+              stderr: `${stderrBuf.toText()}\n[Tiempo límite excedido (${timeoutMs} ms)]`.trim(),
+            });
+          }, timeoutMs);
+
+          child.on('error', (err) => {
+            childExited = true;
+            clearKillTimer();
+            finish({
+              ok: false,
+              exitCode: -1,
               error: err.message,
-              stdout: stdout.trim(),
-              stderr: stderr.trim(),
+              stdout: stdoutBuf.toText(),
+              stderr: stderrBuf.toText(),
             });
           });
 
-          child.on('close', (code) => {
+          child.on('exit', (code, signal) => {
+            childExited = true;
+            clearKillTimer();
             if (finished) return;
-            finished = true;
-            clearTimeout(timer);
-            resolve({
-              ok: code === 0,
-              exitCode: code ?? 0,
-              stdout: stdout.trim(),
-              stderr: stderr.trim(),
+            // Do not hang forever if a detached grandchild inherits stdout/stderr descriptors.
+            drainTimer = setTimeout(() => {
+              finish({
+                ok: code === 0 && !signal,
+                exitCode: code ?? -1,
+                stdout: stdoutBuf.toText(),
+                stderr: stderrBuf.toText(),
+              });
+            }, EXIT_DRAIN_MS);
+          });
+
+          child.on('close', (code, signal) => {
+            childExited = true;
+            clearKillTimer();
+            finish({
+              ok: code === 0 && !signal,
+              exitCode: code ?? -1,
+              stdout: stdoutBuf.toText(),
+              stderr: stderrBuf.toText(),
             });
           });
         });

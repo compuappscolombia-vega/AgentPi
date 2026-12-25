@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type express from 'express';
@@ -14,6 +14,12 @@ const MAX_SINGLE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_CONTEXT_CHARS = 38_000;
 const MAX_SINGLE_EXCERPT_CHARS = 6_500;
 const MAX_APPLY_FILES = 180;
+const MAX_SYNTAX_CHECK_FILES = 80;
+const SYNTAX_CHECK_CONCURRENCY = 4;
+const SYNTAX_CHECK_TIMEOUT_MS = 4_000;
+const SYNTAX_CHECK_STREAM_CAP_BYTES = 16_384;
+const PROCESS_EXIT_DRAIN_MS = 180;
+const PROCESS_KILL_GRACE_MS = 350;
 
 const IGNORED_SCAN_DIRS = new Set([
   'node_modules',
@@ -415,35 +421,267 @@ function listExistingWorkspaces(): CliWorkspaceMeta[] {
   return items.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 25);
 }
 
-function runSafeSyntaxValidation(workspaceDir: string): {
+interface AsyncRollingBuffer {
+  push: (chunk: Buffer | string) => void;
+  toString: () => string;
+  readonly totalBytes: number;
+  readonly truncated: boolean;
+}
+
+/**
+ * Bounded event-driven byte buffer that drains stdout/stderr continuously without
+ * blocking the event loop, overflowing OS pipes, or corrupting multi-byte UTF-8.
+ */
+function createAsyncRollingBuffer(maxBytes: number): AsyncRollingBuffer {
+  const chunks: Buffer[] = [];
+  let retainedBytes = 0;
+  let totalBytes = 0;
+  let truncated = false;
+
+  const push = (raw: Buffer | string) => {
+    const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw, 'utf8');
+    if (buf.byteLength === 0) return;
+    totalBytes += buf.byteLength;
+
+    if (buf.byteLength >= maxBytes) {
+      chunks.length = 0;
+      chunks.push(buf.subarray(buf.byteLength - maxBytes));
+      retainedBytes = maxBytes;
+      truncated = true;
+      return;
+    }
+
+    chunks.push(buf);
+    retainedBytes += buf.byteLength;
+
+    while (retainedBytes > maxBytes && chunks.length > 0) {
+      const overflow = retainedBytes - maxBytes;
+      const head = chunks[0];
+      if (head.byteLength <= overflow) {
+        chunks.shift();
+        retainedBytes -= head.byteLength;
+      } else {
+        chunks[0] = head.subarray(overflow);
+        retainedBytes -= overflow;
+      }
+      truncated = true;
+    }
+  };
+
+  return {
+    push,
+    toString: () => (chunks.length === 0 ? '' : Buffer.concat(chunks, retainedBytes).toString('utf8')),
+    get totalBytes() {
+      return totalBytes;
+    },
+    get truncated() {
+      return truncated;
+    },
+  };
+}
+
+function terminateChildTree(child: ReturnType<typeof spawn>, force = false): void {
+  const pid = child.pid;
+  try {
+    if (!child.killed) {
+      child.kill(force ? 'SIGKILL' : 'SIGTERM');
+    }
+  } catch {
+    // ignore already-exited child
+  }
+  if (force && process.platform === 'win32' && typeof pid === 'number' && pid > 0) {
+    try {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+    } catch {
+      // ignore missing taskkill
+    }
+  }
+}
+
+function runNonBlockingJsSyntaxCheck(absFilePath: string): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let exited = false;
+    let drainTimer: NodeJS.Timeout | null = null;
+    let killTimer: NodeJS.Timeout | null = null;
+    let timeoutTimer: NodeJS.Timeout | null = null;
+
+    const stdoutBuf = createAsyncRollingBuffer(SYNTAX_CHECK_STREAM_CAP_BYTES);
+    const stderrBuf = createAsyncRollingBuffer(SYNTAX_CHECK_STREAM_CAP_BYTES);
+
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(process.execPath, ['--check', absFilePath], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        shell: false,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: '1',
+        },
+      });
+    } catch (err) {
+      resolve({
+        ok: false,
+        message: err instanceof Error ? err.message : 'No se pudo iniciar la validación sintáctica.',
+      });
+      return;
+    }
+
+    const cleanup = () => {
+      if (drainTimer) {
+        clearTimeout(drainTimer);
+        drainTimer = null;
+      }
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      child.stdout?.removeAllListeners('data');
+      child.stderr?.removeAllListeners('data');
+    };
+
+    const settle = (result: { ok: boolean; message: string }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        child.stdout?.destroy();
+      } catch {
+        // ignore
+      }
+      try {
+        child.stderr?.destroy();
+      } catch {
+        // ignore
+      }
+      resolve(result);
+    };
+
+    const buildErrorMessage = (fallback: string): string => {
+      const stderrText = stderrBuf.toString().trim();
+      const firstLine = stderrText.split(/\r?\n/).find((line) => line.trim().length > 0);
+      return firstLine ? firstLine.trim().slice(0, 320) : fallback;
+    };
+
+    // Always attach error handlers so EPIPE / stream errors never crash or freeze the server.
+    child.stdout?.on('error', () => {});
+    child.stderr?.on('error', () => {});
+
+    // Continuous event-driven draining keeps OS pipes clear and prevents child deadlocks.
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutBuf.push(chunk);
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrBuf.push(chunk);
+    });
+
+    timeoutTimer = setTimeout(() => {
+      if (settled) return;
+      terminateChildTree(child, false);
+      if (!exited) {
+        killTimer = setTimeout(() => {
+          killTimer = null;
+          if (!exited) {
+            terminateChildTree(child, true);
+          }
+        }, PROCESS_KILL_GRACE_MS);
+        killTimer.unref?.();
+      }
+      settle({
+        ok: false,
+        message: `Tiempo límite excedido (${SYNTAX_CHECK_TIMEOUT_MS} ms) validando sintaxis JavaScript.`,
+      });
+    }, SYNTAX_CHECK_TIMEOUT_MS);
+
+    child.on('error', (err) => {
+      exited = true;
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+      settle({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Error ejecutando el proceso de validación.',
+      });
+    });
+
+    child.on('exit', (code, signal) => {
+      exited = true;
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+      if (settled) return;
+      // Allow a brief window for final buffered chunks on 'close', without hanging if a pipe stays open.
+      drainTimer = setTimeout(() => {
+        if (code === 0 && !signal) {
+          settle({ ok: true, message: '' });
+        } else {
+          settle({
+            ok: false,
+            message: buildErrorMessage(
+              signal
+                ? `Validación interrumpida por señal (${signal}).`
+                : 'Error de sintaxis JavaScript.',
+            ),
+          });
+        }
+      }, PROCESS_EXIT_DRAIN_MS);
+    });
+
+    child.on('close', (code, signal) => {
+      if (!exited) exited = true;
+      if (code === 0 && !signal) {
+        settle({ ok: true, message: '' });
+      } else {
+        settle({
+          ok: false,
+          message: buildErrorMessage(
+            signal
+              ? `Validación interrumpida por señal (${signal}).`
+              : 'Error de sintaxis JavaScript.',
+          ),
+        });
+      }
+    });
+  });
+}
+
+async function runSafeSyntaxValidation(workspaceDir: string): Promise<{
   checkedFiles: number;
   issues: CliValidationIssue[];
-} {
+}> {
   const resolvedRoot = path.resolve(workspaceDir);
   const issues: CliValidationIssue[] = [];
-  let checkedFiles = 0;
+  const jsonTargets: Array<{ absPath: string; relPosix: string }> = [];
+  const jsTargets: Array<{ absPath: string; relPosix: string }> = [];
+  let discoveredCount = 0;
 
-  const walk = (dir: string) => {
+  const walk = async (dir: string): Promise<void> => {
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries) {
-      if (checkedFiles >= 80) return;
+      if (discoveredCount >= MAX_SYNTAX_CHECK_FILES) return;
       const absCandidate = path.resolve(dir, entry.name);
       if (!absCandidate.startsWith(resolvedRoot + path.sep)) continue;
       let lstat: fs.Stats;
       try {
-        lstat = fs.lstatSync(absCandidate);
+        lstat = await fs.promises.lstat(absCandidate);
       } catch {
         continue;
       }
       if (lstat.isSymbolicLink()) continue;
       if (lstat.isDirectory()) {
         if (IGNORED_SCAN_DIRS.has(entry.name.toLowerCase())) continue;
-        walk(absCandidate);
+        await walk(absCandidate);
         continue;
       }
       if (!lstat.isFile()) continue;
@@ -452,40 +690,52 @@ function runSafeSyntaxValidation(workspaceDir: string): {
       const ext = path.posix.extname(relPosix).toLowerCase();
 
       if (ext === '.json') {
-        checkedFiles += 1;
-        try {
-          JSON.parse(fs.readFileSync(absCandidate, 'utf8'));
-        } catch (err) {
-          issues.push({
-            file: relPosix,
-            kind: 'json',
-            message: err instanceof Error ? err.message : 'JSON inválido.',
-          });
-        }
+        discoveredCount += 1;
+        jsonTargets.push({ absPath: absCandidate, relPosix });
       } else if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
-        checkedFiles += 1;
-        try {
-          execFileSync(process.execPath, ['--check', absCandidate], {
-            stdio: 'pipe',
-            timeout: 4000,
-          });
-        } catch (err) {
-          const stderr =
-            err && typeof err === 'object' && 'stderr' in err
-              ? String((err as { stderr?: Buffer }).stderr || '').trim()
-              : '';
-          issues.push({
-            file: relPosix,
-            kind: 'js_syntax',
-            message: stderr.split('\n')[0] || 'Error de sintaxis JavaScript.',
-          });
-        }
+        discoveredCount += 1;
+        jsTargets.push({ absPath: absCandidate, relPosix });
       }
     }
   };
 
-  walk(resolvedRoot);
-  return { checkedFiles, issues };
+  await walk(resolvedRoot);
+
+  // Validate JSON files asynchronously without blocking the event loop
+  for (const target of jsonTargets) {
+    try {
+      const content = await fs.promises.readFile(target.absPath, 'utf8');
+      JSON.parse(content);
+    } catch (err) {
+      issues.push({
+        file: target.relPosix,
+        kind: 'json',
+        message: err instanceof Error ? err.message : 'JSON inválido.',
+      });
+    }
+  }
+
+  // Validate JS/MJS/CJS files with bounded concurrency via non-blocking event-driven spawn buffers
+  let cursor = 0;
+  const workerCount = Math.min(SYNTAX_CHECK_CONCURRENCY, jsTargets.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < jsTargets.length) {
+      const index = cursor;
+      cursor += 1;
+      const target = jsTargets[index];
+      const result = await runNonBlockingJsSyntaxCheck(target.absPath);
+      if (!result.ok) {
+        issues.push({
+          file: target.relPosix,
+          kind: 'js_syntax',
+          message: result.message || 'Error de sintaxis JavaScript.',
+        });
+      }
+    }
+  });
+  await Promise.all(workers);
+
+  return { checkedFiles: jsonTargets.length + jsTargets.length, issues };
 }
 
 function buildCliTaskRecipe(params: {
@@ -741,7 +991,7 @@ export function registerBoardroomCliRoutes(
   });
 
   // Apply files generated/updated by the assigned specialist role into the CLI workspace
-  app.post('/api/boardroom/cli/apply', (req, res) => {
+  app.post('/api/boardroom/cli/apply', async (req, res) => {
     if (!requireAuthScope(req, res)) return;
 
     try {
@@ -798,7 +1048,7 @@ export function registerBoardroomCliRoutes(
       });
       writeFileSafelyInWorkspace(wsCheck.dir, 'piagent-cli-task.json', Buffer.from(recipe, 'utf8'));
 
-      const validation = runSafeSyntaxValidation(wsCheck.dir);
+      const validation = await runSafeSyntaxValidation(wsCheck.dir);
       const finalScan = scanWorkspace(wsCheck.dir);
 
       const meta: CliWorkspaceMeta = {
@@ -839,7 +1089,7 @@ export function registerBoardroomCliRoutes(
   });
 
   // Safe syntax & JSON validation on an existing CLI workspace
-  app.post('/api/boardroom/cli/workspace/:workspaceId/validate', (req, res) => {
+  app.post('/api/boardroom/cli/workspace/:workspaceId/validate', async (req, res) => {
     if (!requireAuthScope(req, res)) return;
     const wsCheck = resolveWorkspaceDir(req.params.workspaceId);
     if (!wsCheck.ok) {
@@ -850,8 +1100,18 @@ export function registerBoardroomCliRoutes(
       res.status(404).json({ ok: false, error: 'Espacio de trabajo CLI no encontrado.' });
       return;
     }
-    const validation = runSafeSyntaxValidation(wsCheck.dir);
-    res.json({ ok: true, workspaceId: wsCheck.id, ...validation });
+    try {
+      const validation = await runSafeSyntaxValidation(wsCheck.dir);
+      res.json({ ok: true, workspaceId: wsCheck.id, ...validation });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo completar la validación sintáctica del espacio de trabajo.',
+      });
+    }
   });
 
   // Download a finished/updated CLI workspace as an optimized ZIP archive

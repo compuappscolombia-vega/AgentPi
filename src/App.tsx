@@ -1096,8 +1096,40 @@ export default function App() {
       }
     });
 
+    const runLocalFallbackBoot = async () => {
+      if (!active || !firstAuthResolution) return;
+      firstAuthResolution = false;
+      try {
+        await hydrateLocalAccountsFromDiskIfNeeded();
+        const initialUser = getActiveProfile();
+        if (active) {
+          await setActiveUserSessionScope(initialUser?.id ?? null);
+          setActiveUser(initialUser);
+          await hydrateVaultForScope(
+            initialUser?.id ?? null,
+            initialUser?.preferredTheme,
+          );
+          window.dispatchEvent(new CustomEvent('pi:auth-changed'));
+        }
+      } finally {
+        if (active) {
+          isSwitchingScopeRef.current = false;
+          setIsSwitchingScope(false);
+          setBooting(false);
+        }
+      }
+    };
+
+    const bootSafetyTimer = window.setTimeout(() => {
+      if (active && firstAuthResolution) {
+        console.warn('[boot] Tiempo de espera de autenticación agotado; iniciando entorno local sin bloqueo.');
+        void runLocalFallbackBoot();
+      }
+    }, 8000);
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!active) return;
+      window.clearTimeout(bootSafetyTimer);
 
       if (firebaseUser) {
         isSwitchingScopeRef.current = true;
@@ -1297,27 +1329,13 @@ export default function App() {
 
       // No active Firebase cloud user
       if (firstAuthResolution) {
-        firstAuthResolution = false;
-        try {
-          await hydrateLocalAccountsFromDiskIfNeeded();
-          const initialUser = getActiveProfile();
-          if (active) {
-            await setActiveUserSessionScope(initialUser?.id ?? null);
-            setActiveUser(initialUser);
-            await hydrateVaultForScope(
-              initialUser?.id ?? null,
-              initialUser?.preferredTheme,
-            );
-            window.dispatchEvent(new CustomEvent('pi:auth-changed'));
-          }
-        } finally {
-          if (active) setBooting(false);
-        }
+        await runLocalFallbackBoot();
       }
     });
 
     return () => {
       active = false;
+      window.clearTimeout(bootSafetyTimer);
       unsubscribe();
     };
   }, [hydrateVaultForScope, seedCloudTrack]);

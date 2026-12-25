@@ -1,10 +1,82 @@
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, safeStorage } = require('electron');
+
+// Prevent EPIPE / EBADF crashes on Windows GUI .exe launches where no console is attached.
+for (const stream of [process.stdout, process.stderr]) {
+  if (stream && typeof stream.on === 'function') {
+    stream.on('error', () => {});
+  }
+}
+
+let desktopUserDataDir = '';
+const recentServerLogs = [];
+let serverExitedInfo = null;
+let lastResolvedPort = 3000;
+let lastMasterKeyB64 = '';
+let isBootstrappingBackend = false;
+
+function getDesktopLogPath() {
+  if (!desktopUserDataDir) return '';
+  return path.join(desktopUserDataDir, 'piagent-desktop.log');
+}
+
+function appendDesktopLog(level, message) {
+  const clean = String(message ?? '').replace(/\r/g, '').trimEnd();
+  if (!clean) return;
+  const stamp = new Date().toISOString();
+  const formatted = `[${stamp}] [${level}] ${clean}\n`;
+
+  try {
+    const stream = level === 'ERROR' ? process.stderr : process.stdout;
+    if (stream && stream.writable && !stream.destroyed) {
+      stream.write(formatted);
+    }
+  } catch {
+    // ignore broken stdout/stderr pipes in GUI builds
+  }
+
+  const logPath = getDesktopLogPath();
+  if (!logPath) return;
+  try {
+    fs.mkdirSync(desktopUserDataDir, { recursive: true });
+    if (fs.existsSync(logPath) && fs.statSync(logPath).size > 1024 * 1024) {
+      const prev = fs.readFileSync(logPath, 'utf8');
+      fs.writeFileSync(logPath, prev.slice(-512 * 1024), 'utf8');
+    }
+    fs.appendFileSync(logPath, formatted, 'utf8');
+  } catch {
+    // non-fatal log write failure
+  }
+}
+
+function recordServerLog(chunk, isErr = false) {
+  const text = String(chunk ?? '').replace(/\r/g, '');
+  if (!text) return;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    recentServerLogs.push(isErr ? `[ERR] ${trimmed}` : trimmed);
+    if (recentServerLogs.length > 40) {
+      recentServerLogs.shift();
+    }
+  }
+  appendDesktopLog(isErr ? 'SERVER-ERR' : 'SERVER', text);
+}
+
+process.on('uncaughtException', (err) => {
+  appendDesktopLog('ERROR', `uncaughtException: ${err && err.stack ? err.stack : String(err)}`);
+});
+process.on('unhandledRejection', (reason) => {
+  appendDesktopLog(
+    'ERROR',
+    `unhandledRejection: ${reason instanceof Error && reason.stack ? reason.stack : String(reason)}`,
+  );
+});
 
 let autoUpdater = null;
 let autoUpdaterLoadError = '';
@@ -13,7 +85,7 @@ try {
 } catch (err) {
   autoUpdater = null;
   autoUpdaterLoadError = err instanceof Error ? err.message : String(err);
-  console.error('[electron] No se pudo cargar electron-updater:', autoUpdaterLoadError);
+  appendDesktopLog('ERROR', `[electron] No se pudo cargar electron-updater: ${autoUpdaterLoadError}`);
 }
 
 app.setName('PiAgent');
@@ -24,7 +96,6 @@ if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function')
 let mainWindow = null;
 let serverProcess = null;
 let isQuitting = false;
-let desktopUserDataDir = '';
 
 const isCliVaultBridge =
   process.argv.includes('--pi-cli-vault-bridge') ||
@@ -37,7 +108,7 @@ if (!singleInstanceLock) {
   app.quit();
 } else if (!isCliVaultBridge) {
   app.on('second-instance', () => {
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
@@ -118,10 +189,46 @@ async function resolveLoopbackPort() {
   return fallback || 3416;
 }
 
+function probeHealthUrl(url, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function resolveReachableAppUrl(port) {
+  // Prefer localhost first so existing Chromium localStorage / IndexedDB origins remain untouched.
+  // If localhost stalls on Windows (IPv6 ::1 vs IPv4 127.0.0.1 mismatch or proxy hook), fall back seamlessly.
+  const localhostUrl = `http://localhost:${port}`;
+  const ipv4Url = `http://127.0.0.1:${port}`;
+  const okLocalhost = await probeHealthUrl(`${localhostUrl}/api/health`, 1400);
+  if (okLocalhost) return localhostUrl;
+  appendDesktopLog('INFO', `[electron] localhost:${port} no respondió rápido; usando ${ipv4Url}`);
+  return ipv4Url;
+}
+
 function waitForBackendHealth(port, timeoutMs = 25000) {
   const startedAt = Date.now();
   return new Promise((resolve, reject) => {
     const poll = () => {
+      if (serverExitedInfo) {
+        reject(
+          new Error(
+            serverExitedInfo.error
+              ? `Error al iniciar el servidor interno: ${serverExitedInfo.error}`
+              : `El servidor interno se cerró prematuramente (código ${serverExitedInfo.code ?? 'desconocido'}).`,
+          ),
+        );
+        return;
+      }
+
       const req = http.get(
         `http://127.0.0.1:${port}/api/health`,
         { timeout: 1500 },
@@ -142,6 +249,16 @@ function waitForBackendHealth(port, timeoutMs = 25000) {
     };
 
     const retry = () => {
+      if (serverExitedInfo) {
+        reject(
+          new Error(
+            serverExitedInfo.error
+              ? `Error al iniciar el servidor interno: ${serverExitedInfo.error}`
+              : `El servidor interno se cerró prematuramente (código ${serverExitedInfo.code ?? 'desconocido'}).`,
+          ),
+        );
+        return;
+      }
       if (Date.now() - startedAt >= timeoutMs) {
         reject(new Error('El servidor interno de PiAgent no respondió a tiempo.'));
         return;
@@ -154,6 +271,10 @@ function waitForBackendHealth(port, timeoutMs = 25000) {
 }
 
 function startBackendServer(port, userDataDir, masterKeyB64) {
+  stopBackendServer();
+  serverExitedInfo = null;
+  recentServerLogs.length = 0;
+
   const appRoot = app.getAppPath();
   const documentsOutputDir = path.join(
     app.getPath('documents'),
@@ -222,30 +343,59 @@ function startBackendServer(port, userDataDir, masterKeyB64) {
     };
   }
 
-  serverProcess = spawn(command, args, {
-    cwd: app.isPackaged ? userDataDir : appRoot,
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  appendDesktopLog('INFO', `[electron] Iniciando servidor interno en puerto ${port} (${args[0] || 'unknown'})`);
 
-  serverProcess.stdout?.on('data', (chunk) => {
-    process.stdout.write(`[PiAgent Server] ${chunk}`);
-  });
-  serverProcess.stderr?.on('data', (chunk) => {
-    process.stderr.write(`[PiAgent Server] ${chunk}`);
-  });
-  serverProcess.on('exit', (code) => {
-    if (!isQuitting) {
-      console.error(`[electron] Backend exited unexpectedly with code ${code}`);
-    }
+  try {
+    const proc = spawn(command, args, {
+      cwd: app.isPackaged ? userDataDir : appRoot,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    serverProcess = proc;
+
+    proc.stdout?.on('data', (chunk) => recordServerLog(chunk, false));
+    proc.stderr?.on('data', (chunk) => recordServerLog(chunk, true));
+    proc.on('error', (err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      appendDesktopLog('ERROR', `[electron] Error al lanzar proceso del servidor: ${msg}`);
+      if (serverProcess === proc) {
+        serverExitedInfo = { code: null, signal: null, error: msg };
+        serverProcess = null;
+      }
+    });
+    proc.on('exit', (code, signal) => {
+      if (!isQuitting && serverProcess === proc) {
+        appendDesktopLog('ERROR', `[electron] Backend exited unexpectedly (code=${code}, signal=${signal})`);
+        serverExitedInfo = { code, signal, error: '' };
+      }
+      if (serverProcess === proc) {
+        serverProcess = null;
+      }
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendDesktopLog('ERROR', `[electron] Falló spawn del servidor interno: ${msg}`);
+    serverExitedInfo = { code: null, signal: null, error: msg };
     serverProcess = null;
-  });
+  }
 }
 
 function stopBackendServer() {
-  if (serverProcess && !serverProcess.killed) {
+  const proc = serverProcess;
+  serverProcess = null;
+  if (!proc) return;
+  const pid = proc.pid;
+  try {
+    if (!proc.killed) {
+      proc.kill('SIGTERM');
+    }
+  } catch {
+    // ignore
+  }
+  if (process.platform === 'win32' && typeof pid === 'number' && pid > 0) {
     try {
-      serverProcess.kill('SIGTERM');
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
     } catch {
       // ignore
     }
@@ -324,7 +474,101 @@ function buildDesktopMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function createMainWindow(port) {
+function escapeHtml(raw) {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildSplashDataUrl(versionLabel) {
+  const safeVer = escapeHtml(versionLabel || '3.2.7');
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>PiAgent</title><style>
+    *{box-sizing:border-box}body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+    .card{text-align:center;padding:36px 40px;border:1px solid #1e293b;border-radius:20px;background:#111c33;max-width:420px;width:90%}
+    .ring{width:44px;height:44px;margin:0 auto 18px;border-radius:999px;border:3px solid #1e293b;border-top-color:#38bdf8;animation:spin .85s linear infinite}
+    h1{margin:0 0 6px;font-size:20px;font-weight:700;color:#fff}
+    p{margin:0;font-size:13px;color:#94a3b8}
+    .ver{margin-top:14px;font-family:monospace;font-size:11px;color:#38bdf8}
+    @keyframes spin{to{transform:rotate(360deg)}}
+  </style></head><body><div class="card"><div class="ring"></div><h1>Iniciando PiAgent</h1><p>Preparando servidor local y bóveda cifrada...</p><div class="ver">v${safeVer}</div></div></body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function buildRecoveryDataUrl(errorMessage, logsText) {
+  const safeErr = escapeHtml(errorMessage || 'No se pudo iniciar PiAgent.');
+  const safeLogs = escapeHtml(logsText || 'Sin registros adicionales.');
+  const safeLogPath = escapeHtml(getDesktopLogPath() || '');
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>PiAgent · Recuperación</title><style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:24px}
+    .card{max-width:640px;width:100%;border:1px solid #334155;border-radius:18px;background:#111c33;padding:28px}
+    h1{margin:0 0 8px;font-size:19px;color:#fff}
+    p{margin:0 0 14px;font-size:13px;color:#cbd5e1;line-height:1.5}
+    pre{margin:0 0 16px;padding:12px;border-radius:10px;background:#020617;border:1px solid #1e293b;color:#94a3b8;font-size:11px;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+    .actions{display:flex;flex-wrap:wrap;gap:10px}
+    a.btn{display:inline-flex;align-items:center;padding:9px 16px;border-radius:10px;font-size:13px;font-weight:600;text-decoration:none}
+    a.primary{background:#0284c7;color:#fff}
+    a.secondary{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
+    .hint{margin-top:12px;font-size:11px;color:#64748b;word-break:break-all}
+  </style></head><body><div class="card"><h1>PiAgent tuvo un problema al iniciar</h1><p>${safeErr}</p><pre>${safeLogs}</pre><div class="actions"><a class="btn primary" href="piagent-recovery://retry">Reintentar inicio</a><a class="btn secondary" href="piagent-recovery://open-logs">Abrir carpeta de registros</a></div>${safeLogPath ? `<div class="hint">Registro: ${safeLogPath}</div>` : ''}</div></body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+async function clearStaleDesktopServiceWorkers() {
+  try {
+    // Only clear compiled SW/asset caches so updates never freeze on stale chunks.
+    // Never touch localStorage, IndexedDB, cookies, vault files, or user data.
+    await session.defaultSession.clearStorageData({
+      storages: ['serviceworkers', 'cachestorage'],
+    });
+    appendDesktopLog('INFO', '[electron] Cachés de Service Worker obsoletos limpiados (datos de usuario intactos).');
+  } catch (err) {
+    appendDesktopLog(
+      'WARN',
+      `[electron] No se pudieron limpiar cachés de Service Worker: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+function showRecoveryScreen(errorMessage) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const logsTail = recentServerLogs.slice(-18).join('\n');
+  void mainWindow.loadURL(buildRecoveryDataUrl(errorMessage, logsTail));
+}
+
+async function bootstrapAndLoadApp() {
+  if (isBootstrappingBackend || !desktopUserDataDir) return;
+  isBootstrappingBackend = true;
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.loadURL(buildSplashDataUrl(updaterState.currentVersion));
+    }
+    const port = await resolveLoopbackPort();
+    lastResolvedPort = port;
+    startBackendServer(port, desktopUserDataDir, lastMasterKeyB64);
+
+    await waitForBackendHealth(port, 25000);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+
+    const targetUrl = await resolveReachableAppUrl(port);
+    appendDesktopLog('INFO', `[electron] Cargando interfaz desde ${targetUrl}`);
+    mainWindow.__piFallbackTried = targetUrl.includes('127.0.0.1');
+    await mainWindow.loadURL(targetUrl);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendDesktopLog('ERROR', `[electron] Failed waiting for backend: ${msg}`);
+    showRecoveryScreen(msg);
+  } finally {
+    isBootstrappingBackend = false;
+  }
+}
+
+function ensureMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return mainWindow;
+  }
   const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
   mainWindow = new BrowserWindow({
     width: 1380,
@@ -345,6 +589,55 @@ function createMainWindow(port) {
 
   const cleanUa = getCleanDesktopUserAgent();
   mainWindow.webContents.setUserAgent(cleanUa);
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (targetUrl === 'piagent-recovery://retry') {
+      event.preventDefault();
+      void bootstrapAndLoadApp();
+      return;
+    }
+    if (targetUrl === 'piagent-recovery://open-logs') {
+      event.preventDefault();
+      if (desktopUserDataDir) {
+        void shell.openPath(desktopUserDataDir);
+      }
+    }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    if (validatedURL && validatedURL.startsWith('data:')) return;
+    appendDesktopLog(
+      'ERROR',
+      `[electron] did-fail-load code=${errorCode} desc=${errorDescription} url=${validatedURL}`,
+    );
+    if (
+      validatedURL &&
+      validatedURL.startsWith(`http://localhost:${lastResolvedPort}`) &&
+      !mainWindow.__piFallbackTried
+    ) {
+      mainWindow.__piFallbackTried = true;
+      const fallbackUrl = `http://127.0.0.1:${lastResolvedPort}`;
+      appendDesktopLog('INFO', `[electron] Reintentando carga en ${fallbackUrl}`);
+      void mainWindow.loadURL(fallbackUrl);
+      return;
+    }
+    showRecoveryScreen(`Error cargando la interfaz (${errorDescription || errorCode}).`);
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    appendDesktopLog(
+      'ERROR',
+      `[electron] render-process-gone reason=${details?.reason} exitCode=${details?.exitCode}`,
+    );
+    if (!isQuitting && details?.reason !== 'clean-exit') {
+      showRecoveryScreen(`La ventana gráfica de PiAgent se detuvo (${details?.reason || 'error'}).`);
+    }
+  });
+
+  mainWindow.on('unresponsive', () => {
+    appendDesktopLog('WARN', '[electron] Ventana marcada como no responsiva.');
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedAuthPopup(url)) {
@@ -380,7 +673,8 @@ function createMainWindow(port) {
     mainWindow = null;
   });
 
-  void mainWindow.loadURL(`http://localhost:${port}`);
+  void mainWindow.loadURL(buildSplashDataUrl(updaterState.currentVersion));
+  return mainWindow;
 }
 
 function getUpdateConfigPath(userDataDir) {
@@ -439,7 +733,7 @@ function validateUpdateFeedUrl(rawUrl) {
   }
 }
 
-const MIN_DESKTOP_VERSION = '3.2.4';
+const MIN_DESKTOP_VERSION = '3.2.7';
 
 function parseDesktopSemver(raw) {
   if (typeof raw !== 'string') return null;
@@ -753,7 +1047,10 @@ function registerDesktopIpcHandlers() {
     if (autoUpdater && app.isPackaged && updaterState.status === 'downloaded') {
       isQuitting = true;
       stopBackendServer();
-      setImmediate(() => autoUpdater.quitAndInstall(false, true));
+      // Give Windows a brief moment to release port 3000 before launching the updated installer.
+      setTimeout(() => {
+        autoUpdater.quitAndInstall(false, true);
+      }, 300);
       return { ok: true };
     }
     return { ok: false };
@@ -790,20 +1087,15 @@ app.whenReady().then(async () => {
   buildDesktopMenu();
   const userDataDir = app.getPath('userData');
   desktopUserDataDir = userDataDir;
+  appendDesktopLog('INFO', `[electron] PiAgent iniciando (isPackaged=${app.isPackaged}, platform=${process.platform}, arch=${process.arch})`);
   configureAutoUpdater(userDataDir);
   registerDesktopIpcHandlers();
 
-  const masterKeyB64 = getOrCreateMasterKeyBase64(userDataDir);
-  const port = await resolveLoopbackPort();
-  startBackendServer(port, userDataDir, masterKeyB64);
+  ensureMainWindow();
+  await clearStaleDesktopServiceWorkers();
 
-  try {
-    await waitForBackendHealth(port);
-  } catch (err) {
-    console.error('[electron] Failed waiting for backend:', err);
-  }
-
-  createMainWindow(port);
+  lastMasterKeyB64 = getOrCreateMasterKeyBase64(userDataDir);
+  await bootstrapAndLoadApp();
 
   const hasAppUpdateYml =
     app.isPackaged &&
@@ -816,12 +1108,18 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow(port);
+      ensureMainWindow();
+      void bootstrapAndLoadApp();
     }
   });
 });
 
 app.on('before-quit', () => {
+  isQuitting = true;
+  stopBackendServer();
+});
+
+app.on('will-quit', () => {
   isQuitting = true;
   stopBackendServer();
 });
