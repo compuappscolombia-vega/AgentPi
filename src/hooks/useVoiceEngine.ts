@@ -199,14 +199,6 @@ interface UseVoiceEngineOptions {
 
 const BAR_COUNT = 16;
 const IDLE_BARS: number[] = Array.from({ length: BAR_COUNT }, () => 0.16);
-const REMOTE_TTS_TIMEOUT_MS = 2500;
-const REMOTE_TTS_COOLDOWN_MS = 90_000;
-const TTS_CACHE_MAX_ENTRIES = 16;
-
-interface CachedTtsAudio {
-  audioBase64: string;
-  mimeType: string;
-}
 
 function decodeBase64ToBlob(base64: string, mimeType: string): Blob {
   const binaryStr = atob(base64);
@@ -238,9 +230,6 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
 
   const speechGenIdRef = useRef(0);
   const ttsAbortRef = useRef<AbortController | null>(null);
-  const ttsPrefetchAbortRef = useRef<AbortController | null>(null);
-  const ttsCacheRef = useRef<Map<string, CachedTtsAudio>>(new Map());
-  const remoteTtsCooldownUntilRef = useRef<number>(0);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioObjectUrlRef = useRef<string | null>(null);
   const chunkPauseTimerRef = useRef<number | null>(null);
@@ -368,10 +357,6 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
       ttsAbortRef.current.abort();
       ttsAbortRef.current = null;
     }
-    if (ttsPrefetchAbortRef.current) {
-      ttsPrefetchAbortRef.current.abort();
-      ttsPrefetchAbortRef.current = null;
-    }
     if (audioElRef.current) {
       const el = audioElRef.current;
       audioElRef.current = null;
@@ -492,76 +477,6 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
     [rate],
   );
 
-  const fetchRemoteTtsChunk = useCallback(
-    async (
-      chunkText: string,
-      targetLang: string,
-      chosenVoiceName: PiVoicePresetId | undefined,
-      signal: AbortSignal,
-      timeoutMs: number,
-    ): Promise<CachedTtsAudio | null> => {
-      const cacheKey = `${chosenVoiceName || 'default'}|${targetLang}|${chunkText}`;
-      const cached = ttsCacheRef.current.get(cacheKey);
-      if (cached) {
-        // Refresh LRU position
-        ttsCacheRef.current.delete(cacheKey);
-        ttsCacheRef.current.set(cacheKey, cached);
-        return cached;
-      }
-
-      const timeoutController = new AbortController();
-      const onParentAbort = () => timeoutController.abort();
-      if (signal.aborted) return null;
-      signal.addEventListener('abort', onParentAbort, { once: true });
-      const timer = window.setTimeout(() => timeoutController.abort(), timeoutMs);
-
-      try {
-        const resp = await apiFetch('/api/pi/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: timeoutController.signal,
-          body: JSON.stringify({
-            text: chunkText,
-            language: targetLang,
-            rate,
-            ...(chosenVoiceName ? { voiceName: chosenVoiceName } : {}),
-          }),
-        });
-
-        if (!resp.ok) return null;
-
-        const payload = (await resp.json()) as {
-          ok?: boolean;
-          audioBase64?: string;
-          mimeType?: string;
-          fallbackToBrowser?: boolean;
-        };
-
-        if (payload.ok && payload.audioBase64) {
-          const entry: CachedTtsAudio = {
-            audioBase64: payload.audioBase64,
-            mimeType: payload.mimeType || 'audio/wav',
-          };
-          if (ttsCacheRef.current.size >= TTS_CACHE_MAX_ENTRIES) {
-            const oldestKey = ttsCacheRef.current.keys().next().value;
-            if (oldestKey !== undefined) {
-              ttsCacheRef.current.delete(oldestKey);
-            }
-          }
-          ttsCacheRef.current.set(cacheKey, entry);
-          return entry;
-        }
-        return null;
-      } catch {
-        return null;
-      } finally {
-        window.clearTimeout(timer);
-        signal.removeEventListener('abort', onParentAbort);
-      }
-    },
-    [rate],
-  );
-
   const speakText = useCallback(
     (text: string, messageId?: string, voiceOptions?: SpeakVoiceOptions) => {
       if (typeof window === 'undefined') return;
@@ -584,143 +499,79 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
       };
 
       const targetLang = detectTextLanguageBcp47(cleaned, language);
-      const chunks = splitSpeechIntoNaturalPhrases(cleaned, 240);
-      const firstCacheKey = `${chosenVoiceName || 'default'}|${targetLang}|${chunks[0]}`;
-      const hasFirstCached = ttsCacheRef.current.has(firstCacheKey);
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
 
       setIsSpeaking(true);
       setSpeakingMessageId(messageId ?? null);
 
-      // If remote TTS recently timed out or returned fallback, start instantly with browser natural voice
-      if (!hasFirstCached && Date.now() < remoteTtsCooldownUntilRef.current) {
-        speakWithNaturalBrowserQueue(cleaned, targetLang, genId, messageId, voiceMeta);
-        return;
-      }
-
-      const controller = new AbortController();
-      ttsAbortRef.current = controller;
-
       void (async () => {
-        let browserFallbackStarted = false;
-        const triggerBrowserFallbackFromIndex = (startIndex: number) => {
-          if (browserFallbackStarted || speechGenIdRef.current !== genId) return;
-          browserFallbackStarted = true;
-          const remainingText =
-            startIndex === 0 ? cleaned : chunks.slice(startIndex).join(' ');
-          cleanupAudioElement();
-          speakWithNaturalBrowserQueue(
-            remainingText,
-            targetLang,
-            genId,
-            messageId,
-            voiceMeta,
-          );
-        };
-
-        // Fetch chunk 0 with a tight 2.5s timeout so "Escuchar" never stalls silently
-        const firstAudio = await fetchRemoteTtsChunk(
-          chunks[0],
-          targetLang,
-          chosenVoiceName,
-          controller.signal,
-          REMOTE_TTS_TIMEOUT_MS,
-        );
-
-        if (speechGenIdRef.current !== genId || controller.signal.aborted) return;
-
-        if (!firstAudio) {
-          remoteTtsCooldownUntilRef.current = Date.now() + REMOTE_TTS_COOLDOWN_MS;
-          triggerBrowserFallbackFromIndex(0);
-          return;
-        }
-
-        // Start sequential playback while prefetching the next phrase in parallel
-        let prefetchedAudio: Promise<CachedTtsAudio | null> | null = null;
-        const startPrefetch = (nextIdx: number) => {
-          if (nextIdx >= chunks.length) {
-            prefetchedAudio = null;
-            return;
-          }
-          if (ttsPrefetchAbortRef.current) {
-            ttsPrefetchAbortRef.current.abort();
-          }
-          const prefetchCtrl = new AbortController();
-          ttsPrefetchAbortRef.current = prefetchCtrl;
-          prefetchedAudio = fetchRemoteTtsChunk(
-            chunks[nextIdx],
-            targetLang,
-            chosenVoiceName,
-            prefetchCtrl.signal,
-            6000,
-          );
-        };
-
-        const playChunkAudio = (audioData: CachedTtsAudio): Promise<'ended' | 'error'> =>
-          new Promise((resolve) => {
-            if (speechGenIdRef.current !== genId) {
-              resolve('error');
-              return;
-            }
-            const blob = decodeBase64ToBlob(audioData.audioBase64, audioData.mimeType);
-            const objUrl = URL.createObjectURL(blob);
-            if (audioObjectUrlRef.current) {
-              URL.revokeObjectURL(audioObjectUrlRef.current);
-            }
-            audioObjectUrlRef.current = objUrl;
-
-            const audio = new Audio(objUrl);
-            audio.playbackRate = Math.max(0.8, Math.min(1.4, rate * voiceMeta.rateOffset));
-            (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
-            audioElRef.current = audio;
-
-            let settled = false;
-            const settle = (status: 'ended' | 'error') => {
-              if (settled) return;
-              settled = true;
-              resolve(status);
-            };
-
-            audio.onended = () => settle('ended');
-            audio.onerror = () => settle('error');
-            audio.play().catch(() => settle('error'));
+        try {
+          const resp = await apiFetch('/api/pi/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              text: cleaned.slice(0, 2200),
+              language: targetLang,
+              rate,
+              ...(chosenVoiceName ? { voiceName: chosenVoiceName } : {}),
+            }),
           });
 
-        let currentAudio: CachedTtsAudio | null = firstAudio;
-        for (let i = 0; i < chunks.length; i++) {
-          if (speechGenIdRef.current !== genId) return;
-          if (!currentAudio) {
-            triggerBrowserFallbackFromIndex(i);
-            return;
-          }
+          if (speechGenIdRef.current !== genId || controller.signal.aborted) return;
 
-          // Prefetch next chunk immediately while current chunk is playing
-          startPrefetch(i + 1);
-          const status = await playChunkAudio(currentAudio);
-          if (speechGenIdRef.current !== genId) return;
+          if (resp.ok) {
+            const payload = (await resp.json()) as {
+              ok?: boolean;
+              audioBase64?: string;
+              mimeType?: string;
+              fallbackToBrowser?: boolean;
+            };
 
-          if (status !== 'ended') {
-            triggerBrowserFallbackFromIndex(i);
-            return;
-          }
+            if (payload.ok && payload.audioBase64) {
+              const blob = decodeBase64ToBlob(
+                payload.audioBase64,
+                payload.mimeType || 'audio/wav',
+              );
+              const objUrl = URL.createObjectURL(blob);
+              if (audioObjectUrlRef.current) {
+                URL.revokeObjectURL(audioObjectUrlRef.current);
+              }
+              audioObjectUrlRef.current = objUrl;
 
-          if (i + 1 < chunks.length) {
-            const nextAudio = prefetchedAudio ? await prefetchedAudio : null;
-            if (speechGenIdRef.current !== genId) return;
-            currentAudio = nextAudio;
+              const audio = new Audio(objUrl);
+              audio.playbackRate = Math.max(0.8, Math.min(1.4, rate * voiceMeta.rateOffset));
+              (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+              audioElRef.current = audio;
+
+              audio.onended = () => {
+                if (speechGenIdRef.current !== genId) return;
+                cleanupAudioElement();
+                setIsSpeaking(false);
+                setSpeakingMessageId(null);
+              };
+              audio.onerror = () => {
+                if (speechGenIdRef.current !== genId) return;
+                cleanupAudioElement();
+                speakWithNaturalBrowserQueue(cleaned, targetLang, genId, messageId, voiceMeta);
+              };
+
+              await audio.play();
+              return;
+            }
           }
+        } catch {
+          if (speechGenIdRef.current !== genId || controller.signal.aborted) return;
         }
 
-        if (speechGenIdRef.current === genId) {
-          speechGenIdRef.current += 1;
-          cleanupAudioElement();
-          setIsSpeaking(false);
-          setSpeakingMessageId(null);
-        }
+        if (speechGenIdRef.current !== genId) return;
+        cleanupAudioElement();
+        speakWithNaturalBrowserQueue(cleaned, targetLang, genId, messageId, voiceMeta);
       })();
     },
     [
       cleanupAudioElement,
-      fetchRemoteTtsChunk,
       language,
       rate,
       speakWithNaturalBrowserQueue,
