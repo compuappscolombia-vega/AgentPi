@@ -1,20 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Columns2,
+  EyeOff,
   FileBarChart2,
   FileJson,
+  GitBranch,
   List,
   Loader2,
+  MessageSquare,
   Network,
   Pin,
   Plus,
   Search,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { MemoryNetworkGraph } from './MemoryNetworkGraph';
 import { MemoryPerformanceStats } from './MemoryPerformanceStats';
 import { DeepLearningPanel } from './DeepLearningPanel';
+import { UserProfilePromptCard } from './UserProfilePromptCard';
+import { CameraAssistantPanel } from './CameraAssistantPanel';
+import { GitHubSecurityPanel } from './GitHubSecurityPanel';
+import { SilentAuditorPanel } from './SilentAuditorPanel';
 import {
   exportKnowledgeBaseJson,
   generateSystemGraphicLogbookPdf,
@@ -47,6 +56,15 @@ interface MemoryViewProps {
   onTogglePin: (id: string) => void;
   onDeleteMemory: (id: string) => void;
   onClearAllMemories: () => void;
+  onContinueInChat?: (memory: MemoryItem) => void;
+  onUpdateConfig?: (patch: Partial<PiControlConfig>) => void;
+  onSpeakAlert?: (text: string) => void;
+  onSendResearchToChat?: (promptText: string) => void;
+  onRequireAuth?: (reason: string) => boolean;
+  requestedTool?: {
+    tool: 'profiler' | 'camera' | 'github' | 'silent';
+    nonce: number;
+  } | null;
 }
 
 const CATEGORIES: Array<{ id: 'all' | MemoryCategory; label: string }> = [
@@ -73,6 +91,12 @@ export function MemoryView({
   onTogglePin,
   onDeleteMemory,
   onClearAllMemories,
+  onContinueInChat,
+  onUpdateConfig,
+  onSpeakAlert,
+  onSendResearchToChat,
+  onRequireAuth,
+  requestedTool,
 }: MemoryViewProps) {
   const [filterCat, setFilterCat] = useState<'all' | MemoryCategory>('all');
   const [search, setSearch] = useState('');
@@ -80,12 +104,24 @@ export function MemoryView({
   const [category, setCategory] = useState<MemoryCategory>('preferencias');
   const [importance, setImportance] = useState(4);
   const [viewMode, setViewMode] = useState<'split' | 'graph' | 'list'>('split');
+  const [activeSuiteTool, setActiveSuiteTool] = useState<
+    'none' | 'profiler' | 'camera' | 'github' | 'silent'
+  >('none');
+  const suiteSectionRef = useRef<HTMLDivElement | null>(null);
   const [isExportingLogbook, setIsExportingLogbook] = useState(false);
   const [exportNotice, setExportNotice] = useState<{
     kind: 'success' | 'error';
     text: string;
   } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!requestedTool) return;
+    setActiveSuiteTool(requestedTool.tool);
+    window.setTimeout(() => {
+      suiteSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }, [requestedTool]);
 
   useEffect(() => {
     return () => {
@@ -188,7 +224,7 @@ export function MemoryView({
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50/50 p-3 sm:p-6 lg:p-8 dark:bg-slate-950">
-      <div className="mx-auto max-w-5xl space-y-6">
+      <div className="mx-auto w-full max-w-[1680px] space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-800">
           <div>
             <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">
@@ -253,6 +289,133 @@ export function MemoryView({
               </p>
             )}
           </div>
+        </div>
+
+        {/* Prominent Suite Tools & Isolated Owner Zone (Camera, GitHub, Profiler, SILENCIOSO) */}
+        <div ref={suiteSectionRef} className="pi-neon-card rounded-xl p-4 space-y-3 scroll-mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Ajustes de Cámara, Seguridad GitHub, Perfilado y Rol Aislado
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Selecciona una tarjeta para abrir su panel. <strong className="font-medium text-amber-700 dark:text-amber-300">SILENCIOSO</strong> opera estrictamente fuera de la lista de roles, carpetas y exportaciones.
+              </p>
+            </div>
+            {activeSuiteTool !== 'none' && (
+              <button
+                type="button"
+                onClick={() => setActiveSuiteTool('none')}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <X className="h-3 w-3" />
+                <span>Cerrar panel</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {[
+              {
+                id: 'camera' as const,
+                label: 'Cámara Asistente & Autoridad CEO',
+                desc: 'Visión en vivo, alertas por voz, aprendizaje y lista CEO DiegoM.',
+                icon: Camera,
+                isolated: false,
+              },
+              {
+                id: 'silent' as const,
+                label: 'SILENCIOSO (Rol Aislado)',
+                desc: 'Máscara: Documentador. Auditoría forense fuera de Roles.',
+                icon: EyeOff,
+                isolated: true,
+              },
+              {
+                id: 'github' as const,
+                label: 'GitHub Seguro & Reparación',
+                desc: 'Clona, audita exploits, repara con IA y descarga en .ZIP.',
+                icon: GitBranch,
+                isolated: false,
+              },
+              {
+                id: 'profiler' as const,
+                label: 'Perfilado & Prompt Maestro',
+                desc: 'Analiza estilo vocal, profesión y genera tu prompt maestro.',
+                icon: UserCheck,
+                isolated: false,
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeSuiteTool === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveSuiteTool(active ? 'none' : tab.id)}
+                  className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
+                    active
+                      ? tab.isolated
+                        ? 'border-amber-500/70 bg-amber-500/15 text-amber-900 dark:text-amber-100'
+                        : 'border-cyan-500/70 bg-cyan-500/15 text-cyan-900 dark:text-cyan-100'
+                      : tab.isolated
+                        ? 'border-amber-300/70 bg-amber-50/50 text-slate-800 hover:bg-amber-50 dark:border-amber-500/35 dark:bg-amber-950/20 dark:text-slate-200 dark:hover:bg-amber-950/35'
+                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-200 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <Icon className={`h-3.5 w-3.5 shrink-0 ${tab.isolated ? 'text-amber-600 dark:text-amber-400' : 'text-cyan-600 dark:text-cyan-400'}`} />
+                      <span>{tab.label}</span>
+                    </span>
+                  </div>
+                  <span className="text-[11px] leading-snug text-slate-600 dark:text-slate-400">
+                    {tab.desc}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeSuiteTool === 'profiler' && (
+            <div className="pt-2">
+              <UserProfilePromptCard
+                memories={memories}
+                sessions={sessions || []}
+                roles={roles || []}
+                boardroomProjects={boardroomProjects}
+                config={config}
+                activeUser={activeUser}
+                onSavePromptToMemory={(prompt) =>
+                  onAddMemory(`[Prompt Maestro de Usuario]\n${prompt.slice(0, 800)}`, 'adaptacion', 5)
+                }
+              />
+            </div>
+          )}
+
+          {activeSuiteTool === 'camera' && config && onUpdateConfig && (
+            <div className="pt-2">
+              <CameraAssistantPanel
+                config={config}
+                onUpdateConfig={onUpdateConfig}
+                onSpeakAlert={(txt) => onSpeakAlert?.(txt)}
+                onAddMemory={onAddMemory}
+                onSendResearchToChat={(txt) => onSendResearchToChat?.(txt)}
+                onRequireAuth={onRequireAuth}
+              />
+            </div>
+          )}
+
+          {activeSuiteTool === 'github' && (
+            <div className="pt-2">
+              <GitHubSecurityPanel onRequireAuth={onRequireAuth} />
+            </div>
+          )}
+
+          {activeSuiteTool === 'silent' && (
+            <div className="pt-2">
+              <SilentAuditorPanel onRequireAuth={onRequireAuth} />
+            </div>
+          )}
         </div>
 
         {/* Animated Performance Stats & Dynamic Progress Bars */}
@@ -413,6 +576,7 @@ export function MemoryView({
             lowGraphicsMode={lowGraphicsMode}
             onTogglePin={onTogglePin}
             onDeleteMemory={onDeleteMemory}
+            onContinueInChat={onContinueInChat}
           />
         )}
 
@@ -462,6 +626,17 @@ export function MemoryView({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {onContinueInChat && (
+                    <button
+                      type="button"
+                      title="Continuar este tema en Chat"
+                      aria-label="Continuar en Chat"
+                      onClick={() => onContinueInChat(mem)}
+                      className="rounded-md p-1.5 text-cyan-600 hover:bg-cyan-50 dark:text-cyan-400 dark:hover:bg-cyan-950/50 transition-colors"
+                    >
+                      <MessageSquare className="h-4 w-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label={mem.pinned ? 'Desfijar recuerdo' : 'Fijar recuerdo'}
@@ -487,6 +662,7 @@ export function MemoryView({
             ))}
           </div>
         ))}
+        <div className="h-8 shrink-0" aria-hidden="true" />
       </div>
     </div>
   );

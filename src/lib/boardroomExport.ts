@@ -265,7 +265,7 @@ export function buildBoardroomMarkdown(params: {
       `- **Objetivo:** ${proj.objective?.trim() || 'Sin objetivo detallado'}`,
     );
     lines.push(
-      `- **Director General PiAgent:** ${proj.directorEnabled ? 'Activado' : 'Desactivado'}`,
+      `- **Supervisor PiAgent:** ${proj.directorEnabled ? 'Activado' : 'Desactivado'}`,
     );
     lines.push(`- **Creado:** ${formatDateTime(proj.createdAt)}`);
     lines.push(`- **Última actualización:** ${formatDateTime(proj.updatedAt)}`);
@@ -281,7 +281,7 @@ export function buildBoardroomMarkdown(params: {
     lines.push('');
 
     if (summary.latestDirectorSummary) {
-      lines.push('### Último Resumen / Veredicto del Director General PiAgent');
+      lines.push('### Último Resumen / Veredicto del Supervisor PiAgent');
       lines.push('');
       lines.push(summary.latestDirectorSummary);
       lines.push('');
@@ -541,7 +541,7 @@ function sanitizeImportedProject(
           : senderType === 'user'
             ? 'Usuario'
             : senderType === 'director'
-              ? 'Director General PiAgent'
+              ? 'Supervisor PiAgent'
               : 'Especialista';
       const senderId =
         typeof m.senderId === 'string' && m.senderId.trim()
@@ -636,7 +636,7 @@ function parseMarkdownBoardroomProjects(
     const idMatch = /- \*\*ID:\*\*\s*`?([^`\n]+)`?/i.exec(body);
     const statusMatch = /- \*\*Estado:\*\*\s*(.+)/i.exec(body);
     const objMatch = /- \*\*Objetivo:\*\*\s*(.+)/i.exec(body);
-    const dirMatch = /- \*\*Director General PiAgent:\*\*\s*(.+)/i.exec(body);
+    const dirMatch = /- \*\*(?:Supervisor|Director General) PiAgent:\*\*\s*(.+)/i.exec(body);
     const createdMatch = /- \*\*Creado:\*\*\s*(.+)/i.exec(body);
     const updatedMatch = /- \*\*(?:Última actualización|Actualizado):\*\*\s*(.+)/i.exec(body);
     const teamMatch = /- \*\*Equipo participante:\*\*\s*(.+)/i.exec(body);

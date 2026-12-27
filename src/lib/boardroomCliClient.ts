@@ -185,7 +185,7 @@ export async function downloadBoardroomCliWorkspaceZip(workspaceId: string): Pro
 }
 
 /**
- * Extracts the specialist role assigned by Director General PiAgent from its reply.
+ * Extracts the specialist role assigned by Supervisor PiAgent from its reply.
  * Prefers an explicit `ROL_ASIGNADO: <Title>` line, falling back to fuzzy title match.
  */
 export function extractAssignedRoleFromDirectorReply(

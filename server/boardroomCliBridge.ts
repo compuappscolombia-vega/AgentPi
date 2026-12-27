@@ -753,7 +753,7 @@ function buildCliTaskRecipe(params: {
       workspaceId: params.workspaceId,
       projectName: params.projectName,
       mode: params.mode,
-      assignedBy: 'Director General PiAgent',
+      assignedBy: 'Supervisor PiAgent',
       assignedRole: params.assignedRoleTitle,
       objective: params.objective,
       fileCount: params.fileTree.length,

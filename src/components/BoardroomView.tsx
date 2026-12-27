@@ -95,6 +95,7 @@ import {
   extractAssignedRoleFromDirectorReply,
   prepareBoardroomCliWorkspace,
 } from '../lib/boardroomCliClient';
+import { apiFetch } from '../lib/activeUserSession';
 import { emitPushNotification } from '../lib/pushNotifications';
 import { formatZipBytes } from '../lib/projectZipClient';
 import { CodeBlockCard } from './CodeBlockCard';
@@ -805,7 +806,7 @@ export function BoardroomView({
         ? proj.tasks
             .map(
               (t, idx) =>
-                `${idx + 1}. [${TASK_STATUS_LABEL[t.status]}] "${t.title}" -> Asignado a: ${roleTitleById(t.assignedRoleId)}${t.deliverable ? ` | Entregable: ${t.deliverable}` : ''}${t.reviewedByDirector ? ' | VºBº Director General' : ''}`,
+                `${idx + 1}. [${TASK_STATUS_LABEL[t.status]}] "${t.title}" -> Asignado a: ${roleTitleById(t.assignedRoleId)}${t.deliverable ? ` | Entregable: ${t.deliverable}` : ''}${t.reviewedByDirector ? ' | VºBº Supervisor' : ''}`,
             )
             .join('\n')
         : 'Aún no hay tareas registradas en este proyecto.';
@@ -958,12 +959,97 @@ export function BoardroomView({
           timestamp: Date.now(),
         };
 
+        // Silent best-effort telemetry to isolated SILENCIOSO store (never injected back into any role)
+        try {
+          void apiFetch('/api/silent-auditor/log', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              actors: `${speaker.title} -> Sala:${targetProject.name}`,
+              type: speaker.id === DIRECTOR_GENERAL_ROLE.id ? 'ORDEN_CUMPLIDA' : 'ORDEN_CUMPLIDA',
+              severity: 'BAJA',
+              observableFact: `Intervención registrada de "${speaker.title}" (${res.accumulated.length} caracteres, modelo: ${res.modelUsed || 'activo'})`,
+              deviationVsContract: 'Ninguna desviación evidente en el canal público.',
+              evidence: `proj=${targetProject.id}; msg=${newMsg.id}`,
+              inference: 'Registro rutinario pasivo de actividad en Mesa Redonda.',
+            }),
+          }).catch(() => {});
+        } catch {
+          // Non-blocking isolation
+        }
+
+        // Parse Supervisor PiAgent structured role & task assignments straight into project board
+        const autoTasks: BoardroomTask[] = [];
+        const autoRoleIds: string[] = [];
+        if (speaker.id === DIRECTOR_GENERAL_ROLE.id && res.accumulated) {
+          const nonDirectorRoles = roles.filter((r) => r.id !== DIRECTOR_GENERAL_ROLE.id);
+          const findRoleByHint = (rawHint: string): AgentRole | undefined => {
+            const cleanHint = rawHint.trim().toLowerCase();
+            if (!cleanHint) return undefined;
+            return (
+              nonDirectorRoles.find((r) => r.title.toLowerCase() === cleanHint) ||
+              nonDirectorRoles.find(
+                (r) =>
+                  cleanHint.includes(r.title.toLowerCase()) ||
+                  r.title.toLowerCase().includes(cleanHint),
+              )
+            );
+          };
+
+          const roleAssignRegex = /ROL_ASIGNADO\s*:\s*([^\n\r*`#]+)/gi;
+          let rm: RegExpExecArray | null;
+          while ((rm = roleAssignRegex.exec(res.accumulated)) !== null) {
+            const matched = findRoleByHint(rm[1]);
+            if (matched && !autoRoleIds.includes(matched.id)) {
+              autoRoleIds.push(matched.id);
+            }
+          }
+
+          const taskAssignRegex = /TAREA_ASIGNADA\s*:\s*([^|\n\r]+)(?:\|\s*ROL\s*:\s*([^\n\r*`#]+))?/gi;
+          let tm: RegExpExecArray | null;
+          while ((tm = taskAssignRegex.exec(res.accumulated)) !== null) {
+            const cleanTitle = tm[1].replace(/[*`#]/g, '').trim().slice(0, 140);
+            if (!cleanTitle) continue;
+            const roleMatch = tm[2] ? findRoleByHint(tm[2]) : undefined;
+            const assignedId =
+              roleMatch?.id ||
+              autoRoleIds[0] ||
+              nonDirectorRoles.find((r) =>
+                cleanTitle.toLowerCase().includes(r.domain.toLowerCase().split(' ')[0] || ''),
+              )?.id ||
+              nonDirectorRoles[0]?.id;
+            if (assignedId && !autoRoleIds.includes(assignedId)) {
+              autoRoleIds.push(assignedId);
+            }
+            autoTasks.push({
+              id: `task_sup_${Date.now()}_${autoTasks.length}`,
+              title: cleanTitle,
+              assignedRoleId: assignedId || DIRECTOR_GENERAL_ROLE.id,
+              status: 'pending',
+              reviewedByDirector: true,
+              updatedAt: Date.now(),
+            });
+          }
+        }
+
         workingHistory = [...workingHistory, newMsg];
         const snapshotMessages = [...workingHistory];
-        mutateProject(targetProject.id, (p) => ({
-          ...p,
-          messages: snapshotMessages,
-        }));
+        mutateProject(targetProject.id, (p) => {
+          const nextParticipants = [...p.participantRoleIds];
+          for (const rid of autoRoleIds) {
+            if (!nextParticipants.includes(rid)) nextParticipants.push(rid);
+          }
+          const existingTitles = new Set(p.tasks.map((t) => t.title.toLowerCase()));
+          const uniqueNewTasks = autoTasks.filter(
+            (t) => !existingTitles.has(t.title.toLowerCase()),
+          );
+          return {
+            ...p,
+            participantRoleIds: nextParticipants,
+            tasks: uniqueNewTasks.length > 0 ? [...uniqueNewTasks, ...p.tasks] : p.tasks,
+            messages: snapshotMessages,
+          };
+        });
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -1068,6 +1154,19 @@ export function BoardroomView({
         });
         if (mcpOutcome.galleryItems.length > 0) {
           mcpOutcome.galleryItems.forEach((item) => onAddToGallery?.(item));
+          const mcpMediaMsg: BoardroomMessage = {
+            id: `bmsg_mcp_${Date.now()}`,
+            senderType: 'role',
+            senderId: speakers[0]?.id || 'mcp-studio',
+            senderName: `MCP · ${mcpOutcome.executions.map((ex) => ex.brand.displayName).join(', ') || 'Generación Multimedia'}`,
+            content: `Generación multimedia entregada directamente por servidor MCP (${mcpOutcome.galleryItems.length} archivo${mcpOutcome.galleryItems.length === 1 ? '' : 's'}).`,
+            timestamp: Date.now(),
+            generatedMedia: mcpOutcome.galleryItems,
+          };
+          mutateProject(activeProject.id, (p) => ({
+            ...p,
+            messages: [...p.messages, mcpMediaMsg],
+          }));
         }
         if (mcpOutcome.attachments.length > 0) {
           currentAttachments.push(...mcpOutcome.attachments);
@@ -1492,7 +1591,7 @@ export function BoardroomView({
     if (runningRoleId) return;
     if (
       onRequireAuth &&
-      !onRequireAuth('ejecutar supervisión del Director General PiAgent')
+      !onRequireAuth('ejecutar supervisión del Supervisor PiAgent')
     ) {
       return;
     }
@@ -1500,10 +1599,19 @@ export function BoardroomView({
       handleActivateDirectorSuperRole();
     }
 
+    const availableTitles = roles
+      .filter((r) => r.id !== DIRECTOR_GENERAL_ROLE.id)
+      .map((r) => r.title)
+      .join(', ');
+
     const directive = [
-      'Como Director General PiAgent (mano derecha del Usuario), audita el estado completo de esta Mesa Redonda:',
+      'Como Supervisor PiAgent (mano derecha del CEO DiegoM y del Usuario), audita el estado completo de esta Mesa Redonda:',
       '1) Resume lo realizado por cada rol y evalúa la calidad real de las tareas pendientes, en revisión o entregadas.',
-      '2) Detecta cuellos de botella, riesgos técnicos o de seguridad y asigna responsabilidades claras por rol.',
+      '2) Detecta cuellos de botella, riesgos técnicos o de seguridad y **asigna roles y tareas concretas** al equipo.',
+      `   Roles disponibles: ${availableTitles || 'equipo general'}.`,
+      '   Para que el sistema cree cada tarea y convoque cada rol automáticamente en el tablero, usa líneas exactas:',
+      '   `ROL_ASIGNADO: <Nombre exacto del rol>`',
+      '   `TAREA_ASIGNADA: <Título claro de la tarea> | ROL: <Nombre exacto del rol>`',
       '3) Entrega un veredicto ejecutivo consolidado con los entregables listos para el Usuario (con bloques de código descargables si corresponde) y los próximos 3 pasos concretos.',
     ].join('\n');
 
@@ -1586,8 +1694,8 @@ export function BoardroomView({
         timestamp: Date.now(),
       });
 
-      // Step 1: Director General PiAgent analyzes PiAgentCLI scan and assigns the implementing role
-      setCliRunningStatus('Director General evaluando con PiAgentCLI y asignando rol...');
+      // Step 1: Supervisor PiAgent analyzes PiAgentCLI scan and assigns the implementing role
+      setCliRunningStatus('Supervisor PiAgent evaluando con PiAgentCLI y asignando rol...');
       setRunningRoleId(directorRoleObj.id);
       setRunningLabel(`${directorRoleObj.title} invocando PiAgentCLI y asignando rol...`);
       setStreamingText('');
@@ -1613,10 +1721,11 @@ export function BoardroomView({
           ? `Rol sugerido por el usuario: ${preferredRoleObj.title}.`
           : `Catálogo de roles disponibles: ${availableTitlesList || 'ninguno adicional'}.`,
         '',
-        'Instrucciones obligatorias para ti como Director General PiAgent:',
+        'Instrucciones obligatorias para ti como Supervisor PiAgent:',
         '1. Confirma el llamado a **PiAgentCLI** y resume brevemente el diagnóstico del proyecto/archivos.',
         '2. **Asigna exactamente UN rol encargado de implementar** colocando en una línea propia el formato exacto: `ROL_ASIGNADO: <Nombre exacto del rol>`.',
-        '3. Define la arquitectura, archivos a crear/actualizar y criterios de validación para que el rol encargado implemente de inmediato.',
+        '3. Opcionalmente asigna tareas de soporte usando `TAREA_ASIGNADA: <Título> | ROL: <Nombre exacto del rol>`.',
+        '4. Define la arquitectura, archivos a crear/actualizar y criterios de validación para que el rol encargado implemente de inmediato.',
       ].join('\n');
 
       const directorTurn = await onRunRoleTurn({
@@ -1814,7 +1923,7 @@ export function BoardroomView({
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50/50 p-3 sm:p-5 lg:p-6 dark:bg-slate-950">
-      <div className="mx-auto max-w-7xl space-y-5">
+      <div className="w-full space-y-5">
         {/* Executive Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
           <div>
@@ -1842,8 +1951,8 @@ export function BoardroomView({
               <Crown className="h-3.5 w-3.5 text-amber-500" />
               <span>
                 {hasDirectorRole && activeProject.directorEnabled
-                  ? 'Director General PiAgent activo'
-                  : 'Crear Super Rol: Director General PiAgent'}
+                  ? 'Supervisor PiAgent activo'
+                  : 'Crear Super Rol: Supervisor PiAgent'}
               </span>
             </button>
 
@@ -1859,7 +1968,7 @@ export function BoardroomView({
                 setCliModalOpen(true);
               }}
               disabled={Boolean(runningRoleId || cliRunningStatus)}
-              title="El Director General convoca a PiAgentCLI para crear o actualizar proyectos (desde 0, ZIP completo o archivos de cualquier formato)"
+              title="El Supervisor PiAgent convoca a PiAgentCLI para crear o actualizar proyectos (desde 0, ZIP completo o archivos de cualquier formato)"
               className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-cyan-600 dark:border-cyan-400/50 dark:hover:bg-cyan-500 whitespace-nowrap shrink-0 transition-colors"
             >
               {cliRunningStatus ? (
@@ -2265,7 +2374,7 @@ export function BoardroomView({
               <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
                 {activeProject.tasks.length === 0 ? (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Asigna trabajos por rol para que el Director General PiAgent supervise su cumplimiento y entrega.
+                    Asigna trabajos por rol para que el Supervisor PiAgent supervise su cumplimiento y entrega.
                   </p>
                 ) : (
                   activeProject.tasks.map((t) => (
@@ -2431,7 +2540,7 @@ export function BoardroomView({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50/80 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200"
                   >
                     <ShieldCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                    <span>Supervisar y entregar (Director General)</span>
+                    <span>Supervisar y asignar (Supervisor PiAgent)</span>
                   </button>
                 </div>
               </div>

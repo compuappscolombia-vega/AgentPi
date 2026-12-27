@@ -947,9 +947,9 @@ export function ChatWorkspace({
       </div>
 
       {/* Messages Viewport */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-5 lg:px-7 sm:py-6">
         {visibleMessages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-2xl flex-col justify-center py-6">
+          <div className="mx-auto flex h-full w-full max-w-4xl flex-col justify-center py-6">
             <div className="pi-neon-card rounded-2xl p-5 sm:p-6">
               <div className="flex flex-col sm:flex-row sm:items-center gap-5">
                 {heroImgFailed ? (
@@ -1037,7 +1037,7 @@ export function ChatWorkspace({
             </div>
           </div>
         ) : (
-          <div className="mx-auto max-w-3xl space-y-6">
+          <div className="w-full space-y-6">
             {visibleMessages.map((msg) => {
               const isUser = msg.role === 'user';
               const isCurrentlySpeaking = speakingMessageId === msg.id && isSpeaking;
@@ -1224,7 +1224,7 @@ export function ChatWorkspace({
                     if (isUser) {
                       return (
                         <div
-                          className={`max-w-[92%] sm:max-w-[85%] min-w-0 rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${sentimentStyle.userContainer}`}
+                          className={`max-w-[96%] sm:max-w-[92%] lg:max-w-[88%] xl:max-w-[84%] min-w-0 rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${sentimentStyle.userContainer}`}
                         >
                           {attachmentStrip && <div className="mb-2.5">{attachmentStrip}</div>}
                           {msg.content ? (
@@ -1237,7 +1237,7 @@ export function ChatWorkspace({
                     if (!msg.content) {
                       return (
                         <div
-                          className={`max-w-[92%] sm:max-w-[85%] min-w-0 rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${sentimentStyle.assistantContainer}`}
+                          className={`max-w-[96%] sm:max-w-[92%] lg:max-w-[88%] xl:max-w-[84%] min-w-0 rounded-xl px-4 py-3 text-sm leading-relaxed transition-colors ${sentimentStyle.assistantContainer}`}
                         >
                           {attachmentStrip && <div className="mb-2.5">{attachmentStrip}</div>}
                           <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -1328,7 +1328,7 @@ export function ChatWorkspace({
 
                     return (
                       <div
-                        className={`flex ${hasCodeSegment ? 'w-full' : 'w-fit'} max-w-[92%] sm:max-w-[85%] min-w-0 flex-col gap-2.5`}
+                        className={`flex ${hasCodeSegment ? 'w-full max-w-[98%]' : 'w-fit max-w-[96%] sm:max-w-[92%] lg:max-w-[88%] xl:max-w-[84%]'} min-w-0 flex-col gap-2.5`}
                       >
                         {attachmentStrip && !firstSegmentIsMarkdown && (
                           <div
@@ -1368,7 +1368,7 @@ export function ChatWorkspace({
                           const bridgeVideos = extractAssetBridgeVideos(msg.content);
                           if (bridgeVideos.length === 0) return null;
                           return (
-                            <div className="flex w-full min-w-[260px] max-w-[560px] flex-col gap-2">
+                            <div className="flex w-full min-w-[260px] max-w-2xl flex-col gap-2">
                               {bridgeVideos.map((vid) => (
                                 <AssetBridgeVideoPlayer
                                   key={`${msg.id}-bridge-${vid.filename}`}
@@ -1519,8 +1519,8 @@ export function ChatWorkspace({
 
       {/* Autonomous Web Research & Branded MCP Executor Step Strip */}
       {webSteps && webSteps.length > 0 && (
-        <div className="border-t border-cyan-200/80 bg-cyan-50/75 px-4 py-2 text-xs text-slate-800 dark:border-cyan-900/50 dark:bg-cyan-950/30 dark:text-cyan-100">
-          <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
+        <div className="border-t border-cyan-200/80 bg-cyan-50/75 px-3 sm:px-5 lg:px-7 py-2 text-xs text-slate-800 dark:border-cyan-900/50 dark:bg-cyan-950/30 dark:text-cyan-100">
+          <div className="flex w-full flex-wrap items-center gap-2">
             {!webSteps.some((s) => s.brandId) && (
               <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
             )}
@@ -1592,8 +1592,8 @@ export function ChatWorkspace({
 
       {/* Error Banners */}
       {(streamError || voiceError) && (
-        <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300">
-          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+        <div className="border-t border-red-200 bg-red-50 px-3 sm:px-5 lg:px-7 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300">
+          <div className="flex w-full items-center justify-between gap-3">
             <span>{streamError || voiceError}</span>
             {streamError && onRetryLastMessage && !isStreaming && (
               <button
@@ -1610,8 +1610,8 @@ export function ChatWorkspace({
 
       {/* Voice Live Transcript Waveform Banner */}
       {(isListening || isTranscribingFallback || interimTranscript) && (
-        <div className="px-4 py-2 sm:px-6">
-          <div className="pi-neon-card mx-auto flex max-w-3xl items-center justify-between gap-4 rounded-xl px-4 py-2.5 text-xs">
+        <div className="px-3 py-2 sm:px-5 lg:px-7">
+          <div className="pi-neon-card flex w-full items-center justify-between gap-4 rounded-xl px-4 py-2.5 text-xs">
             <div className="flex min-w-0 items-center gap-3">
               <VoiceWaveform
                 levels={audioLevels}
@@ -1645,8 +1645,8 @@ export function ChatWorkspace({
 
       {/* Voice Audio Playback Waveform Banner */}
       {isSpeaking && !isListening && (
-        <div className="px-4 py-2 sm:px-6">
-          <div className="pi-neon-card mx-auto flex max-w-3xl items-center justify-between gap-4 rounded-xl px-4 py-2 text-xs">
+        <div className="px-3 py-2 sm:px-5 lg:px-7">
+          <div className="pi-neon-card flex w-full items-center justify-between gap-4 rounded-xl px-4 py-2 text-xs">
             <div className="flex items-center gap-3">
               <VoiceWaveform levels={audioLevels} mode="speaking" />
               <span className="font-medium text-slate-900 dark:text-white">
@@ -1683,7 +1683,7 @@ export function ChatWorkspace({
             void handleFilesAdded(e.dataTransfer.files);
           }
         }}
-        className="border-t border-slate-200 bg-white/95 p-3 sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-900"
+        className="border-t border-slate-200 bg-white/95 p-3 sm:px-5 lg:px-7 sm:py-3.5 dark:border-slate-800 dark:bg-slate-900"
       >
         <input
           ref={fileInputRef}
@@ -1700,7 +1700,7 @@ export function ChatWorkspace({
         />
 
         <div
-          className={`pi-neon-card relative mx-auto max-w-3xl rounded-xl p-2 transition-colors ${roleTheme.focusRing} ${
+          className={`pi-neon-card relative w-full rounded-xl p-2 transition-colors ${roleTheme.focusRing} ${
             isDraggingFiles ? 'ring-2 ring-blue-500 bg-blue-50/40 dark:bg-blue-950/30' : ''
           }`}
         >

@@ -1607,4 +1607,40 @@ html[data-low-graphics="true"] .pi-gear-3d-active {
   }
 }
 
+/* ============================================================================
+   Transiciones suaves de navegación superior y cambio entre vistas
+   (Conversación <-> Mesa Redonda y resto del espacio de trabajo)
+   ============================================================================ */
+@keyframes pi-view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
 
+.pi-view-transition {
+  animation: pi-view-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+.pi-nav-indicator-pill,
+.pi-nav-indicator-bar {
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+  will-change: transform, width;
+}
+
+html[data-low-graphics="true"] .pi-view-transition,
+html[data-low-graphics="true"] .pi-nav-indicator-pill,
+html[data-low-graphics="true"] .pi-nav-indicator-bar {
+  animation: none !important;
+  transition: none !important;
+  transform: none !important;
+  will-change: auto !important;
+}

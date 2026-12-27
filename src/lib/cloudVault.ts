@@ -315,8 +315,18 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
       : [...DEFAULT_CLOUD_MEMORY_CATEGORIES],
     voiceLanguage: clampString(cfg.voiceLanguage || 'auto', 16),
     autoSpeakReplies: Boolean(cfg.autoSpeakReplies),
-    voiceRate: Math.min(2.5, Math.max(0.5, Number(cfg.voiceRate ?? 1.05))),
+    voiceRate: Math.min(1.5, Math.max(0.75, Number(cfg.voiceRate ?? 1.05))),
+    voicePitch: Math.min(1.25, Math.max(0.75, Number(cfg.voicePitch ?? 1.0))),
     continuousVoiceMode: Boolean(cfg.continuousVoiceMode),
+    authorizedPrincipals: Array.isArray(cfg.authorizedPrincipals)
+      ? Array.from(
+          new Set(
+            cfg.authorizedPrincipals
+              .map((p) => clampString(String(p || '').trim(), 80))
+              .filter(Boolean),
+          ),
+        ).slice(0, 12)
+      : ['Director General CEO DiegoM', 'Diego Monroy'],
     userNotes: clampString(cfg.userNotes || '', 4000),
     theme,
     customLogoDataUrl:

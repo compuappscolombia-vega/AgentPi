@@ -194,6 +194,7 @@ function pickBestNaturalVoice(
 interface UseVoiceEngineOptions {
   language: VoiceLanguage;
   rate: number;
+  pitch?: number;
   onFinalTranscript: (transcript: string, mode: 'voice') => void;
 }
 
@@ -210,7 +211,7 @@ function decodeBase64ToBlob(base64: string, mimeType: string): Blob {
   return new Blob([bytes], { type: mimeType || 'audio/wav' });
 }
 
-export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEngineOptions) {
+export function useVoiceEngine({ language, rate, pitch = 1.0, onFinalTranscript }: UseVoiceEngineOptions) {
   const [isListening, setIsListening] = useState(false);
   const [isTranscribingFallback, setIsTranscribingFallback] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
@@ -443,10 +444,10 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
         const baseRate = rate * (voiceMeta?.rateOffset ?? 1);
         const clampedRate = Math.max(0.84, Math.min(1.3, baseRate));
         utterance.rate = clampedRate;
-        const basePitch = voiceMeta?.pitchOffset ?? 1;
+        const basePitch = (voiceMeta?.pitchOffset ?? 1) * pitch;
         utterance.pitch = Math.max(
-          0.82,
-          Math.min(1.18, phrase.endsWith('?') ? basePitch + 0.04 : basePitch),
+          0.75,
+          Math.min(1.25, phrase.endsWith('?') ? basePitch + 0.04 : basePitch),
         );
 
         utterance.onend = () => {
@@ -474,7 +475,7 @@ export function useVoiceEngine({ language, rate, onFinalTranscript }: UseVoiceEn
 
       speakNext();
     },
-    [rate],
+    [pitch, rate],
   );
 
   const speakText = useCallback(

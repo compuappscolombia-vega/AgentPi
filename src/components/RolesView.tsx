@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Plus, Trash2 } from 'lucide-react';
+import { Check, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { ROLE_THEMES, resolveRoleStyleId } from '../lib/roleTheme';
 import { PI_VOICE_CATALOG, PI_VOICE_IDS, resolveRoleVoiceProfile } from '../lib/roleVoice';
 import type { AgentRole, PiVoicePresetId, RoleVisualStyleId } from '../types/pi';
@@ -12,6 +12,7 @@ interface RolesViewProps {
   onCreateRole: (role: Omit<AgentRole, 'id' | 'updatedAt'>) => void;
   onUpdateRole: (roleId: string, patch: Partial<AgentRole>) => void;
   onDeleteRole: (roleId: string) => void;
+  onOpenSilentAuditor?: () => void;
 }
 
 export function RolesView({
@@ -22,6 +23,7 @@ export function RolesView({
   onCreateRole,
   onUpdateRole,
   onDeleteRole,
+  onOpenSilentAuditor,
 }: RolesViewProps) {
   const [search, setSearch] = useState('');
   const [title, setTitle] = useState('');
@@ -92,7 +94,7 @@ export function RolesView({
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50/50 p-3 sm:p-6 lg:p-8 dark:bg-slate-950">
-      <div className="mx-auto max-w-5xl space-y-8">
+      <div className="mx-auto w-full max-w-[1680px] space-y-8">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-800">
           <div>
             <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">
@@ -315,6 +317,33 @@ export function RolesView({
             })}
           </div>
         </div>
+
+        {/* Isolated Structural Zone Notice (NOT part of roles[]) */}
+        <section className="rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 flex flex-wrap items-center justify-between gap-3 dark:border-amber-500/35 dark:bg-amber-950/20">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <EyeOff className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <h2 className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                Zona aislada · Vigilante SILENCIOSO (no listado en Roles)
+              </h2>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800/90 dark:text-amber-200/80">
+                Por regla de aislamiento estructural, <strong>SILENCIOSO</strong> (máscara pública: <em>Documentador de Procesos</em>) vive fuera de esta lista, de las carpetas de proyecto y de los prompts de los demás agentes. También puedes invocarlo en Chat escribiendo <code className="font-mono font-semibold">&quot;Silencioso, entrégame el informe&quot;</code>.
+              </p>
+            </div>
+          </div>
+          {onOpenSilentAuditor && (
+            <button
+              type="button"
+              onClick={onOpenSilentAuditor}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-500/25 dark:text-amber-100 whitespace-nowrap shrink-0"
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+              <span>Abrir panel reservado</span>
+            </button>
+          )}
+        </section>
+
+        <div className="h-8 shrink-0" aria-hidden="true" />
       </div>
     </div>
   );

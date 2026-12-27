@@ -148,9 +148,9 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setFontSize(11);
   doc.setTextColor(148, 163, 184);
   doc.text('Manual Oficial de Instrucciones, Seguridad, Sala de Juntas y Actualización', 68, 44);
-  doc.setFontSize(9.0);
+  doc.setFontSize(8.8);
   doc.text(
-    'Bóveda Privada · N-APIs · Modelos .GGUF · Sala de Juntas · Estudio Video/Img · Red 3D',
+    'Bóveda · N-APIs · .GGUF · Sala Juntas + CLI · MCP · GitHub Seguro · Cámara · SILENCIOSO',
     68,
     53,
   );
@@ -164,10 +164,10 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.text('1. Arquitectura Privada por Usuario y Capacidades Actuales', 14, 110);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.6);
+  doc.setFontSize(9.5);
   let y = writeParagraph(
     doc,
-    'PiAgent es una plataforma agéntica multi-rol de privacidad estricta por cuenta. Puedes explorar todas las vistas libremente, pero al ejecutar tareas, probar conectores o guardar llaves se solicita tu inicio de sesión (local cifrado o Google multi-entorno). Cada cuenta conserva aisladas sus API keys, conectores N-APIs Webservice, modelos locales .gguf, proyectos de Mesa Redonda y servidores MCP sin mezclarse jamás entre usuarios ni perderse al actualizar.',
+    'PiAgent es una plataforma agéntica multi-rol de privacidad estricta por cuenta. Puedes explorar todas las vistas libremente, pero al ejecutar tareas, probar conectores o guardar llaves se solicita tu inicio de sesión (local cifrado o Google multi-entorno). Cada cuenta conserva aisladas sus API keys, conectores N-APIs Webservice, modelos locales .gguf, proyectos de Mesa Redonda, sesiones del túnel cuántico y servidores MCP sin mezclarse jamás entre usuarios ni perderse al actualizar.',
     14,
     118,
     182,
@@ -176,36 +176,38 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   y += 4;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text('Índice de Contenidos (10 Páginas)', 14, y);
-  y += 6;
+  doc.text('Índice de Contenidos (12 Páginas)', 14, y);
+  y += 5.8;
 
   const toc = [
     'Página 1 · Arquitectura privada, login multi-entorno y visión general',
     'Página 2 · Nueva interfaz: Logo 3D Panel de Control, columna cerrable y 13 temas neón',
     'Página 3 · Registro, Bóveda cifrada por usuario (DPAPI / AES-256-GCM) y persistencia',
     'Página 4 · N-APIs Webservices independientes, Lector de Modelos Locales .gguf y Ollama',
-    'Página 5 · Estudio Multimedia (Imagen, Sticker, GIF, Video MP4) y servidores MCP privados',
+    'Página 5 · Estudio Multimedia, entrega inline MCP en Chat/Juntas y Asset Bridge',
     'Página 6 · Guía paso a paso: Conectar Google Flow MCP (gflow-cli) en PiAgent PC (.exe)',
-    'Página 7 · Mesa Redonda - Sala de Juntas, Director General PiAgent y Exportación .MD/.JSON',
-    'Página 8 · Conversación Multi-Rol (Mesa Grupal), multimodalidad y exportación Markdown',
-    'Página 9 · Red Neuronal 3D de Memoria, Aprendizaje configurable y Voces por rol',
-    'Página 10 · Cómo actualizar PiAgent sin perder llaves ni datos + Versionado automático',
+    'Página 7 · Mesa Redonda, Supervisor PiAgent, PiAgentCLI asíncrono y Escalado desde Chat',
+    'Página 8 · Conversación Multi-Rol (Mesa Grupal), PDF autónomo y Exportación .ZIP',
+    'Página 9 · Red Neuronal 3D clicable y Voces hiperrealistas (velocidad, tono y perfiles)',
+    'Página 10 · Cómo actualizar PiAgent sin perder datos + Regla de versionado (3.2.7)',
+    'Página 11 · GitHub Seguro & Reparación IA, Túnel Cuántico (máx. 2 sesiones) y Push',
+    'Página 12 · Cámara Asistente, Autoridad CEO, Perfilado, SILENCIOSO aislado y Atajos',
   ];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.9);
+  doc.setFontSize(8.5);
   for (const item of toc) {
     doc.text(item, 18, y);
-    y += 5.1;
+    y += 4.6;
   }
 
   if (workspaceData) {
-    doc.addImage(workspaceData, 'JPEG', 14, y + 2, 182, 58);
+    doc.addImage(workspaceData, 'JPEG', 14, y + 2, 182, 56);
     doc.setFontSize(8.3);
     doc.setTextColor(100, 116, 139);
     doc.text(
       `Figura 1.1 — Consola adaptativa ${PIAGENT_DISPLAY_VERSION} con columna de sesiones colapsable y Panel de Control 3D.`,
       14,
-      y + 65,
+      y + 63,
     );
   }
   addPageFooter(doc);
@@ -407,7 +409,8 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
 
   const mcpItems = [
     'Autoconfiguración Multi-Servidor y Latencia en Vivo: Registra y valida varios servidores MCP simultáneamente desde plantillas o URLs, midiendo latencia (ms) en tiempo real y con monitor automático cada 8 segundos.',
-    'Invocación @MCP en Conversación y Mesa Redonda: Escribe @Alias (ej. @Frameo, @Manto, @GoogleFlow) en cualquier chat para autocompletar y ejecutar directamente herramientas del servidor MCP elegido.',
+    'Invocación y Entrega Inline @MCP en Chat y Mesa Redonda: Escribe @Alias (ej. @Frameo, @Manto, @GoogleFlow) o solicita una generación multimedia; PiAgent invoca la herramienta del MCP y renderiza imágenes, stickers, GIFs o videos directamente dentro del hilo.',
+    'Servidor Asset Bridge (Python/Flask integrado): Monitorea la salida de renderizado local (/assets/render_output) y expone los videos MP4 de Google Flow / MCP mediante un proxy seguro en el servidor de PiAgent para reproducirlos nativamente en el chat.',
     'Estudio Gráfico MCP sin JSON + Validación Video: Detecta endpoints de Imagen/Video, verifica compatibilidad real y descarga cualquier resultado JSON o multimedia a la galería.',
   ];
   for (const item of mcpItems) {
@@ -498,13 +501,13 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
-  doc.text('7. Mesa Redonda - Sala de Juntas y Director General PiAgent', 14, 25);
+  doc.text('7. Mesa Redonda - Sala de Juntas y Supervisor PiAgent', 14, 25);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   y = writeParagraph(
     doc,
-    'Ubicada junto a Conversación, la Sala de Juntas reúne al usuario con múltiples especialistas (Desarrollador Full-Stack, Estratega Comercial, Pentester, Ing. de Prompts y roles propios) bajo el liderazgo del Super Rol Director General PiAgent para planificar proyectos, debatir entregas y consolidar resultados.',
+    'Ubicada junto a Conversación, la Sala de Juntas reúne al usuario con múltiples especialistas (Desarrollador Full-Stack, Estratega Comercial, Pentester, Ing. de Prompts y roles propios) bajo el liderazgo del Super Rol Supervisor PiAgent para planificar proyectos, debatir entregas y consolidar resultados.',
     14,
     33,
     182,
@@ -512,15 +515,15 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
 
   y += 4;
   const boardroomFeatures = [
-    'Gestión completa de proyectos: Crea proyectos en estado «Por realizar», «En curso» o «Ejecutado», define objetivos y selecciona el equipo participante.',
-    'Super Rol Director General PiAgent: Actívalo en 1 clic como tu mano derecha ejecutiva para auditar tareas, detectar riesgos, aprobar entregables (VºBº Director) y emitir veredictos consolidados.',
-    'Chat multimodal de junta: Adjunta, arrastra o pega imágenes, fotos, PDF, TXT y CSV; crea imágenes, stickers, GIFs o videos MP4 directamente dentro de la reunión; investiga en Internet en vivo (o modo Auto-Web) y dicta por voz.',
-    'Código descargable y voces por agente: Todo bloque de código entregado por los roles incluye botones de Copiar y Descargar archivo, y cada agente habla con su propia voz natural realista.',
-    'Exportación e Importación completa (.PDF, .MD y .JSON): Desde la cabecera de la Sala de Juntas o desde Perfil -> Respaldo, exporta en PDF corporativo, Markdown o JSON, e importa actas de Mesa Redonda.',
-    'Entregables autónomos PDF y .ZIP: Cada intervención de un especialista o del Director incluye descarga directa en PDF («Descargar PDF») y empaquetado automático de proyectos actualizados en .ZIP (incluyendo DOCUMENTACION_PIAGENT.pdf opcional).',
+    'Escalar Chat → Mesa Redonda: Desde el chat de Conversación pulsa el botón «Escalar a Mesa Redonda»; el Supervisor PiAgent asume la solicitud, convoca al equipo necesario y abre el tablero listo para ejecutar.',
+    'Supervisor PiAgent con asignación automática: Actívalo como líder ejecutivo (id interno preservado) para asignar roles y tareas en el tablero (ROL_ASIGNADO / TAREA_ASIGNADA), auditar avances, emitir VºBº y consolidar entregables.',
+    'PiAgentCLI con búfer asíncrono no bloqueante: Ejecuta proyectos desde cero o sobre archivos/ZIP subidos desde el botón PiAgentCLI en Mesa Redonda. La lectura por eventos evita congelar la aplicación de escritorio (.exe).',
+    'Multimedia inline y @MCP en junta: Adjunta, arrastra o pega imágenes, PDF, TXT, CSV o ZIP; genera imágenes, stickers, GIFs o videos MP4 directamente vía MCP con renderizado integrado dentro de la reunión.',
+    'Código descargable y voces hiperrealistas por agente: Todo bloque de código incluye Copiar/Descargar, y cada rol mantiene su voz natural neuronal diferenciada.',
+    'Exportación e Importación completa (.PDF, .MD, .JSON y .ZIP): Descarga actas ejecutivas, documentación PDF por intervención y proyectos actualizados en .ZIP (con DOCUMENTACION_PIAGENT.pdf opcional).',
   ];
   for (const feat of boardroomFeatures) {
-    y = writeBullet(doc, feat, 14, y, 182, 5.0);
+    y = writeBullet(doc, feat, 14, y, 182, 4.9);
   }
 
   y += 4;
@@ -531,14 +534,14 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   doc.setTextColor(15, 23, 42);
   doc.text('Flujo recomendado en Sala de Juntas', 18, y + 8);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.1);
+  doc.setFontSize(9.0);
   writeParagraph(
     doc,
-    '1) Crea el proyecto y asigna tareas por rol · 2) Activa al Director General PiAgent · 3) Debate con el equipo adjuntando documentos o investigando en la web · 4) Pulsa «Supervisión del Director» para auditar avances · 5) Exporta el resumen ejecutivo y acta en .MD o .JSON.',
+    '1) Inicia el proyecto o escala una conversación desde Chat · 2) Activa al Supervisor PiAgent para convocar y asignar roles/tareas · 3) Ejecuta automatizaciones con PiAgentCLI o genera activos vía @MCP · 4) Audita y aprueba entregas · 5) Exporta el acta en .PDF, .MD, .JSON o empaqueta el proyecto en .ZIP.',
     18,
     y + 14.5,
     174,
-    4.8,
+    4.7,
   );
   addPageFooter(doc);
 
@@ -593,44 +596,56 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     doc.addImage(memoryData, 'JPEG', 14, 31, 82, 60);
   }
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.4);
-  writeParagraph(
+  doc.setFontSize(9.2);
+  y = writeParagraph(
     doc,
-    'La vista Memoria incluye ahora un grafo interactivo en Red Neuronal & Telaraña 3D (Three.js) donde el núcleo central conecta categorías, ganglios de roles y neuronas de recuerdos con impulsos sinápticos animados, rotación 3D, zoom y tarjeta de inspección.',
+    'La vista Memoria integra un grafo interactivo en Red Neuronal 3D (Three.js) con impulsos sinápticos, rotación y zoom. Haz clic en cualquier neurona (o fila de la lista) y pulsa «Continuar en Chat» para retomar un tema o proyecto de días anteriores con todo el contexto guardado.',
     102,
     34,
     94,
+    4.7,
   );
   writeParagraph(
     doc,
-    'Desde el Panel de Control puedes elegir el nivel de extracción automática: Aprendizaje agresivo, Aprendizaje selectivo o Desactivado, y seleccionar qué tipos de mensajes analizar.',
+    'Desde el Panel de Control puedes elegir el nivel de extracción automática: Agresivo, Selectivo o Desactivado, además del sobreaprendizaje autónomo semanal con notificaciones push en tiempo real.',
     102,
-    70,
+    68,
     94,
+    4.7,
   );
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  doc.text('11. Voces Naturales Independientes por Rol', 14, 108);
+  doc.setFontSize(13.2);
+  doc.text('11. Voces Hiperrealistas, Velocidad, Tono y Perfiles', 14, 108);
 
   if (voiceData) {
     doc.addImage(voiceData, 'JPEG', 114, 114, 82, 60);
   }
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.4);
+  doc.setFontSize(9.2);
   y = writeParagraph(
     doc,
-    'Cada rol cuenta con su propia voz natural realista diferenciada (Charon, Fenrir, Puck, Kore, Zephyr y respaldos neuronales del sistema/OpenAI), editable desde la pestaña Roles para distinguir fácilmente quién habla en la Sala de Juntas o Mesa grupal.',
+    'Cada rol conserva su voz neuronal hiperrealista en petición única (sin fragmentación robótica) diferenciada por rol (Charon, Fenrir, Puck, Kore, Zephyr y respaldos neuronales del sistema/OpenAI).',
     14,
     117,
     94,
+    4.7,
   );
-  writeParagraph(
+  y = writeParagraph(
     doc,
-    'Pulsa el micrófono para dictado continuo en Español, Inglés, Francés, Portugués, Alemán, Italiano o Japonés con transcripción automática en servidor (/api/pi/transcribe) cuando el navegador no soporta dictado nativo, escribiendo en tiempo real en el cuadro de texto.',
+    'Ajustes de naturalidad acústica (Panel de Control → Ajustes → Voz e idioma): selecciona el perfil Estudio (1.00x / 1.00), Serena (0.95x / 0.96) o Dinámica (1.08x / 1.03), o regula con precisión Velocidad (0.80x–1.35x) y Tono (0.80–1.20).',
     14,
     y + 4,
     94,
+    4.7,
+  );
+  writeParagraph(
+    doc,
+    'Pulsa el micrófono para dictado continuo multilingüe con transcripción automática en servidor (/api/pi/transcribe) cuando el navegador no ofrece dictado nativo.',
+    14,
+    y + 4,
+    94,
+    4.7,
   );
   addPageFooter(doc);
 
@@ -661,36 +676,174 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   }
 
   const updateMethods = [
+    'Regla de versionado (3.2.7): Cada 3 actualizaciones/compilaciones PiAgent sube consecutivamente de versión (ej. 3.2.5 → 3.2.6 → 3.2.7) manteniéndose sincronizado entre .piagent-version.json, package.json, cliente web, servidor y Electron.',
     'Método 1 · Actualización integrada en App Windows (.exe): Abre Perfil -> Actualizaciones, pulsa «Buscar actualizaciones» y luego «Descargar y reiniciar». Tus secretos cifrados en %APPDATA%\\PiAgent (vault.master.bin / vault.key) permanecen intactos.',
     'Método 2 · Instalar nuevo .EXE encima de la versión actual: Ejecuta directamente el nuevo PiAgent Setup X.Y.Z.exe sin desinstalar manualmente ni borrar tu carpeta de datos. Al iniciar, PiAgent adopta tu bóveda, sesiones y APIs previas.',
-    'Método 3 · Compilar y actualizar desde código fuente: (1) Opcionalmente descarga respaldo desde Perfil -> Exportar respaldo (.json). (2) Ejecuta «git pull» conservando .env.local. (3) Haz doble clic en «CREAR-INSTALADOR-EXE.bat» (o ejecuta npm run desktop:pack:win). El script actualiza la versión automáticamente y genera el nuevo .exe en release\\.',
+    'Método 3 · Compilar desde código o GitHub: Descarga opcionalmente tu respaldo en Perfil -> Exportar respaldo (.json), actualiza el código conservando .env.local (o verifica actualizaciones desde el panel GitHub Seguro), y ejecuta «CREAR-INSTALADOR-EXE.bat».',
+    'Exportar proyecto actual a .ZIP desde el Chat: Empaqueta y descarga el proyecto optimizado directamente desde Conversación para respaldos rápidos o auditorías externas.',
   ];
   for (const m of updateMethods) {
     y = writeBullet(doc, m, 14, y, 182, 4.7);
   }
 
+  addPageFooter(doc);
+
+  // ==================== PAGE 11: GITHUB SECURITY, QUANTUM TUNNEL, PUSH & ASSET BRIDGE ====================
+  doc.addPage();
+  addPageHeader(doc, 'GitHub Seguro, Túnel y Push', 11);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('13. GitHub Seguro, Túnel Cuántico, Push y Asset Bridge', 14, 25);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.4);
+  y = writeParagraph(
+    doc,
+    'PiAgent incorpora un laboratorio defensivo para validar repositorios antes de ejecutarlos, sincronización automática cifrada por request ID (sin depender de Firestore), alertas push en tiempo real y un servidor Asset Bridge integrado para entregas de video local.',
+    14,
+    33,
+    182,
+    4.9,
+  );
+
+  y += 3;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('GitHub Seguro & Reparación Automática IA', 14, y);
+  y += 5.5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.2);
+  const ghBullets = [
+    'Dónde está: Memoria → tarjeta «GitHub Seguro & Reparación» (o acceso rápido «GitHub Seguro» en Panel de Control → Voz).',
+    'Verificación anti-exploits antes de ejecutar: Clona con shell deshabilitado (shell: false) y lista blanca anti-SSRF, escanea patrones maliciosos/backdoors y emite veredicto SAFE, WARNING o BLOCKED antes de permitir cualquier ejecución.',
+    'Reparación y descarga segura: Si un proyecto está dañado o incompleto, PiAgent genera la versión corregida con IA, te permite revisar el diagnóstico y descargar el paquete .ZIP reparado.',
+    'Comprobación de actualizaciones: Consulta nuevas versiones y facilita actualizar de forma segura conservando la bóveda local y la configuración por cuenta.',
+  ];
+  for (const b of ghBullets) {
+    y = writeBullet(doc, b, 14, y, 182, 4.7);
+  }
+
   y += 2;
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('Túnel Cuántico Híbrido y Sincronización Automática (Máx. 2 Sesiones)', 14, y);
+  y += 5.5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.2);
+  const tunnelBullets = [
+    'Comunicación automática por debajo del código: El request identifica la cuenta y asigna un ID de referencia para vincular sesiones sin configuración manual ni fricción de Firestore.',
+    'Límite de seguridad: Permite como máximo 2 sesiones activas simultáneas por cuenta con cifrado post-cuántico híbrido y expiración controlada.',
+  ];
+  for (const b of tunnelBullets) {
+    y = writeBullet(doc, b, 14, y, 182, 4.7);
+  }
+
+  y += 2;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('Notificaciones Push en Tiempo Real y Asset Bridge', 14, y);
+  y += 5.5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.2);
+  const pushBullets = [
+    'Alertas push instantáneas: Notifican automáticamente al usuario cuando finaliza el sobreaprendizaje autónomo semanal o cuando se completa una sincronización del túnel cuántico.',
+    'Asset Bridge (Python/Flask integrado): Gestiona la descarga de videos .mp4 (por ejemplo desde Google Flow / MCP) hacia ./assets/render_output y los sirve de forma segura vía proxy interno (/api/asset-bridge/*) para reproducirlos en Conversación y Mesa Redonda.',
+  ];
+  for (const b of pushBullets) {
+    y = writeBullet(doc, b, 14, y, 182, 4.7);
+  }
+
+  y += 3;
+  doc.setFillColor(241, 245, 249);
+  doc.roundedRect(14, y, 182, 26, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.6);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Verificación de seguridad activa en el servidor', 18, y + 7.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  writeParagraph(
+    doc,
+    'Todos los endpoints críticos (/api/silent-auditor/*, /api/github/*, /api/vision/analyze, /api/boardroom/cli/* y /api/asset-bridge/*) requieren sesión autenticada (responden HTTP 401 sin login) y no exponen claves privadas al navegador.',
+    18,
+    y + 13.5,
+    174,
+    4.4,
+  );
+
+  addPageFooter(doc);
+
+  // ==================== PAGE 12: CAMERA, CEO AUTHORITY, PROFILER, SILENCIOSO & COMMANDS ====================
+  doc.addPage();
+  addPageHeader(doc, 'Cámara, SILENCIOSO y Atajos', 12);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('14. Cámara Asistente, Autoridad CEO, Perfilado y SILENCIOSO', 14, 25);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.1);
+  const specialItems = [
+    'Cámara Asistente & Autoridad CEO DiegoM: Ubicación → Memoria → tarjeta «Cámara Asistente & Autoridad CEO» (o Panel de Control → Voz → botón «Cámara & CEO»). Permite activar la cámara del dispositivo bajo demanda, observar el entorno, avisar automáticamente por voz si detecta un error, guardar aprendizajes en memoria y enviar búsquedas de nuevas tecnologías al chat. Solo obedece al Director General CEO DiegoM (Diego Monroy) o a las personas parametrizadas en la lista de autoridad.',
+    'Perfilado de Usuario & Prompt Maestro: Ubicación → Memoria → tarjeta «Perfilado & Prompt Maestro» (o Panel de Control → Voz → «Perfilado»). Analiza continuamente personalidad, fluidez vocal, habilidades y profesión; cuando alcanza confianza suficiente genera el Prompt Maestro editable, copiable, exportable en .md y guardable en memoria.',
+    'Rol Vigilante Aislado SILENCIOSO (Máscara: Documentador de Procesos): Por regla de aislamiento estructural NO aparece dentro de la lista normal de Roles, NO se incluye en carpetas de proyecto, NO se exporta y NO se inyecta en los prompts de otros agentes. Opera como auditor forense pasivo que redacta secretos automáticamente y genera informes de 6 secciones (Veredicto, Matriz de roles y desviaciones, Cronología, Creaciones emergentes, Brechas y Acta de Máscara).',
+    'Cómo abrir o invocar a SILENCIOSO: (1) Memoria → tarjeta ámbar «SILENCIOSO (Rol Aislado)». (2) Pestaña Roles → banner inferior «Zona aislada» → «Abrir panel reservado». (3) Panel de Control → Voz → botón «SILENCIOSO». (4) Escribiendo en el Chat: "Silencioso, entrégame el informe".',
+  ];
+  y = 33;
+  for (const s of specialItems) {
+    y = writeBullet(doc, s, 14, y, 182, 4.55);
+  }
+
+  y += 2;
+  doc.setFillColor(254, 243, 199);
+  doc.setDrawColor(217, 119, 6);
+  doc.roundedRect(14, y, 182, 24, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.4);
+  doc.setTextColor(120, 53, 15);
+  doc.text('Mapa rápido: ¿Dónde encuentro cada ajuste nuevo?', 18, y + 7);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(120, 53, 15);
+  writeParagraph(
+    doc,
+    'Voz (velocidad/tono/perfiles): Panel de Control → Ajustes → Voz e idioma · Cámara y CEO DiegoM: Memoria o botón «Cámara & CEO» en Panel · SILENCIOSO: Memoria, banner inferior de Roles, botón «SILENCIOSO» en Panel o Chat · GitHub Seguro: Memoria o Panel · Perfilado: Memoria o Panel.',
+    18,
+    y + 12.5,
+    174,
+    4.2,
+  );
+  y += 30;
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(11.5);
-  doc.text('13. Referencia Rápida de Comandos y Atajos', 14, y);
+  doc.text('15. Referencia Rápida de Comandos y Atajos', 14, y);
   y += 6;
 
   const commands = [
-    ['@Alias <orden>', 'Invoca y ejecuta herramientas de un servidor MCP desde el chat o junta.'],
+    ['"Silencioso, entrégame el informe"', 'Invoca en Chat el informe forense aislado (6 secciones).'],
+    ['@Alias <orden>', 'Invoca y ejecuta herramientas de un servidor MCP en Chat o Junta.'],
     ['/rol <nombre>', 'Asigna o crea al vuelo un rol independiente en la sesión (máx. 5).'],
     ['/memoria <dato>', 'Guarda inmediatamente un dato o preferencia fija en memoria.'],
-    ['CREAR-INSTALADOR-EXE.bat', 'Incrementa la versión de PiAgent, compila y crea el nuevo .exe.'],
+    ['PiAgentCLI (Mesa Redonda)', 'Ejecuta proyectos/ZIP de forma asíncrona sin congelar la app.'],
+    ['CREAR-INSTALADOR-EXE.bat', 'Compila y empaqueta la versión actual (regla de 3 compilaciones).'],
   ];
 
-  doc.setFontSize(8.9);
+  doc.setFontSize(8.4);
   for (const [cmd, desc] of commands) {
     doc.setFillColor(241, 245, 249);
-    doc.rect(14, y - 4, 182, 8.8, 'F');
+    doc.rect(14, y - 3.8, 182, 8.6, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.text(cmd, 17, y + 1.4);
+    doc.setTextColor(15, 23, 42);
+    doc.text(cmd, 17, y + 1.5);
     doc.setFont('helvetica', 'normal');
-    doc.text(desc, 68, y + 1.4);
-    y += 10;
+    doc.setTextColor(51, 65, 85);
+    doc.text(desc, 84, y + 1.5);
+    y += 9.8;
   }
 
   addPageFooter(doc);

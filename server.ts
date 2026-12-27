@@ -39,6 +39,9 @@ import {
 import { registerAssetBridgeRoutes } from './server/assetBridge.ts';
 import { registerProjectZipExportRoutes } from './server/projectZipExport.ts';
 import { registerBoardroomCliRoutes } from './server/boardroomCliBridge.ts';
+import { registerSilentAuditorRoutes } from './server/silentAuditor.ts';
+import { registerGitHubSecurityRoutes } from './server/githubSecurityLab.ts';
+import { registerVisionAssistantRoutes } from './server/visionAssistant.ts';
 import {
   activateLocalModel,
   readGgufHeaderSummary,
@@ -713,6 +716,9 @@ async function startServer() {
   registerAssetBridgeRoutes(app, requireAuthScope);
   registerProjectZipExportRoutes(app, requireAuthScope);
   registerBoardroomCliRoutes(app, requireAuthScope);
+  registerSilentAuditorRoutes(app, requireAuthScope);
+  registerGitHubSecurityRoutes(app, requireAuthScope);
+  registerVisionAssistantRoutes(app, requireAuthScope);
 
   app.get('/api/system/version', (_req, res) => {
     const latestState = syncPersistedVersionState(PIAGENT_VERSION);

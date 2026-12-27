@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Brain,
@@ -54,6 +54,12 @@ const NAV_ITEMS: Array<{
   { id: 'profile', label: 'Perfil', icon: UserCircle2 },
 ];
 
+interface IndicatorRect {
+  left: number;
+  width: number;
+  ready: boolean;
+}
+
 export function TopBar({
   activeView,
   accentBarClass,
@@ -70,20 +76,76 @@ export function TopBar({
   const resolvedLogo = logoSrc?.trim() || PI_ASSETS.logo;
   const is3d = iconStyle !== 'flat';
 
+  const desktopNavRef = useRef<HTMLDivElement | null>(null);
+  const desktopItemRefs = useRef<Partial<Record<WorkspaceView, HTMLButtonElement | null>>>({});
+  const [desktopIndicator, setDesktopIndicator] = useState<IndicatorRect>({
+    left: 0,
+    width: 0,
+    ready: false,
+  });
+
+  const mobileNavRef = useRef<HTMLDivElement | null>(null);
+  const mobileItemRefs = useRef<Partial<Record<WorkspaceView, HTMLButtonElement | null>>>({});
+  const [mobileIndicator, setMobileIndicator] = useState<IndicatorRect>({
+    left: 0,
+    width: 0,
+    ready: false,
+  });
+
+  const updateIndicators = useCallback(() => {
+    const dContainer = desktopNavRef.current;
+    const dBtn = desktopItemRefs.current[activeView];
+    if (dContainer && dBtn && dBtn.offsetWidth > 0) {
+      setDesktopIndicator({
+        left: dBtn.offsetLeft,
+        width: dBtn.offsetWidth,
+        ready: true,
+      });
+    }
+
+    const mContainer = mobileNavRef.current;
+    const mBtn = mobileItemRefs.current[activeView];
+    if (mContainer && mBtn && mBtn.offsetWidth > 0) {
+      setMobileIndicator({
+        left: mBtn.offsetLeft,
+        width: mBtn.offsetWidth,
+        ready: true,
+      });
+    }
+  }, [activeView]);
+
+  useLayoutEffect(() => {
+    updateIndicators();
+  }, [updateIndicators, sessionsSidebarOpen, controlPanelOpen, iconStyle]);
+
+  useEffect(() => {
+    window.addEventListener('resize', updateIndicators);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateIndicators);
+      if (desktopNavRef.current) ro.observe(desktopNavRef.current);
+      if (mobileNavRef.current) ro.observe(mobileNavRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', updateIndicators);
+      ro?.disconnect();
+    };
+  }, [updateIndicators]);
+
   useEffect(() => {
     setLogoError(false);
   }, [resolvedLogo]);
 
   return (
-    <header className="shrink-0 border-b border-slate-200 bg-white px-2 sm:px-4 lg:px-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex h-13 sm:h-14 items-center justify-between gap-1.5 sm:gap-4 lg:gap-6 min-w-0">
+    <header className="shrink-0 border-b border-slate-200/90 bg-white/95 backdrop-blur-md px-2 sm:px-4 lg:px-5 transition-colors duration-200 dark:border-slate-800/90 dark:bg-slate-900/95">
+      <div className="flex h-13 sm:h-14 items-center justify-between gap-1.5 sm:gap-3 lg:gap-5 min-w-0">
         {/* Zone 1: Brand mark (3D Platinum or Flat according to iconStyle) */}
         <button
           type="button"
           aria-label="Inicio"
           data-no-neon-hover="true"
           onClick={() => onSelectView('chat')}
-          className="flex items-center text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
+          className="flex items-center text-left whitespace-nowrap shrink-0 transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
         >
           {customLogo && !logoError ? (
             <img
@@ -113,10 +175,10 @@ export function TopBar({
           )}
         </button>
 
-        {/* Zone 2: Sessions Toggle (first on left) + Section navigation */}
+        {/* Zone 2: Sessions Toggle + Section navigation with smooth sliding active indicator */}
         <nav
           aria-label="Navegación principal"
-          className="hidden md:flex flex-1 items-center justify-center gap-1 lg:gap-1.5 xl:gap-2.5 min-w-0 overflow-x-auto no-scrollbar"
+          className="hidden md:flex flex-1 items-center justify-center gap-1 lg:gap-1.5 xl:gap-2 min-w-0 overflow-x-auto no-scrollbar"
         >
           {onToggleSessions && (
             <button
@@ -134,7 +196,7 @@ export function TopBar({
                   ? 'Ocultar columna de sesiones'
                   : 'Abrir columna de sesiones'
               }
-              className={`group inline-flex h-9 w-9 items-center justify-center rounded-lg bg-transparent border-0 p-1 transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 shrink-0 ${
+              className={`group inline-flex h-9 w-9 items-center justify-center rounded-lg bg-transparent border-0 p-1 transition-all duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 shrink-0 ${
                 sessionsSidebarOpen
                   ? 'text-blue-600 dark:text-cyan-300'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -154,59 +216,88 @@ export function TopBar({
             </button>
           )}
 
-          {NAV_ITEMS.map((item) => {
-            const active = activeView === item.id;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={item.label}
-                aria-label={item.label}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => onSelectView(item.id)}
-                className={`relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs xl:text-[13px] font-medium transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  active
-                    ? 'text-slate-900 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-                }`}
-              >
-                {is3d ? (
-                  <NavViewIcon3D
-                    view={item.id}
-                    active={active}
-                    className="h-7 w-7 shrink-0"
-                  />
-                ) : (
-                  <span
-                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                      active
-                        ? 'text-blue-600 dark:text-cyan-300'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    <Icon className="h-[22px] w-[22px] stroke-[1.85]" />
-                  </span>
-                )}
-                <span className="hidden lg:inline">
-                  {item.shortLabel ? (
-                    <>
-                      <span className="2xl:hidden">{item.shortLabel}</span>
-                      <span className="hidden 2xl:inline">{item.label}</span>
-                    </>
+          <div
+            ref={desktopNavRef}
+            className="relative flex items-center gap-0.5 lg:gap-1 xl:gap-1.5 rounded-xl bg-slate-100/70 p-1 dark:bg-slate-950/60"
+          >
+            {/* Sliding soft pill background */}
+            <span
+              aria-hidden="true"
+              className={`pi-nav-indicator-pill pointer-events-none absolute top-1 bottom-1 left-0 rounded-lg bg-white shadow-xs ring-1 ring-slate-200/80 dark:bg-slate-800/95 dark:ring-slate-700/80 ${
+                desktopIndicator.ready ? 'opacity-100' : 'opacity-0'
+              }`}
+              style={{
+                width: `${desktopIndicator.width}px`,
+                transform: `translate3d(${desktopIndicator.left}px, 0, 0)`,
+              }}
+            />
+
+            {/* Sliding bottom accent line */}
+            <span
+              aria-hidden="true"
+              className={`pi-nav-indicator-bar pointer-events-none absolute bottom-0.5 left-0 h-0.5 rounded-full ${accentBarClass} ${
+                desktopIndicator.ready ? 'opacity-100' : 'opacity-0'
+              }`}
+              style={{
+                width: `${Math.max(16, desktopIndicator.width - 14)}px`,
+                transform: `translate3d(${desktopIndicator.left + 7}px, 0, 0)`,
+              }}
+            />
+
+            {NAV_ITEMS.map((item) => {
+              const active = activeView === item.id;
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    desktopItemRefs.current[item.id] = el;
+                  }}
+                  type="button"
+                  data-no-neon-hover="true"
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => onSelectView(item.id)}
+                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs xl:text-[13px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    active
+                      ? 'text-slate-900 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {is3d ? (
+                    <NavViewIcon3D
+                      view={item.id}
+                      active={active}
+                      className={`h-6 w-6 shrink-0 transition-transform duration-200 ${
+                        active ? 'scale-105' : ''
+                      }`}
+                    />
                   ) : (
-                    item.label
+                    <span
+                      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors duration-200 ${
+                        active
+                          ? 'text-blue-600 dark:text-cyan-300'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <Icon className="h-[19px] w-[19px] stroke-[1.85]" />
+                    </span>
                   )}
-                </span>
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className={`absolute inset-x-1.5 bottom-0 h-0.5 rounded-full ${accentBarClass}`}
-                  />
-                )}
-              </button>
-            );
-          })}
+                  <span className="hidden lg:inline">
+                    {item.shortLabel ? (
+                      <>
+                        <span className="2xl:hidden">{item.shortLabel}</span>
+                        <span className="hidden 2xl:inline">{item.label}</span>
+                      </>
+                    ) : (
+                      item.label
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         {/* Zone 3: Real-time Notifications Bell + Control Panel Icon */}
@@ -227,7 +318,7 @@ export function TopBar({
                 ? 'Cerrar Panel de Control'
                 : 'Abrir Panel de Control'
             }
-            className={`group inline-flex h-9 w-9 items-center justify-center rounded-full bg-transparent border-0 p-1 transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+            className={`group inline-flex h-9 w-9 items-center justify-center rounded-full bg-transparent border-0 p-1 transition-all duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
               controlPanelOpen
                 ? is3d
                   ? 'pi-gear-btn-active'
@@ -247,7 +338,7 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Mobile navigation strip with Sessions Toggle first + synchronized 3D or Flat icons */}
+      {/* Mobile navigation strip with smooth sliding pill */}
       <nav
         aria-label="Navegación móvil"
         className="flex md:hidden items-center justify-start sm:justify-between border-t border-slate-200 bg-white -mx-2 sm:-mx-4 px-2 py-1 overflow-x-auto no-scrollbar gap-1 dark:border-slate-800 dark:bg-slate-900"
@@ -264,7 +355,7 @@ export function TopBar({
                 : 'Abrir columna de sesiones'
             }
             title={sessionsSidebarOpen ? 'Ocultar sesiones' : 'Abrir sesiones'}
-            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md ${
+            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md transition-colors duration-200 ${
               sessionsSidebarOpen
                 ? 'text-blue-700 bg-blue-50 dark:text-cyan-300 dark:bg-cyan-950/50'
                 : 'text-slate-600 dark:text-slate-400'
@@ -284,34 +375,50 @@ export function TopBar({
           </button>
         )}
 
-        {NAV_ITEMS.map((item) => {
-          const active = activeView === item.id;
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              title={item.label}
-              onClick={() => onSelectView(item.id)}
-              className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md ${
-                active
-                  ? 'text-blue-700 bg-blue-50 dark:text-cyan-300 dark:bg-cyan-950/50'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              {is3d ? (
-                <NavViewIcon3D
-                  view={item.id}
-                  active={active}
-                  className="h-5 w-5 shrink-0"
-                />
-              ) : (
-                <Icon className="h-5 w-5 shrink-0 stroke-[1.75]" />
-              )}
-              <span>{item.shortLabel || item.label}</span>
-            </button>
-          );
-        })}
+        <div ref={mobileNavRef} className="relative flex items-center gap-0.5 shrink-0">
+          <span
+            aria-hidden="true"
+            className={`pi-nav-indicator-pill pointer-events-none absolute top-0 bottom-0 left-0 rounded-md bg-blue-50 dark:bg-cyan-950/55 ${
+              mobileIndicator.ready ? 'opacity-100' : 'opacity-0'
+            }`}
+            style={{
+              width: `${mobileIndicator.width}px`,
+              transform: `translate3d(${mobileIndicator.left}px, 0, 0)`,
+            }}
+          />
+          {NAV_ITEMS.map((item) => {
+            const active = activeView === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  mobileItemRefs.current[item.id] = el;
+                }}
+                type="button"
+                data-no-neon-hover="true"
+                title={item.label}
+                onClick={() => onSelectView(item.id)}
+                className={`relative z-10 inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md transition-colors duration-200 ${
+                  active
+                    ? 'text-blue-700 dark:text-cyan-300'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {is3d ? (
+                  <NavViewIcon3D
+                    view={item.id}
+                    active={active}
+                    className="h-5 w-5 shrink-0"
+                  />
+                ) : (
+                  <Icon className="h-5 w-5 shrink-0 stroke-[1.75]" />
+                )}
+                <span>{item.shortLabel || item.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
     </header>
   );

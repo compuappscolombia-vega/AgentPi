@@ -458,6 +458,18 @@ export default function App() {
   const [lastUsedMemories, setLastUsedMemories] = useState<MemoryItem[]>([]);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
+  const [memoryToolRequest, setMemoryToolRequest] = useState<{
+    tool: 'profiler' | 'camera' | 'github' | 'silent';
+    nonce: number;
+  } | null>(null);
+  const openMemoryTool = useCallback(
+    (tool: 'profiler' | 'camera' | 'github' | 'silent') => {
+      setMemoryToolRequest({ tool, nonce: Date.now() });
+      setActiveView('memory');
+      setMobilePanelOpen(false);
+    },
+    [],
+  );
   const [voiceDraft, setVoiceDraft] = useState<{ id: number; text: string } | null>(null);
   const [boardroomVoiceDraft, setBoardroomVoiceDraft] = useState<{ id: number; text: string } | null>(null);
   const [roleLimitNotice, setRoleLimitNotice] = useState<string | null>(null);
@@ -2017,6 +2029,8 @@ export default function App() {
               reasoningMode: currentSnapshot.config.reasoningMode,
               voiceLanguage: currentSnapshot.config.voiceLanguage,
               voiceRate: currentSnapshot.config.voiceRate,
+              voicePitch: currentSnapshot.config.voicePitch ?? 1.0,
+              authorizedPrincipals: currentSnapshot.config.authorizedPrincipals,
               autoSpeakReplies: currentSnapshot.config.autoSpeakReplies,
               continuousVoiceMode: currentSnapshot.config.continuousVoiceMode,
               controlPanelOpen: currentSnapshot.config.controlPanelOpen,
@@ -2357,6 +2371,7 @@ export default function App() {
   const voice = useVoiceEngine({
     language: config.voiceLanguage,
     rate: config.voiceRate,
+    pitch: config.voicePitch ?? 1.0,
     onFinalTranscript: (transcript) => {
       const clean = transcript.trim();
       if (!clean) return;
@@ -2781,6 +2796,59 @@ export default function App() {
             : s,
         ),
       );
+
+      // Owner-only isolated SILENCIOSO report command (never routed to other roles or LLM context)
+      if (/silencioso[,\s]+(?:entr[eé]game|dame|muestra|genera).*(?:informe|reporte|auditor)/i.test(effectiveText)) {
+        try {
+          const repRes = await apiFetch('/api/silent-auditor/report');
+          const repData = (await repRes.json()) as { ok?: boolean; markdown?: string; error?: string };
+          const replyText =
+            repRes.ok && repData.ok && repData.markdown
+              ? repData.markdown
+              : repData.error || 'No se pudo obtener el informe aislado de SILENCIOSO.';
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === activeSession.id
+                ? {
+                    ...s,
+                    messages: s.messages.map((m) =>
+                      m.id === assistantMsgId
+                        ? {
+                            ...m,
+                            content: replyText,
+                            roleTitle: 'SILENCIOSO · Informe Reservado',
+                            sentiment: 'analitico',
+                          }
+                        : m,
+                    ),
+                    updatedAt: Date.now(),
+                  }
+                : s,
+            ),
+          );
+        } catch {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === activeSession.id
+                ? {
+                    ...s,
+                    messages: s.messages.map((m) =>
+                      m.id === assistantMsgId
+                        ? {
+                            ...m,
+                            content: 'No se pudo conectar con la bitácora aislada de SILENCIOSO.',
+                            sentiment: 'analitico',
+                          }
+                        : m,
+                    ),
+                    updatedAt: Date.now(),
+                  }
+                : s,
+            ),
+          );
+        }
+        return;
+      }
 
       setIsStreaming(true);
       const controller = new AbortController();
@@ -4062,7 +4130,11 @@ export default function App() {
           </div>
         )}
 
-        <main className="relative flex min-w-0 flex-1 overflow-hidden">
+        <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div
+            key={activeView}
+            className="pi-view-transition flex min-h-0 min-w-0 flex-1 overflow-hidden"
+          >
           {activeView === 'chat' && (
             <>
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -4071,8 +4143,8 @@ export default function App() {
                   (config.savedMcpServers?.length || 0) === 0 &&
                   (config.savedConnectors?.length || 0) === 0 &&
                   (config.savedMediaConnectors?.length || 0) === 0 && (
-                    <div className="shrink-0 max-h-[40dvh] overflow-y-auto border-b border-slate-200 bg-slate-50/80 px-3 py-2.5 sm:px-4 sm:py-3 dark:border-slate-800 dark:bg-slate-900/70">
-                      <div className="pi-neon-card mx-auto max-w-4xl rounded-xl px-4 py-3">
+                    <div className="shrink-0 max-h-[40dvh] overflow-y-auto border-b border-slate-200 bg-slate-50/80 px-3 py-2.5 sm:px-5 lg:px-7 sm:py-3 dark:border-slate-800 dark:bg-slate-900/70">
+                      <div className="pi-neon-card w-full max-w-[1600px] mx-auto rounded-xl px-4 py-3">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="text-xs font-semibold text-slate-900 dark:text-white">
@@ -4284,6 +4356,7 @@ export default function App() {
                   }),
                 );
               }}
+              onOpenSilentAuditor={() => openMemoryTool('silent')}
             />
           )}
 
@@ -4385,6 +4458,30 @@ export default function App() {
                 setMemories((prev) => prev.filter((m) => m.id !== id))
               }
               onClearAllMemories={() => setMemories([])}
+              onContinueInChat={(mem) => {
+                setActiveView('chat');
+                if (activeUser) {
+                  void handleSendMessage(
+                    `Continuemos trabajando con este tema guardado en mi memoria (${mem.category}, rol previo: ${mem.sourceRole}):\n"${mem.content}"\nRetoma exactamente el contexto almacenado, recuerda lo avanzado y propón los siguientes pasos concretos.`,
+                    'text',
+                  );
+                } else {
+                  setVoiceDraft({
+                    id: Date.now(),
+                    text: `Continuemos con: ${mem.content}`,
+                  });
+                }
+              }}
+              onUpdateConfig={updateConfig}
+              onSpeakAlert={(txt) => voice.speakText(txt)}
+              onSendResearchToChat={(promptText) => {
+                setActiveView('chat');
+                if (activeUser) {
+                  void handleSendMessage(promptText, 'text');
+                }
+              }}
+              onRequireAuth={requireAuthForAction}
+              requestedTool={memoryToolRequest}
             />
           )}
 
@@ -4547,6 +4644,7 @@ export default function App() {
               }}
             />
           )}
+          </div>
           {config.controlPanelOpen && (
             <div className="hidden lg:block w-72 xl:w-[340px] 2xl:w-[370px] min-w-0 overflow-hidden shrink-0 border-l border-slate-200 dark:border-slate-800">
               <ControlPanel
@@ -4560,6 +4658,7 @@ export default function App() {
                 onRequireAuth={requireAuthForAction}
                 onUpdateConfig={updateConfig}
                 onUpdateActiveRole={updateActiveRole}
+                onOpenMemoryTool={openMemoryTool}
               />
             </div>
           )}
@@ -4585,6 +4684,7 @@ export default function App() {
                   onUpdateConfig={updateConfig}
                   onUpdateActiveRole={updateActiveRole}
                   onCloseMobile={() => setMobilePanelOpen(false)}
+                  onOpenMemoryTool={openMemoryTool}
                 />
               </div>
             </div>
@@ -4592,7 +4692,7 @@ export default function App() {
         </main>
       </div>
 
-      <footer className="pi-neon-footer shrink-0 px-3 py-1.5 sm:px-6 sm:py-2 text-center text-[10px] sm:text-xs leading-snug font-medium text-slate-700 dark:text-slate-200">
+      <footer className="pi-neon-footer relative z-10 shrink-0 px-3 py-1.5 sm:px-6 sm:py-2 text-center text-[10px] sm:text-xs leading-snug font-medium text-slate-700 dark:text-slate-200">
         <div className="mx-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5">
           <strong className="pi-footer-version font-mono font-bold tracking-tight tabular-nums">
             {PIAGENT_DISPLAY_VERSION}

@@ -326,7 +326,9 @@ export interface PiControlConfig {
   voiceLanguage: VoiceLanguage;
   autoSpeakReplies: boolean;
   voiceRate: number;
+  voicePitch?: number;
   continuousVoiceMode: boolean;
+  authorizedPrincipals?: string[];
   userNotes: string;
   theme: AppThemeId;
   customLogoDataUrl?: string;

@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   BookOpen,
+  Camera,
   CheckCircle2,
   Cloud,
   Download,
+  EyeOff,
   FileArchive,
   FileSpreadsheet,
   FileText,
+  GitBranch,
   KeyRound,
   Layers,
   Lock,
@@ -18,6 +21,8 @@ import {
   Server,
   Shield,
   Sparkles,
+  Terminal,
+  UserCheck,
 } from 'lucide-react';
 import { PIAGENT_DISPLAY_VERSION } from '../lib/appVersion';
 import { generateCorporateReportPdf } from '../lib/corporateReportPdf';
@@ -122,7 +127,7 @@ export function ManualView({
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50/50 p-4 sm:p-8 dark:bg-slate-950">
-      <div className="mx-auto max-w-5xl space-y-10">
+      <div className="mx-auto w-full max-w-[1680px] space-y-10">
         {/* Header & Primary PDF Export CTA */}
         <div className="flex flex-wrap items-end justify-between gap-6 border-b border-slate-200 pb-6 dark:border-slate-800">
           <div className="max-w-2xl">
@@ -596,6 +601,83 @@ export function ManualView({
           </div>
         </section>
 
+        {/* New 3.2.7 Integrations & Exact Location Map */}
+        <section className="pi-neon-card rounded-xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-cyan-500" />
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                Nuevas integraciones {PIAGENT_DISPLAY_VERSION} y dónde encontrar cada ajuste
+              </h2>
+            </div>
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              Regla: cada 3 compilaciones sube de versión
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <div className="pi-neon-subtle rounded-lg p-3.5 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <Camera className="h-3.5 w-3.5 text-cyan-500 shrink-0" />
+                <span>Cámara Asistente &amp; Autoridad CEO</span>
+              </div>
+              <p>
+                <strong>Dónde:</strong> <strong>Memoria</strong> (tarjeta superior) o <strong>Panel de Control → Voz → Cámara &amp; CEO</strong>. Visión en vivo opcional, alertas por voz, aprendizaje automático y obediencia parametrizada al <strong>CEO DiegoM (Diego Monroy)</strong>.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-amber-300/70 bg-amber-50/50 p-3.5 space-y-1.5 dark:border-amber-500/35 dark:bg-amber-950/20">
+              <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
+                <EyeOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>SILENCIOSO (Vigilante Aislado)</span>
+              </div>
+              <p className="text-amber-900/85 dark:text-amber-100/85">
+                <strong>Dónde:</strong> <strong>Memoria</strong> (tarjeta ámbar), banner inferior de <strong>Roles</strong>, <strong>Panel de Control → Voz → SILENCIOSO</strong> o en Chat: <code className="font-mono">&quot;Silencioso, entrégame el informe&quot;</code>. Máscara: <em>Documentador de Procesos</em>. Vive fuera de Roles y exportaciones.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-3.5 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <GitBranch className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                <span>GitHub Seguro &amp; Reparación IA</span>
+              </div>
+              <p>
+                <strong>Dónde:</strong> <strong>Memoria</strong> o <strong>Panel de Control → Voz → GitHub Seguro</strong>. Clona con <code className="font-mono">shell: false</code>, audita exploits (<code className="font-mono">SAFE/WARNING/BLOCKED</code>), repara código con IA y descarga en <code className="font-mono">.zip</code>.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-3.5 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <UserCheck className="h-3.5 w-3.5 text-violet-500 shrink-0" />
+                <span>Perfilado &amp; Prompt Maestro</span>
+              </div>
+              <p>
+                <strong>Dónde:</strong> <strong>Memoria</strong> o <strong>Panel de Control → Voz → Perfilado</strong>. Perfilado continuo de personalidad, fluidez vocal y profesión con generación de Prompt Maestro exportable en <code className="font-mono">.md</code>.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-3.5 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <Mic className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                <span>Voz natural: velocidad, tono y perfiles</span>
+              </div>
+              <p>
+                <strong>Dónde:</strong> <strong>Panel de Control → Ajustes → Voz e idioma</strong>. Presets <em>Estudio</em>, <em>Serena</em> y <em>Dinámica</em>, más controles de velocidad (<code className="font-mono">0.80x–1.35x</code>) y tono (<code className="font-mono">0.80–1.20</code>) preservando voz neuronal hiperrealista.
+              </p>
+            </div>
+
+            <div className="pi-neon-subtle rounded-lg p-3.5 space-y-1.5">
+              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                <Terminal className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+                <span>Supervisor PiAgent, CLI, MCP y Túnel</span>
+              </div>
+              <p>
+                <strong>Mesa Redonda:</strong> Supervisor PiAgent asigna roles/tareas automáticamente y ejecuta <strong>PiAgentCLI</strong> con búfer asíncrono no bloqueante. Incluye entrega inline <strong>@MCP</strong>, <strong>Asset Bridge</strong>, escalado Chat→Junta, red 3D clicable, <strong>túnel cuántico (máx. 2 sesiones)</strong> y notificaciones push.
+              </p>
+            </div>
+          </div>
+        </section>
+
         {/* How to Update PiAgent Safely + Auto Versioning */}
         <section className="pi-neon-card rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -649,7 +731,7 @@ export function ManualView({
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Shield className="h-4 w-4 text-emerald-600 shrink-0" />
             <span>
-              El manual PDF de 10 páginas se genera localmente en tu navegador con arquitectura actual, Sala de Juntas, Red Neuronal 3D, Google Flow MCP y guía de actualización segura.
+              El manual PDF de 12 páginas se genera localmente en tu navegador con arquitectura actual, Sala de Juntas, Supervisor PiAgent, PiAgentCLI, Red Neuronal 3D clicable, GitHub Seguro, Cámara Asistente, SILENCIOSO aislado, Túnel Cuántico y guía de actualización segura.
             </span>
           </div>
           <button

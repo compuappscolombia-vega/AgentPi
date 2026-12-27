@@ -249,7 +249,7 @@ export function BoardroomCliModal({
               )}
             </div>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              El Director General PiAgent convoca a PiAgentCLI, analiza el proyecto (desde cero, en .ZIP o por archivos de cualquier formato), asigna el rol encargado y automatiza la implementación y validación.
+              El Supervisor PiAgent convoca a PiAgentCLI, analiza el proyecto (desde cero, en .ZIP o por archivos de cualquier formato), asigna el rol encargado y automatiza la implementación y validación.
             </p>
           </div>
           <button

@@ -83,7 +83,7 @@ export function resolveRoleVoiceProfile(
   const title = (role?.title || fallbackName || '').toLowerCase();
   const combined = `${id} ${title}`.trim();
 
-  if (id === 'director-general-piagent' || /director\s*general/.test(combined)) {
+  if (id === 'director-general-piagent' || /director\s*general|supervisor/.test(combined)) {
     return PI_VOICE_CATALOG.Charon;
   }
   if (id === 'boardroom-pentester' || /pentester|ciberseguridad|seguridad|security|auditor/.test(combined)) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Camera,
   Check,
   CheckCircle2,
   Code2,
@@ -9,6 +10,7 @@ import {
   Cpu,
   Eye,
   EyeOff,
+  GitBranch,
   Globe,
   KeyRound,
   Lock,
@@ -19,6 +21,7 @@ import {
   Server,
   SlidersHorizontal,
   Unlock,
+  UserCheck,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -89,6 +92,7 @@ interface ControlPanelProps {
   onUpdateConfig: (patch: Partial<PiControlConfig>) => void;
   onUpdateActiveRole: (patch: Partial<AgentRole>) => void;
   onCloseMobile?: () => void;
+  onOpenMemoryTool?: (tool: 'profiler' | 'camera' | 'github' | 'silent') => void;
 }
 
 const WIDGET_LABELS: Record<PanelWidgetId, string> = {
@@ -130,6 +134,7 @@ export function ControlPanel({
   onUpdateConfig,
   onUpdateActiveRole,
   onCloseMobile,
+  onOpenMemoryTool,
 }: ControlPanelProps) {
   const guardAuth = (actionLabel: string) =>
     !onRequireAuth || onRequireAuth(actionLabel);
@@ -1345,21 +1350,125 @@ export function ControlPanel({
             />
           </label>
 
-          <label className="block">
-            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-              <span>Velocidad de voz</span>
-              <span className="font-mono tabular-nums">{config.voiceRate.toFixed(2)}x</span>
+          <div className="space-y-2.5">
+            <div>
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                Perfil acústico natural
+              </span>
+              <div className="grid grid-cols-3 gap-1">
+                {[
+                  { id: 'studio', label: 'Estudio', rate: 1.0, pitch: 1.0 },
+                  { id: 'calm', label: 'Serena', rate: 0.95, pitch: 0.96 },
+                  { id: 'dynamic', label: 'Dinámica', rate: 1.08, pitch: 1.03 },
+                ].map((preset) => {
+                  const currentPitch = config.voicePitch ?? 1.0;
+                  const active =
+                    Math.abs(config.voiceRate - preset.rate) < 0.02 &&
+                    Math.abs(currentPitch - preset.pitch) < 0.02;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateConfig({
+                          voiceRate: preset.rate,
+                          voicePitch: preset.pitch,
+                        })
+                      }
+                      className={`rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                        active
+                          ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-cyan-400 dark:bg-cyan-950/50 dark:text-cyan-200'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <input
-              type="range"
-              min={0.8}
-              max={1.45}
-              step={0.05}
-              value={config.voiceRate}
-              onChange={(e) => onUpdateConfig({ voiceRate: Number(e.target.value) })}
-              className="mt-1 w-full accent-blue-600"
-            />
-          </label>
+
+            <label className="block">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                <span>Velocidad de voz</span>
+                <span className="font-mono tabular-nums">{config.voiceRate.toFixed(2)}x</span>
+              </div>
+              <input
+                type="range"
+                min={0.8}
+                max={1.35}
+                step={0.01}
+                value={config.voiceRate}
+                onChange={(e) => onUpdateConfig({ voiceRate: Number(e.target.value) })}
+                className="mt-1 w-full accent-blue-600"
+              />
+            </label>
+
+            <label className="block">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                <span>Tono de voz</span>
+                <span className="font-mono tabular-nums">
+                  {(config.voicePitch ?? 1.0).toFixed(2)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.8}
+                max={1.2}
+                step={0.01}
+                value={config.voicePitch ?? 1.0}
+                onChange={(e) => onUpdateConfig({ voicePitch: Number(e.target.value) })}
+                className="mt-1 w-full accent-blue-600"
+              />
+              <div className="mt-0.5 flex justify-between text-[9px] text-slate-400">
+                <span>Grave</span>
+                <span>Natural (1.00)</span>
+                <span>Agudo</span>
+              </div>
+            </label>
+          </div>
+
+          {onOpenMemoryTool && (
+            <div className="border-t border-slate-200 pt-3 space-y-2 dark:border-slate-800">
+              <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                Accesos rápidos · Cámara, Seguridad y Vigilante
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenMemoryTool('camera')}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Camera className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                  <span className="truncate">Cámara &amp; CEO</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenMemoryTool('silent')}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/70 bg-amber-50/60 px-2 py-1.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100/70 dark:border-amber-500/40 dark:bg-amber-950/25 dark:text-amber-200 dark:hover:bg-amber-950/45"
+                >
+                  <EyeOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="truncate">SILENCIOSO</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenMemoryTool('github')}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <GitBranch className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="truncate">GitHub Seguro</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenMemoryTool('profiler')}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <UserCheck className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                  <span className="truncate">Perfilado</span>
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       );
     }

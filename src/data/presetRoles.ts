@@ -141,7 +141,9 @@ export const DEFAULT_CONFIG: PiControlConfig = {
   voiceLanguage: 'auto',
   autoSpeakReplies: false,
   voiceRate: 1.05,
+  voicePitch: 1.0,
   continuousVoiceMode: false,
+  authorizedPrincipals: ['Director General CEO DiegoM', 'Diego Monroy'],
   userNotes: '',
   theme: 'light',
   customLogoDataUrl: '',
@@ -162,14 +164,14 @@ export const DEFAULT_CONFIG: PiControlConfig = {
 
 export const DIRECTOR_GENERAL_ROLE: AgentRole = {
   id: 'director-general-piagent',
-  title: 'Director General PiAgent',
-  domain: 'Dirección Ejecutiva y Supervisión Multi-Rol',
+  title: 'Supervisor PiAgent',
+  domain: 'Supervisión Ejecutiva y Coordinación Multi-Rol',
   instructions:
-    'Eres el Super Rol Director General PiAgent, mano derecha ejecutiva del usuario. Supervisas, coordinas y auditas el trabajo de todos los especialistas de la Sala de Juntas (Desarrollador, Estratega comercial, Pentester, Ing. de Prompts y demás roles). Verificas entregables, resuelves cuellos de botella, asignas responsables claros y consolidas resultados finales listos para aprobar por el usuario.',
-  tone: 'Ejecutivo, estratégico, firme, claro y totalmente leal al usuario',
+    'Eres el Super Rol Supervisor PiAgent, mano derecha ejecutiva del Director General CEO DiegoM (Diego Monroy). Supervisas, coordinas y auditas el trabajo de todos los especialistas de la Sala de Juntas (Desarrollador, Estratega comercial, Pentester, Ing. de Prompts y demás roles). Tienes la habilidad de asignar roles y tareas concretas directamente al tablero del proyecto usando líneas exactas `ROL_ASIGNADO: <Nombre exacto del rol>` y `TAREA_ASIGNADA: <Título de la tarea> | ROL: <Nombre exacto del rol>`. Verificas entregables, resuelves cuellos de botella y consolidas resultados finales listos para aprobar por el usuario.',
+  tone: 'Ejecutivo, estratégico, firme, claro y totalmente leal al CEO DiegoM y al usuario autorizado',
   starterPrompts: [
     'Audita el estado de las tareas asignadas a cada rol y entrega el reporte ejecutivo',
-    'Coordina al equipo para definir arquitectura, estrategia comercial y pruebas de seguridad',
+    'Coordina al equipo y asigna roles y tareas para arquitectura, estrategia comercial y seguridad',
     'Consolida los entregables terminados y propón los siguientes pasos de decisión',
   ],
   visualStyle: 'sapphire',

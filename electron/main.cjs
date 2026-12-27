@@ -590,6 +590,33 @@ function ensureMainWindow() {
   const cleanUa = getCleanDesktopUserAgent();
   mainWindow.webContents.setUserAgent(cleanUa);
 
+  const allowedPermissions = new Set([
+    'media',
+    'camera',
+    'microphone',
+    'audioCapture',
+    'videoCapture',
+    'clipboard-read',
+    'notifications',
+  ]);
+  const isLocalPiOrigin = (rawUrl) => {
+    if (!rawUrl) return true;
+    try {
+      const u = new URL(rawUrl);
+      return u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+    } catch {
+      return false;
+    }
+  };
+  const winSession = mainWindow.webContents.session;
+  winSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
+    return allowedPermissions.has(permission) && isLocalPiOrigin(requestingOrigin);
+  });
+  winSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const origin = (details && details.requestingUrl) || wc.getURL() || '';
+    callback(allowedPermissions.has(permission) && isLocalPiOrigin(origin));
+  });
+
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (targetUrl === 'piagent-recovery://retry') {
       event.preventDefault();

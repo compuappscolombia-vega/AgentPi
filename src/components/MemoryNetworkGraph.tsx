@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   Maximize2,
+  MessageSquare,
   Minimize2,
   Orbit,
   Pause,
@@ -21,6 +22,7 @@ interface MemoryNetworkGraphProps {
   lowGraphicsMode?: boolean;
   onTogglePin: (id: string) => void;
   onDeleteMemory: (id: string) => void;
+  onContinueInChat?: (memory: MemoryItem) => void;
 }
 
 type NodeKind = 'root' | 'category' | 'role' | 'memory';
@@ -515,6 +517,7 @@ export function MemoryNetworkGraph({
   lowGraphicsMode = false,
   onTogglePin,
   onDeleteMemory,
+  onContinueInChat,
 }: MemoryNetworkGraphProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
@@ -1326,12 +1329,22 @@ export function MemoryNetworkGraph({
             <p className="mt-2 text-xs leading-relaxed text-slate-100">
               {selectedMemory.content}
             </p>
-            <div className="mt-3 flex items-center justify-between border-t border-slate-800 pt-2 text-[11px]">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2 text-[11px]">
               <span className="text-slate-400 tabular-nums">
                 Prioridad {selectedMemory.importance}/5 · Refuerzos{' '}
                 {selectedMemory.reinforcements || 1}x
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onContinueInChat && (
+                  <button
+                    type="button"
+                    onClick={() => onContinueInChat(selectedMemory)}
+                    className="inline-flex items-center gap-1 rounded bg-cyan-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-500 transition-colors"
+                  >
+                    <MessageSquare className="h-3 w-3" />
+                    <span>Continuar en Chat</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onTogglePin(selectedMemory.id)}
