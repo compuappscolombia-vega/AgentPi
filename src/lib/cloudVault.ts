@@ -327,6 +327,10 @@ export function sanitizeConfigForCloud(cfg: PiControlConfig): Record<string, unk
           ),
         ).slice(0, 12)
       : ['Director General CEO DiegoM', 'Diego Monroy'],
+    ownerRecognitionHint: clampString(
+      typeof cfg.ownerRecognitionHint === 'string' ? cfg.ownerRecognitionHint : '',
+      400,
+    ),
     userNotes: clampString(cfg.userNotes || '', 4000),
     theme,
     customLogoDataUrl:

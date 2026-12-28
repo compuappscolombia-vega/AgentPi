@@ -329,6 +329,7 @@ export interface PiControlConfig {
   voicePitch?: number;
   continuousVoiceMode: boolean;
   authorizedPrincipals?: string[];
+  ownerRecognitionHint?: string;
   userNotes: string;
   theme: AppThemeId;
   customLogoDataUrl?: string;

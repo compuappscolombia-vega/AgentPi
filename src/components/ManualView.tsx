@@ -622,7 +622,7 @@ export function ManualView({
                 <span>Cámara Asistente &amp; Autoridad CEO</span>
               </div>
               <p>
-                <strong>Dónde:</strong> <strong>Memoria</strong> (tarjeta superior) o <strong>Panel de Control → Voz → Cámara &amp; CEO</strong>. Visión en vivo opcional, alertas por voz, aprendizaje automático y obediencia parametrizada al <strong>CEO DiegoM (Diego Monroy)</strong>.
+                <strong>Dónde:</strong> <strong>Memoria</strong> o <strong>Panel de Control → Voz → Cámara &amp; CEO</strong>. Envía <strong>audio con tu voz + cámara</strong> (o foto), habla de forma <strong>autónoma</strong> con voz hiperrealista natural, pregunta qué es, cómo funciona y dónde se usa cada objeto, y reconoce al <strong>CEO DiegoM (Diego Monroy)</strong> usando tus pistas guardadas.
               </p>
             </div>
 
@@ -632,7 +632,7 @@ export function ManualView({
                 <span>SILENCIOSO (Vigilante Aislado)</span>
               </div>
               <p className="text-amber-900/85 dark:text-amber-100/85">
-                <strong>Dónde:</strong> <strong>Memoria</strong> (tarjeta ámbar), banner inferior de <strong>Roles</strong>, <strong>Panel de Control → Voz → SILENCIOSO</strong> o en Chat: <code className="font-mono">&quot;Silencioso, entrégame el informe&quot;</code>. Máscara: <em>Documentador de Procesos</em>. Vive fuera de Roles y exportaciones.
+                <strong>Cómo funciona:</strong> vigila solo en segundo plano (oculta claves automáticamente) bajo la máscara <em>Documentador de Procesos</em>. <strong>Dónde:</strong> <strong>Memoria</strong>, banner de <strong>Roles</strong>, <strong>Panel → Voz</strong> o escribe en Chat: <code className="font-mono">&quot;Silencioso, entrégame el informe&quot;</code>.
               </p>
             </div>
 
