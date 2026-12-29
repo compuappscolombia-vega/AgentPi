@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { copyTextSafe } from '../lib/clipboard';
 import {
   AlertTriangle,
   Check,
@@ -2761,7 +2762,7 @@ export function MediaStudioView({
                         <button
                           type="button"
                           onClick={() => {
-                            void navigator.clipboard.writeText(
+                            void copyTextSafe(
                               'cd src/tools && npm install && npx playwright install chromium && node estudio-bridge.mjs --rest --headed',
                             );
                             setCopiedBridgeCmd(true);
@@ -4221,9 +4222,11 @@ export function MediaStudioView({
                     type="button"
                     onClick={async () => {
                       if (!webPromptHelper.trim()) return;
-                      await navigator.clipboard.writeText(webPromptHelper).catch(() => {});
-                      setCopiedWebPrompt(true);
-                      setTimeout(() => setCopiedWebPrompt(false), 1500);
+                      const ok = await copyTextSafe(webPromptHelper);
+                      if (ok) {
+                        setCopiedWebPrompt(true);
+                        setTimeout(() => setCopiedWebPrompt(false), 1500);
+                      }
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                   >
@@ -4659,7 +4662,7 @@ export function MediaStudioView({
                         <button
                           type="button"
                           onClick={() => {
-                            void navigator.clipboard?.writeText(row.cmd);
+                            void copyTextSafe(row.cmd);
                             setCopiedExplorerCmd(row.k);
                             window.setTimeout(() => setCopiedExplorerCmd(null), 1500);
                           }}
@@ -5866,24 +5869,10 @@ export function MediaStudioView({
                     const downloadExt = formatted.isJson || !formatted.formattedText ? 'json' : 'txt';
 
                     const handleCopyMcpResponse = async () => {
-                      try {
-                        if (navigator.clipboard?.writeText) {
-                          await navigator.clipboard.writeText(activeDisplayText);
-                        } else {
-                          const helper = document.createElement('textarea');
-                          helper.value = activeDisplayText;
-                          helper.style.position = 'fixed';
-                          helper.style.opacity = '0';
-                          document.body.appendChild(helper);
-                          helper.focus();
-                          helper.select();
-                          document.execCommand('copy');
-                          document.body.removeChild(helper);
-                        }
+                      const ok = await copyTextSafe(activeDisplayText);
+                      if (ok) {
                         setMcpCopiedResponse(true);
                         window.setTimeout(() => setMcpCopiedResponse(false), 1800);
-                      } catch {
-                        // ignore
                       }
                     };
 

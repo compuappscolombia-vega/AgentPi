@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('piDesktop', {
   pickModelFolder: () => ipcRenderer.invoke('pi-desktop:pick-model-dir'),
   pickModelFile: () => ipcRenderer.invoke('pi-desktop:pick-model-file'),
   openExternalAuth: (url) => ipcRenderer.invoke('pi-desktop:open-external-auth', url),
+  copyText: (text) => ipcRenderer.invoke('pi-desktop:copy-text', text),
+  showNotification: (title, body) => ipcRenderer.invoke('pi-desktop:notify', { title, body }),
   updates: {
     getState: () => ipcRenderer.invoke('pi-updater:get-state'),
     setFeedUrl: (feedUrl) => ipcRenderer.invoke('pi-updater:set-feed', feedUrl),

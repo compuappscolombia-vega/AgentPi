@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, Download, Sparkles, UserCheck } from 'lucide-react';
+import { copyTextSafe } from '../lib/clipboard';
 import { buildInferredUserProfile } from '../lib/userProfiler';
 import type {
   AgentRole,
@@ -49,12 +50,10 @@ export function UserProfilePromptCard({
   const currentPrompt = draft ?? inferred.masterPrompt;
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(currentPrompt);
+    const ok = await copyTextSafe(currentPrompt);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore
     }
   };
 

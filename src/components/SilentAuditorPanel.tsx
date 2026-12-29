@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch } from '../lib/activeUserSession';
+import { copyTextSafe } from '../lib/clipboard';
 
 interface SilentAuditorEntry {
   idSeq: number;
@@ -178,12 +179,10 @@ export function SilentAuditorPanel({
 
   const handleCopyMarkdown = async () => {
     if (!report?.markdown) return;
-    try {
-      await navigator.clipboard.writeText(report.markdown);
+    const ok = await copyTextSafe(report.markdown);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore clipboard errors
     }
   };
 

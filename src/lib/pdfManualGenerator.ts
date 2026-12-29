@@ -189,7 +189,7 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
     'Página 7 · Mesa Redonda, Supervisor PiAgent, PiAgentCLI asíncrono y Escalado desde Chat',
     'Página 8 · Conversación Multi-Rol (Mesa Grupal), PDF autónomo y Exportación .ZIP',
     'Página 9 · Red Neuronal 3D clicable y Voces hiperrealistas (velocidad, tono y perfiles)',
-    'Página 10 · Cómo actualizar PiAgent sin perder datos + Regla de versionado (3.2.7)',
+    'Página 10 · Cómo actualizar PiAgent sin perder datos + Regla de versionado (3.2.8)',
     'Página 11 · GitHub Seguro & Reparación IA, Túnel Cuántico (máx. 2 sesiones) y Push',
     'Página 12 · Cámara Asistente, Autoridad CEO, Perfilado, SILENCIOSO aislado y Atajos',
   ];
@@ -676,7 +676,8 @@ export async function generatePiManualPdf(customLogoSrc?: string): Promise<void>
   }
 
   const updateMethods = [
-    'Regla de versionado (3.2.7): Cada 3 actualizaciones/compilaciones PiAgent sube consecutivamente de versión (ej. 3.2.5 → 3.2.6 → 3.2.7) manteniéndose sincronizado entre .piagent-version.json, package.json, cliente web, servidor y Electron.',
+    'Regla de versionado (3.2.8): Cada 3 actualizaciones/compilaciones PiAgent sube consecutivamente de versión (ej. 3.2.6 → 3.2.7 → 3.2.8) manteniéndose sincronizado entre .piagent-version.json, package.json, cliente web, servidor y Electron.',
+    'Novedades 3.2.8: Cámara, GitHub Seguro y Terminal PiAgentCLI disponibles directamente en Conversación y Mesa Redonda; memoria compartida bidireccional entre sistema principal y CLI; invocación automática de MCPs (Manto, Google Flow, etc.) con vista previa inline de imagen, audio y video; portapapeles y notificaciones nativas reparados.',
     'Método 1 · Actualización integrada en App Windows (.exe): Abre Perfil -> Actualizaciones, pulsa «Buscar actualizaciones» y luego «Descargar y reiniciar». Tus secretos cifrados en %APPDATA%\\PiAgent (vault.master.bin / vault.key) permanecen intactos.',
     'Método 2 · Instalar nuevo .EXE encima de la versión actual: Ejecuta directamente el nuevo PiAgent Setup X.Y.Z.exe sin desinstalar manualmente ni borrar tu carpeta de datos. Al iniciar, PiAgent adopta tu bóveda, sesiones y APIs previas.',
     'Método 3 · Compilar desde código o GitHub: Descarga opcionalmente tu respaldo en Perfil -> Exportar respaldo (.json), actualiza el código conservando .env.local (o verifica actualizaciones desde el panel GitHub Seguro), y ejecuta «CREAR-INSTALADOR-EXE.bat».',

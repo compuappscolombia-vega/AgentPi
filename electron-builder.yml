@@ -58,6 +58,7 @@ extraResources:
     to: dist-desktop
 win:
   icon: electron/icon.ico
+  requestedExecutionLevel: asInvoker
   forceCodeSigning: false
   verifyUpdateCodeSignature: false
   target:
@@ -70,6 +71,7 @@ win:
 nsis:
   oneClick: false
   perMachine: false
+  allowElevation: true
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true

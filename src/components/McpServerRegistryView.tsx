@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { copyTextSafe } from '../lib/clipboard';
 import {
   Activity,
   AlertCircle,
@@ -168,7 +169,7 @@ export function McpServerRegistryView({
   const autoCheckedIdsRef = useRef<Set<string>>(new Set());
 
   const copyGflowCommand = (key: string, cmd: string) => {
-    void navigator.clipboard?.writeText(cmd);
+    void copyTextSafe(cmd);
     setCopiedGflowKey(key);
     window.setTimeout(() => {
       setCopiedGflowKey((prev) => (prev === key ? null : prev));
@@ -1761,7 +1762,7 @@ export function McpServerRegistryView({
                           type="button"
                           title={`Copiar mención @${mentionAlias} para invocar en el chat`}
                           onClick={() => {
-                            void navigator.clipboard?.writeText(`@${mentionAlias} `);
+                            void copyTextSafe(`@${mentionAlias} `);
                             setCopiedAliasId(srv.id);
                             window.setTimeout(() => {
                               setCopiedAliasId((prev) => (prev === srv.id ? null : prev));

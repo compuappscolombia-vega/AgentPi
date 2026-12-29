@@ -317,6 +317,171 @@ export function resolveMcpMentionsInText(
   };
 }
 
+export interface AutoMcpResolution extends ResolvedMcpMentions {
+  autoSelected: boolean;
+  reason?: string;
+}
+
+const MCP_BRAND_KEYWORDS: Array<{ tokens: string[]; matchServer: RegExp }> = [
+  { tokens: ['manto', 'frameo'], matchServer: /manto|frameo/i },
+  { tokens: ['google flow', 'gflow', 'veo'], matchServer: /flow|gflow|veo/i },
+  { tokens: ['hugging face', 'huggingface', 'hf'], matchServer: /hugging|hf/i },
+  { tokens: ['comfyui', 'comfy'], matchServer: /comfy/i },
+  { tokens: ['runway'], matchServer: /runway/i },
+  { tokens: ['luma'], matchServer: /luma/i },
+  { tokens: ['kling'], matchServer: /kling/i },
+  { tokens: ['fal'], matchServer: /\bfal\b/i },
+  { tokens: ['replicate'], matchServer: /replicate/i },
+  { tokens: ['suno'], matchServer: /suno/i },
+  { tokens: ['elevenlabs'], matchServer: /elevenlabs/i },
+];
+
+/**
+ * Resolves connected MCP servers either from explicit `@mention`s OR automatically
+ * when the user references an MCP brand (Manto, Google Flow, ComfyUI, etc.) or asks
+ * directly to generate/create/render multimedia content (image, video, reel, story,
+ * microdrama, gif, sticker, audio).
+ */
+export function resolveAutoMcpTargets(
+  text: string,
+  savedServers: McpServerProfile[],
+): AutoMcpResolution {
+  const explicit = resolveMcpMentionsInText(text, savedServers);
+  if (explicit.matched.length > 0 || explicit.unmatched.length > 0) {
+    return { ...explicit, autoSelected: false };
+  }
+  if (!savedServers || savedServers.length === 0) {
+    return { matched: [], unmatched: [], cleanPrompt: text.trim(), autoSelected: false };
+  }
+
+  const lower = stripDiacritics(text || '').toLowerCase();
+  const candidates = getMcpMentionCandidates(savedServers);
+
+  // Skip auto-invocation for pure code/CLI/question requests with no media creation intent
+  const isPureCodeOrCli =
+    /\b(revisa este codigo|refactoriza|compila|ejecuta cli|npm |git |clone |repositorio|github)\b/.test(lower) &&
+    !/\b(genera|crea|renderiza|dibuja|anima|produce)\b.*\b(imagen|foto|video|reel|historia|microdrama|gif|sticker|audio)\b/.test(lower);
+  if (isPureCodeOrCli) {
+    return { matched: [], unmatched: [], cleanPrompt: text.trim(), autoSelected: false };
+  }
+
+  const serverHay = (srv: McpServerProfile) =>
+    `${srv.name || ''} ${srv.lastServerInfo || ''} ${srv.serverUrl || ''} ${srv.command || ''}`;
+
+  const sortPreferred = (list: McpMentionCandidate[]) =>
+    [...list].sort((a, b) => {
+      const score = (s: McpServerProfile) =>
+        (s.lastStatus === 'active' ? 10 : s.lastStatus === 'inactive' ? -2 : 0) +
+        ((s.lastToolsCount || 0) > 0 ? 4 : 0);
+      return score(b.server) - score(a.server);
+    });
+
+  // 1) Check brand/server name mentioned naturally without `@`
+  for (const rule of MCP_BRAND_KEYWORDS) {
+    const mentioned = rule.tokens.some((tok) => {
+      const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\b${escaped}\\b`, 'i').test(lower);
+    });
+    if (!mentioned) continue;
+    const matching = sortPreferred(
+      candidates.filter((c) => rule.matchServer.test(serverHay(c.server))),
+    );
+    if (matching.length > 0) {
+      return {
+        matched: [
+          {
+            server: matching[0].server,
+            alias: matching[0].alias,
+            rawMention: rule.tokens[0],
+          },
+        ],
+        unmatched: [],
+        cleanPrompt: text.trim(),
+        autoSelected: true,
+        reason: `Detectado conector ${matching[0].server.name} en tu solicitud.`,
+      };
+    }
+  }
+
+  // Also check literal server alias/name match (min 4 chars) for custom MCPs
+  for (const cand of sortPreferred(candidates)) {
+    const cleanName = stripDiacritics(cand.server.name || '').toLowerCase().trim();
+    const aliasLower = stripDiacritics(cand.alias || '').toLowerCase().trim();
+    if (
+      (aliasLower.length >= 4 && new RegExp(`\\b${aliasLower.replace(/[^a-z0-9]/g, '')}\\b`, 'i').test(lower)) ||
+      (cleanName.length >= 5 && lower.includes(cleanName))
+    ) {
+      return {
+        matched: [
+          {
+            server: cand.server,
+            alias: cand.alias,
+            rawMention: cand.alias,
+          },
+        ],
+        unmatched: [],
+        cleanPrompt: text.trim(),
+        autoSelected: true,
+        reason: `Detectado MCP ${cand.server.name}.`,
+      };
+    }
+  }
+
+  // 2) Detect explicit media generation request (image, video, reel, story, microdrama, gif, sticker, audio)
+  const workflow = detectMcpWorkflowIntent(text);
+  const hasCreationVerb =
+    /\b(genera|generar|crea|crear|haz|hazme|hacer|renderiza|renderizar|produce|producir|dibuja|dibujar|anima|animar|disena|disenar|elabora|construye|generate|create|make|render|animate)\b/.test(
+      lower,
+    );
+  const wantsVideo =
+    /\b(video|videos|reel|reels|short|shorts|tiktok|clip|microdrama|historia animada|animacion|mp4|webm|escena animada)\b/.test(
+      lower,
+    );
+  const wantsImage =
+    /\b(imagen|imagenes|foto|fotos|ilustracion|poster|portada|logo|avatar|banner|sticker|gif|render|dibujo|image|picture|photo)\b/.test(
+      lower,
+    );
+  const wantsAudio =
+    /\b(audio|cancion|musica|jingle|voz en off|narracion|efecto de sonido|song|sound)\b/.test(
+      lower,
+    );
+
+  if (workflow || (hasCreationVerb && (wantsVideo || wantsImage || wantsAudio))) {
+    const scoredCandidates = candidates
+      .map((cand) => {
+        const hay = serverHay(cand.server).toLowerCase();
+        let score = 0;
+        if (cand.server.lastStatus === 'active') score += 12;
+        if ((cand.server.lastToolsCount || 0) > 0) score += 5;
+        if (wantsVideo && /manto|frameo|flow|gflow|veo|runway|luma|kling|video|reel|studio/.test(hay)) score += 15;
+        if (wantsImage && /manto|frameo|flow|gflow|comfy|hugging|fal|replicate|image|imagen|art|studio/.test(hay)) score += 12;
+        if (wantsAudio && /suno|elevenlabs|audio|music|voice|sound/.test(hay)) score += 15;
+        if (/manto|frameo|flow|gflow/.test(hay)) score += 4;
+        return { cand, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const best = scoredCandidates[0];
+    if (best && best.score >= 5) {
+      return {
+        matched: [
+          {
+            server: best.cand.server,
+            alias: best.cand.alias,
+            rawMention: `@${best.cand.alias}`,
+          },
+        ],
+        unmatched: [],
+        cleanPrompt: text.trim(),
+        autoSelected: true,
+        reason: `Auto-selección de ${best.cand.server.name} para generación multimedia.`,
+      };
+    }
+  }
+
+  return { matched: [], unmatched: [], cleanPrompt: text.trim(), autoSelected: false };
+}
+
 function pickFallbackMcpTool(
   tools: McpToolDefinition[],
   prompt: string,
@@ -682,6 +847,27 @@ function assetToAttachment(
       previewMeta: `MCP @${serverAlias} · ${toolName}`,
     };
   }
+  if (asset.kind === 'audio') {
+    const url = asset.dataUrl || asset.sourceUrl || '';
+    const isDataUrl = url.startsWith('data:');
+    const base64Data = isDataUrl ? url.split(',')[1] : undefined;
+    const sizeBytes = base64Data ? Math.ceil((base64Data.length * 3) / 4) : url.length;
+    const ext = asset.mimeType?.includes('wav')
+      ? 'wav'
+      : asset.mimeType?.includes('ogg')
+        ? 'ogg'
+        : 'mp3';
+    return {
+      id: `mcp_aud_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 5)}`,
+      name: `${safeName}.${ext}`,
+      mimeType: asset.mimeType || 'audio/mpeg',
+      sizeBytes,
+      kind: 'text',
+      previewDataUrl: url,
+      ...(asset.sourceUrl ? { previewObjectUrl: asset.sourceUrl } : {}),
+      previewMeta: `AUDIO · MCP @${serverAlias} · ${toolName}`,
+    };
+  }
   return null;
 }
 
@@ -738,6 +924,7 @@ export async function executeMcpChatMentions(params: {
   config: PiControlConfig;
   activeRole: AgentRole;
   savedServers: McpServerProfile[];
+  autoResolve?: boolean;
   signal?: AbortSignal;
   onStepUpdate?: (step: WebAgentLogStep) => void;
   onUpdateServerTelemetry?: (id: string, patch: Partial<McpServerProfile>) => void;
@@ -747,12 +934,15 @@ export async function executeMcpChatMentions(params: {
     config,
     activeRole,
     savedServers,
+    autoResolve = true,
     signal,
     onStepUpdate,
     onUpdateServerTelemetry,
   } = params;
 
-  const resolved = resolveMcpMentionsInText(prompt, savedServers);
+  const resolved = autoResolve
+    ? resolveAutoMcpTargets(prompt, savedServers)
+    : resolveMcpMentionsInText(prompt, savedServers);
   if (resolved.matched.length === 0 && resolved.unmatched.length === 0) {
     return {
       invoked: false,

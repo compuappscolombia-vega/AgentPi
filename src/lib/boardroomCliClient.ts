@@ -18,7 +18,35 @@ export interface CliStatusResponse {
   cliVersion: string;
   piAgentVersion: string;
   workspacesDirName: string;
+  sharedMemoriesCount?: number;
+  allowedCommands?: string[];
   workspaces: CliWorkspaceMeta[];
+}
+
+export interface SharedCliLearnedMemory {
+  id: string;
+  title: string;
+  content: string;
+  category: 'profile' | 'preference' | 'project' | 'knowledge' | 'workflow';
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DesktopCliRunResponse {
+  ok: boolean;
+  command: string;
+  executable: string;
+  workspaceId: string | null;
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  signal: string | null;
+  durationMs: number;
+  timedOut: boolean;
+  sharedMemoriesCount?: number;
+  learnedMemories?: SharedCliLearnedMemory[];
+  error?: string;
 }
 
 export interface CliUploadFilePayload {
@@ -44,6 +72,8 @@ export interface CliPrepareResponse {
   extensionCounts: Record<string, number>;
   fileTree: string[];
   sourceExcerpts: string;
+  sharedMemoriesCount?: number;
+  learnedMemories?: SharedCliLearnedMemory[];
   downloadUrl: string;
 }
 
@@ -68,6 +98,8 @@ export interface CliApplyResponse {
     checkedFiles: number;
     issues: CliValidationIssue[];
   };
+  sharedMemoriesCount?: number;
+  learnedMemories?: SharedCliLearnedMemory[];
   downloadUrl: string;
 }
 
@@ -128,6 +160,24 @@ export async function applyBoardroomCliFiles(payload: {
   const data = (await res.json()) as CliApplyResponse & { error?: string };
   if (!res.ok || !data.ok) {
     throw new Error(data?.error || `No se pudieron guardar los archivos en PiAgentCLI (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export async function runDesktopCliCommand(payload: {
+  command: string;
+  workspaceId?: string;
+  saveToMemory?: boolean;
+  contextNote?: string;
+}): Promise<DesktopCliRunResponse> {
+  const res = await apiFetch('/api/desktop/cli/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as DesktopCliRunResponse;
+  if (!res.ok && !data?.stdout && !data?.stderr) {
+    throw new Error(data?.error || `No se pudo ejecutar el comando CLI (HTTP ${res.status}).`);
   }
   return data;
 }

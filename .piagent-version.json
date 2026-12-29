@@ -1,8 +1,8 @@
 {
-  "version": "3.2.7",
-  "displayLabel": "PiAgent 3.2.7",
-  "previousVersion": "3.2.6",
+  "version": "3.2.8",
+  "displayLabel": "PiAgent 3.2.8",
+  "previousVersion": "3.2.7",
   "buildCount": 0,
   "buildsPerBump": 3,
-  "updatedAt": "2026-12-24T20:13:19.282Z"
+  "updatedAt": "2026-12-29T02:42:49.592Z"
 }

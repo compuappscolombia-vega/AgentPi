@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { copyTextSafe } from '../lib/clipboard';
 import {
   ArrowDown,
   ArrowUp,
@@ -2571,12 +2572,10 @@ export function ControlPanel({
                       secretEnvVar: currentWsSecretEnv,
                       customPath: currentWsCustomPath,
                     });
-                    try {
-                      await navigator.clipboard.writeText(snippet);
+                    const ok = await copyTextSafe(snippet);
+                    if (ok) {
                       setCopiedWsSnippet(true);
                       window.setTimeout(() => setCopiedWsSnippet(false), 1500);
-                    } catch {
-                      // ignore
                     }
                   }}
                   className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-cyan-400"
@@ -3179,12 +3178,10 @@ export function ControlPanel({
                     js: `const res = await fetch("${base}/api/chat", {\n  method: "POST",\n  headers: {\n    "Content-Type": "application/json",\n    "Authorization": \`Bearer \${process.env.OLLAMA_API_KEY || ""}\`\n  },\n  body: JSON.stringify({\n    model: "${model}",\n    stream: false,\n    messages: [{ role: "user", content: "Hola" }]\n  })\n});\nconsole.log(await res.json());`,
                     python: `import os, requests\n\nr = requests.post(\n    "${base}/api/chat",\n    headers={"Authorization": f"Bearer {os.getenv('OLLAMA_API_KEY', '')}"},\n    json={\n        "model": "${model}",\n        "stream": False,\n        "messages": [{"role": "user", "content": "Hola"}],\n    },\n)\nprint(r.json())`,
                   };
-                  try {
-                    await navigator.clipboard.writeText(snippetMap[snippetTab]);
+                  const ok = await copyTextSafe(snippetMap[snippetTab]);
+                  if (ok) {
                     setCopiedSnippet(true);
                     window.setTimeout(() => setCopiedSnippet(false), 1500);
-                  } catch {
-                    // ignore
                   }
                 }}
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 dark:text-cyan-400"

@@ -60,6 +60,9 @@ if not exist ".env.local" (
 
 echo [1/4] Verificando estructura, version y espacio en disco...
 taskkill /F /IM PiAgent.exe >nul 2>nul
+taskkill /F /IM electron.exe >nul 2>nul
+timeout /t 1 /nobreak >nul 2>nul
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-ChildItem -Path '%~dp0' -Include '*.bat','*.exe','*.mjs','*.cjs' -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue" >nul 2>nul
 node electron\build-win-exe.mjs --preflight-only
 if errorlevel 1 (
   echo Fallo en preflight>> "%ERR_LOG%"

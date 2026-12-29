@@ -4,6 +4,10 @@ import path from 'node:path';
 import type express from 'express';
 import JSZip from 'jszip';
 import { PIAGENT_VERSION } from '../src/lib/appVersion.ts';
+import {
+  readLocalWorkspaceSnapshot,
+  writeLocalWorkspaceSnapshot,
+} from './pcVault.ts';
 
 const CLI_WORKSPACES_SUBDIR = 'cli-projects';
 const MAX_ZIP_UPLOAD_BYTES = 22 * 1024 * 1024;
@@ -126,6 +130,299 @@ export interface CliValidationIssue {
   file: string;
   kind: 'json' | 'js_syntax';
   message: string;
+}
+
+export interface SharedCliMemoryRecord {
+  id: string;
+  title: string;
+  content: string;
+  category: 'profile' | 'preference' | 'project' | 'knowledge' | 'workflow';
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+const DESKTOP_CLI_ALLOWED_BINARIES = new Set([
+  'node',
+  'npm',
+  'npx',
+  'git',
+  'python',
+  'python3',
+  'tsc',
+  'echo',
+  'pwd',
+  'ls',
+  'dir',
+  'cat',
+  'piagent-cli',
+]);
+const DESKTOP_CLI_TIMEOUT_MS = 20_000;
+const DESKTOP_CLI_STREAM_CAP_BYTES = 32_768;
+const MAX_SHARED_MEMORIES_IN_TASK = 12;
+
+function getSharedMemoriesFromVault(userScope: string): SharedCliMemoryRecord[] {
+  try {
+    const snapRes = readLocalWorkspaceSnapshot(userScope);
+    const snap = snapRes.snapshot as { memories?: unknown } | null;
+    if (!snap || !Array.isArray(snap.memories)) return [];
+    return snap.memories.filter(
+      (m): m is SharedCliMemoryRecord =>
+        Boolean(m) &&
+        typeof m === 'object' &&
+        typeof (m as SharedCliMemoryRecord).title === 'string' &&
+        typeof (m as SharedCliMemoryRecord).content === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+function selectRelevantSharedMemories(
+  allMemories: SharedCliMemoryRecord[],
+  query: string,
+  limit = MAX_SHARED_MEMORIES_IN_TASK,
+): SharedCliMemoryRecord[] {
+  if (allMemories.length === 0) return [];
+  const tokens = String(query || '')
+    .toLowerCase()
+    .split(/[^a-z0-9áéíóúñ]+/i)
+    .filter((t) => t.length >= 3);
+
+  const scored = allMemories.map((mem) => {
+    const hay = `${mem.title} ${mem.content} ${(mem.tags || []).join(' ')}`.toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (hay.includes(tok)) score += 3;
+    }
+    if (mem.category === 'project' || mem.category === 'workflow') score += 1;
+    return { mem, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score || (b.mem.updatedAt || 0) - (a.mem.updatedAt || 0));
+  return scored.slice(0, limit).map((s) => s.mem);
+}
+
+function appendLearnedMemoriesToVault(
+  userScope: string,
+  entries: Array<{ title: string; content: string; category: SharedCliMemoryRecord['category']; tags: string[] }>,
+): SharedCliMemoryRecord[] {
+  if (entries.length === 0) return [];
+  const now = Date.now();
+  const created: SharedCliMemoryRecord[] = [];
+
+  try {
+    const snapRes = readLocalWorkspaceSnapshot(userScope);
+    const existingSnap =
+      snapRes.snapshot && typeof snapRes.snapshot === 'object'
+        ? (snapRes.snapshot as Record<string, unknown>)
+        : {};
+    const currentMemories = Array.isArray(existingSnap.memories)
+      ? ([...existingSnap.memories] as SharedCliMemoryRecord[])
+      : [];
+
+    for (const item of entries) {
+      const cleanTitle = String(item.title || '').trim().slice(0, 120);
+      const cleanContent = String(item.content || '').trim().slice(0, 2000);
+      if (!cleanTitle || !cleanContent) continue;
+
+      const existingIdx = currentMemories.findIndex(
+        (m) => m && typeof m.title === 'string' && m.title.toLowerCase() === cleanTitle.toLowerCase(),
+      );
+      if (existingIdx >= 0) {
+        const updated: SharedCliMemoryRecord = {
+          ...currentMemories[existingIdx],
+          content: cleanContent,
+          tags: Array.from(new Set([...(currentMemories[existingIdx].tags || []), ...item.tags])).slice(0, 10),
+          updatedAt: now,
+        };
+        currentMemories[existingIdx] = updated;
+        created.push(updated);
+      } else {
+        const fresh: SharedCliMemoryRecord = {
+          id: `mem_cli_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          title: cleanTitle,
+          content: cleanContent,
+          category: item.category,
+          tags: Array.from(new Set(['piagentcli', ...item.tags])).slice(0, 10),
+          createdAt: now,
+          updatedAt: now,
+        };
+        currentMemories.unshift(fresh);
+        created.push(fresh);
+      }
+    }
+
+    if (created.length > 0) {
+      const nextSnap = {
+        ...existingSnap,
+        memories: currentMemories.slice(0, 400),
+      };
+      writeLocalWorkspaceSnapshot(userScope, nextSnap);
+    }
+  } catch {
+    // Non-fatal: UI still receives learned entries for live merge
+  }
+
+  return created;
+}
+
+function tokenizeSafeCommand(rawCommand: string): { ok: true; executable: string; args: string[] } | { ok: false; error: string } {
+  const trimmed = String(rawCommand || '').trim();
+  if (!trimmed) return { ok: false, error: 'Escribe un comando para ejecutar.' };
+  if (/[;&|`$<>()\r\n]/.test(trimmed)) {
+    return {
+      ok: false,
+      error: 'Por seguridad no se permiten encadenamientos ni operadores de shell (; && | ` $ < >). Ejecuta un comando directo.',
+    };
+  }
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (quote) return { ok: false, error: 'Comillas sin cerrar en el comando.' };
+  if (current) tokens.push(current);
+  if (tokens.length === 0) return { ok: false, error: 'Comando vacío.' };
+
+  const executable = tokens[0].toLowerCase().replace(/\.exe$/i, '');
+  if (!DESKTOP_CLI_ALLOWED_BINARIES.has(executable)) {
+    return {
+      ok: false,
+      error: `Comando "${tokens[0]}" no permitido en ejecución directa. Permitidos: ${Array.from(DESKTOP_CLI_ALLOWED_BINARIES).join(', ')}.`,
+    };
+  }
+  return { ok: true, executable, args: tokens.slice(1).slice(0, 24) };
+}
+
+function runSafeDesktopProcess(
+  executable: string,
+  args: string[],
+  cwd: string,
+): Promise<{
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  signal: string | null;
+  durationMs: number;
+  timedOut: boolean;
+}> {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    let settled = false;
+    let timedOut = false;
+    let timeoutTimer: NodeJS.Timeout | null = null;
+    let drainTimer: NodeJS.Timeout | null = null;
+
+    const stdoutBuf = createAsyncRollingBuffer(DESKTOP_CLI_STREAM_CAP_BYTES);
+    const stderrBuf = createAsyncRollingBuffer(DESKTOP_CLI_STREAM_CAP_BYTES);
+
+    const resolveExecutable = (): { bin: string; finalArgs: string[] } => {
+      if (executable === 'piagent-cli') {
+        const cli = readCliPackageVersion();
+        if (cli.scriptPath && cli.scriptPath.endsWith('.cjs')) {
+          return { bin: process.execPath, finalArgs: [cli.scriptPath, ...args] };
+        }
+        return { bin: process.execPath, finalArgs: ['--version'] };
+      }
+      if (executable === 'tsc') {
+        const localTsc = path.resolve(process.cwd(), 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.cmd' : 'tsc');
+        if (fs.existsSync(localTsc) && process.platform !== 'win32') {
+          return { bin: localTsc, finalArgs: args };
+        }
+      }
+      if (process.platform === 'win32' && (executable === 'npm' || executable === 'npx')) {
+        return { bin: `${executable}.cmd`, finalArgs: args };
+      }
+      return { bin: executable, finalArgs: args };
+    };
+
+    const { bin, finalArgs } = resolveExecutable();
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(bin, finalArgs, {
+        cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        shell: false,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          ...(executable === 'piagent-cli' ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+        },
+      });
+    } catch (err) {
+      resolve({
+        ok: false,
+        stdout: '',
+        stderr: err instanceof Error ? err.message : 'No se pudo iniciar el proceso.',
+        exitCode: null,
+        signal: null,
+        durationMs: Date.now() - t0,
+        timedOut: false,
+      });
+      return;
+    }
+
+    const settle = (exitCode: number | null, signal: string | null) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (drainTimer) clearTimeout(drainTimer);
+      child.stdout?.removeAllListeners('data');
+      child.stderr?.removeAllListeners('data');
+      resolve({
+        ok: !timedOut && exitCode === 0 && !signal,
+        stdout: stdoutBuf.toString(),
+        stderr: stderrBuf.toString(),
+        exitCode,
+        signal,
+        durationMs: Date.now() - t0,
+        timedOut,
+      });
+    };
+
+    child.stdout?.on('error', () => {});
+    child.stderr?.on('error', () => {});
+    child.stdout?.on('data', (chunk: Buffer) => stdoutBuf.push(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => stderrBuf.push(chunk));
+
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      terminateChildTree(child, true);
+      settle(null, 'SIGKILL');
+    }, DESKTOP_CLI_TIMEOUT_MS);
+
+    child.on('error', (err) => {
+      stderrBuf.push(err instanceof Error ? err.message : String(err));
+      settle(-1, null);
+    });
+
+    child.on('exit', (code, signal) => {
+      drainTimer = setTimeout(() => settle(code, signal), PROCESS_EXIT_DRAIN_MS);
+    });
+
+    child.on('close', (code, signal) => {
+      settle(code, signal);
+    });
+  });
 }
 
 function getWorkspacesBaseDir(): string {
@@ -745,6 +1042,7 @@ function buildCliTaskRecipe(params: {
   workspaceId: string;
   mode: 'scratch' | 'update';
   fileTree: string[];
+  sharedMemories?: SharedCliMemoryRecord[];
 }): string {
   return JSON.stringify(
     {
@@ -757,6 +1055,13 @@ function buildCliTaskRecipe(params: {
       assignedRole: params.assignedRoleTitle,
       objective: params.objective,
       fileCount: params.fileTree.length,
+      sharedMemorySync: true,
+      sharedMemories: (params.sharedMemories || []).map((m) => ({
+        id: m.id,
+        title: m.title,
+        category: m.category,
+        content: m.content.slice(0, 420),
+      })),
       generatedAt: new Date().toISOString(),
     },
     null,
@@ -770,9 +1075,11 @@ export function registerBoardroomCliRoutes(
 ): void {
   // Status of PiAgentCLI integration & existing CLI workspaces
   app.get('/api/boardroom/cli/status', (req, res) => {
-    if (!requireAuthScope(req, res)) return;
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
     const cli = readCliPackageVersion();
     const workspaces = listExistingWorkspaces();
+    const sharedMemories = getSharedMemoriesFromVault(userScope);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
@@ -780,13 +1087,90 @@ export function registerBoardroomCliRoutes(
       cliVersion: cli.version,
       piAgentVersion: PIAGENT_VERSION,
       workspacesDirName: CLI_WORKSPACES_SUBDIR,
+      sharedMemoriesCount: sharedMemories.length,
+      allowedCommands: Array.from(DESKTOP_CLI_ALLOWED_BINARIES),
       workspaces,
+    });
+  });
+
+  // Safe authenticated desktop/CLI process runner with shared bidirectional memory
+  app.post('/api/desktop/cli/run', async (req, res) => {
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
+
+    const body = (req.body || {}) as {
+      command?: string;
+      workspaceId?: string;
+      saveToMemory?: boolean;
+      contextNote?: string;
+    };
+
+    const parsed = tokenizeSafeCommand(String(body.command || ''));
+    if (!parsed.ok) {
+      res.status(400).json({ ok: false, error: parsed.error });
+      return;
+    }
+
+    let cwd = path.resolve(process.cwd());
+    let activeWorkspaceId: string | undefined;
+    if (body.workspaceId && String(body.workspaceId).trim()) {
+      const wsCheck = resolveWorkspaceDir(String(body.workspaceId));
+      if (!wsCheck.ok) {
+        res.status(400).json({ ok: false, error: wsCheck.error });
+        return;
+      }
+      if (fs.existsSync(wsCheck.dir)) {
+        cwd = wsCheck.dir;
+        activeWorkspaceId = wsCheck.id;
+      }
+    }
+
+    const sharedMemories = getSharedMemoriesFromVault(userScope);
+    const result = await runSafeDesktopProcess(parsed.executable, parsed.args, cwd);
+
+    let learnedMemories: SharedCliMemoryRecord[] = [];
+    if (body.saveToMemory !== false) {
+      const outSnippet = (result.stdout || result.stderr || '').trim().slice(0, 900);
+      if (outSnippet || result.ok) {
+        learnedMemories = appendLearnedMemoriesToVault(userScope, [
+          {
+            title: `CLI · ${parsed.executable} ${parsed.args.slice(0, 2).join(' ')}`.trim().slice(0, 110),
+            content: [
+              `Comando ejecutado: ${String(body.command || '').trim()}`,
+              activeWorkspaceId ? `Workspace: ${activeWorkspaceId}` : 'Directorio: raíz del proyecto',
+              `Estado: ${result.ok ? 'ÉXITO' : `ERROR (exit ${result.exitCode ?? 'timeout'})`} · ${result.durationMs} ms`,
+              body.contextNote ? `Contexto: ${String(body.contextNote).trim().slice(0, 240)}` : '',
+              outSnippet ? `Salida:\n${outSnippet}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            category: 'workflow',
+            tags: ['desktop-cli', parsed.executable, ...(activeWorkspaceId ? [activeWorkspaceId] : [])],
+          },
+        ]);
+      }
+    }
+
+    res.json({
+      ok: result.ok,
+      command: String(body.command || '').trim(),
+      executable: parsed.executable,
+      workspaceId: activeWorkspaceId || null,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      exitCode: result.exitCode,
+      signal: result.signal,
+      durationMs: result.durationMs,
+      timedOut: result.timedOut,
+      sharedMemoriesCount: sharedMemories.length,
+      learnedMemories,
     });
   });
 
   // Prepare/ingest workspace from scratch, full ZIP, or arbitrary files of ANY format
   app.post('/api/boardroom/cli/prepare', async (req, res) => {
-    if (!requireAuthScope(req, res)) return;
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
 
     try {
       const body = (req.body || {}) as {
@@ -951,15 +1335,34 @@ export function registerBoardroomCliRoutes(
       };
       saveWorkspaceMeta(wsCheck.dir, meta);
 
+      const sharedAll = getSharedMemoriesFromVault(userScope);
+      const relevantShared = selectRelevantSharedMemories(sharedAll, `${projectName} ${objective}`);
+
       const cliRecipe = buildCliTaskRecipe({
         projectName,
         objective,
-        assignedRoleTitle: 'Pendiente de asignación por Director General',
+        assignedRoleTitle: 'Pendiente de asignación por Supervisor PiAgent',
         workspaceId: wsCheck.id,
         mode,
         fileTree: scan.fileTree,
+        sharedMemories: relevantShared,
       });
       writeFileSafelyInWorkspace(wsCheck.dir, 'piagent-cli-task.json', Buffer.from(cliRecipe, 'utf8'));
+
+      const learnedMemories = appendLearnedMemoriesToVault(userScope, [
+        {
+          title: `Proyecto CLI · ${projectName}`,
+          content: [
+            `Workspace: ${wsCheck.id} (modo ${mode === 'update' ? 'actualización' : 'desde cero'}).`,
+            `Archivos indexados: ${scan.fileCount}. Stack: ${scan.stackTags.join(', ') || 'General'}.`,
+            objective ? `Objetivo: ${objective.slice(0, 600)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          category: 'project',
+          tags: [wsCheck.id, ...scan.stackTags.map((t) => t.toLowerCase()).slice(0, 4)],
+        },
+      ]);
 
       res.json({
         ok: true,
@@ -977,6 +1380,8 @@ export function registerBoardroomCliRoutes(
         extensionCounts: scan.extensionCounts,
         fileTree: scan.fileTree,
         sourceExcerpts: scan.sourceExcerpts,
+        sharedMemoriesCount: relevantShared.length,
+        learnedMemories,
         downloadUrl: `/api/boardroom/cli/workspace/${encodeURIComponent(wsCheck.id)}/download`,
       });
     } catch (err) {
@@ -992,7 +1397,8 @@ export function registerBoardroomCliRoutes(
 
   // Apply files generated/updated by the assigned specialist role into the CLI workspace
   app.post('/api/boardroom/cli/apply', async (req, res) => {
-    if (!requireAuthScope(req, res)) return;
+    const userScope = requireAuthScope(req, res);
+    if (!userScope) return;
 
     try {
       const body = (req.body || {}) as {
@@ -1038,6 +1444,12 @@ export function registerBoardroomCliRoutes(
       const mode: 'scratch' | 'update' = body.mode === 'update' ? 'update' : 'scratch';
       const scanBeforeRecipe = scanWorkspace(wsCheck.dir);
 
+      const sharedAll = getSharedMemoriesFromVault(userScope);
+      const relevantShared = selectRelevantSharedMemories(
+        sharedAll,
+        `${projectName} ${assignedRoleTitle} ${String(body.objective || '')}`,
+      );
+
       const recipe = buildCliTaskRecipe({
         projectName,
         objective: String(body.objective || '').trim().slice(0, 8000),
@@ -1045,6 +1457,7 @@ export function registerBoardroomCliRoutes(
         workspaceId: wsCheck.id,
         mode,
         fileTree: scanBeforeRecipe.fileTree,
+        sharedMemories: relevantShared,
       });
       writeFileSafelyInWorkspace(wsCheck.dir, 'piagent-cli-task.json', Buffer.from(recipe, 'utf8'));
 
@@ -1063,6 +1476,23 @@ export function registerBoardroomCliRoutes(
       };
       saveWorkspaceMeta(wsCheck.dir, meta);
 
+      const learnedMemories = appendLearnedMemoriesToVault(userScope, [
+        {
+          title: `CLI Aprendizaje · ${projectName}`,
+          content: [
+            `Rol ejecutor: ${assignedRoleTitle}.`,
+            `Archivos actualizados/creados (${appliedPaths.length}): ${appliedPaths.slice(0, 14).join(', ') || 'ninguno'}.`,
+            `Validación sintáctica: ${validation.checkedFiles} revisados · ${validation.issues.length} alerta(s).`,
+            validation.issues.length > 0
+              ? `Hallazgos: ${validation.issues.slice(0, 4).map((i) => `${i.file}: ${i.message}`).join(' | ')}`
+              : 'Sin errores sintácticos detectados.',
+            `Stack: ${finalScan.stackTags.join(', ') || 'General'}.`,
+          ].join('\n'),
+          category: 'knowledge',
+          tags: [wsCheck.id, 'cli-build', ...finalScan.stackTags.map((t) => t.toLowerCase()).slice(0, 4)],
+        },
+      ]);
+
       res.json({
         ok: true,
         workspaceId: wsCheck.id,
@@ -1075,6 +1505,8 @@ export function registerBoardroomCliRoutes(
         rawBytes: finalScan.rawBytes,
         stackTags: finalScan.stackTags,
         validation,
+        sharedMemoriesCount: relevantShared.length,
+        learnedMemories,
         downloadUrl: `/api/boardroom/cli/workspace/${encodeURIComponent(wsCheck.id)}/download`,
       });
     } catch (err) {

@@ -3,6 +3,7 @@ import Markdown from 'react-markdown';
 import {
   BookmarkPlus,
   Briefcase,
+  Camera,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -16,6 +17,7 @@ import {
   FileText,
   Film,
   FolderKanban,
+  GitBranch,
   Globe,
   Image as ImageIcon,
   Loader2,
@@ -43,6 +45,7 @@ import {
   executeMcpChatMentions,
   extractAtMentionQueryAtCursor,
   getMcpMentionCandidates,
+  resolveAutoMcpTargets,
   resolveMcpMentionsInText,
 } from '../lib/mcpChatOrchestrator';
 import {
@@ -85,6 +88,9 @@ import {
   extractProjectDeliverablesFromMarkdown,
 } from '../lib/zipProjectEngine';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
+import { CameraAssistantPanel } from './CameraAssistantPanel';
+import { DesktopCliRunnerPanel } from './DesktopCliRunnerPanel';
+import { GitHubSecurityPanel } from './GitHubSecurityPanel';
 import {
   BoardroomCliModal,
   type BoardroomCliLaunchRequest,
@@ -94,8 +100,10 @@ import {
   downloadBoardroomCliWorkspaceZip,
   extractAssignedRoleFromDirectorReply,
   prepareBoardroomCliWorkspace,
+  type SharedCliLearnedMemory,
 } from '../lib/boardroomCliClient';
 import { apiFetch } from '../lib/activeUserSession';
+import { copyTextSafe } from '../lib/clipboard';
 import { emitPushNotification } from '../lib/pushNotifications';
 import { formatZipBytes } from '../lib/projectZipClient';
 import { CodeBlockCard } from './CodeBlockCard';
@@ -116,6 +124,7 @@ import type {
   ChatAttachment,
   GeneratedMediaItem,
   MediaKind,
+  MemoryCategory,
   MemoryItem,
   PiControlConfig,
   WebSearchResultItem,
@@ -170,6 +179,9 @@ interface BoardroomViewProps {
     onDeltaText: (accumulated: string) => void;
   }) => Promise<{ accumulated: string; modelUsed: string }>;
   onRequireAuth?: (actionLabel: string) => boolean;
+  onAddMemoryWithCategory?: (content: string, category: MemoryCategory, importance: number) => void;
+  onLearnedCliMemories?: (items: SharedCliLearnedMemory[]) => void;
+  onSpeakAlert?: (text: string) => void;
   escalationRequest?: BoardroomEscalationRequest | null;
   onEscalationHandled?: () => void;
 }
@@ -373,6 +385,9 @@ export function BoardroomView({
   onUpdateConfig,
   onRunRoleTurn,
   onRequireAuth,
+  onAddMemoryWithCategory,
+  onLearnedCliMemories,
+  onSpeakAlert,
   escalationRequest = null,
   onEscalationHandled,
 }: BoardroomViewProps) {
@@ -446,6 +461,7 @@ export function BoardroomView({
   const [atSelectedIndex, setAtSelectedIndex] = useState<number>(0);
   const [atDismissedKey, setAtDismissedKey] = useState<string | null>(null);
   const [cliModalOpen, setCliModalOpen] = useState(false);
+  const [boardToolDrawer, setBoardToolDrawer] = useState<'camera' | 'github' | 'cli-desktop' | null>(null);
   const [cliRunningStatus, setCliRunningStatus] = useState<string | null>(null);
   const [latestCliWorkspace, setLatestCliWorkspace] = useState<{
     workspaceId: string;
@@ -652,12 +668,10 @@ export function BoardroomView({
   };
 
   const handleCopyMessage = async (msgId: string, content: string) => {
-    try {
-      await navigator.clipboard.writeText(content);
+    const ok = await copyTextSafe(content);
+    if (ok) {
       setCopiedMsgId(msgId);
       window.setTimeout(() => setCopiedMsgId(null), 1800);
-    } catch {
-      // ignore clipboard restriction
     }
   };
 
@@ -1125,13 +1139,17 @@ export function BoardroomView({
     let mcpContextDirective: string | undefined;
     let webContextDirective: string | undefined;
 
-    const mcpResolution = resolveMcpMentionsInText(
+    const mcpResolution = resolveAutoMcpTargets(
       effectiveContent,
       config.savedMcpServers || [],
     );
     if (mcpResolution.matched.length > 0 || mcpResolution.unmatched.length > 0) {
       setRunningRoleId('mcp-orchestrator');
-      setRunningLabel('Ejecutando conector(es) MCP mencionados (@)...');
+      setRunningLabel(
+        mcpResolution.autoSelected
+          ? mcpResolution.reason || 'Invocando servidor MCP conectado...'
+          : 'Ejecutando conector(es) MCP mencionados (@)...',
+      );
       setStreamingText('');
       try {
         const mcpOutcome = await executeMcpChatMentions({
@@ -1139,6 +1157,7 @@ export function BoardroomView({
           config,
           activeRole: speakers[0],
           savedServers: config.savedMcpServers || [],
+          autoResolve: true,
           onStepUpdate: (step) => {
             setRunningLabel(
               `${step.title}${step.detail ? ` — ${step.detail}` : ''}`,
@@ -1668,6 +1687,9 @@ export function BoardroomView({
         uploadedZipName: req.uploadedZipName,
         uploadedFiles: req.uploadedFiles,
       });
+      if (prepared.learnedMemories && prepared.learnedMemories.length > 0) {
+        onLearnedCliMemories?.(prepared.learnedMemories);
+      }
 
       const stackLabel =
         prepared.stackTags.length > 0
@@ -1954,6 +1976,36 @@ export function BoardroomView({
                   ? 'Supervisor PiAgent activo'
                   : 'Crear Super Rol: Supervisor PiAgent'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBoardToolDrawer('camera')}
+              title="Cámara visual autónoma para el equipo y Supervisor PiAgent"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300/80 bg-cyan-50 px-2.5 py-1.5 text-xs font-semibold text-cyan-900 hover:bg-cyan-100 dark:border-cyan-500/40 dark:bg-cyan-950/40 dark:text-cyan-200 dark:hover:bg-cyan-900/60 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Camera className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-300" />
+              <span>Cámara</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBoardToolDrawer('github')}
+              title="Clonar, auditar seguridad, reparar y reestructurar repositorios GitHub"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <GitBranch className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>GitHub</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBoardToolDrawer('cli-desktop')}
+              title="Ejecutar comandos seguros de escritorio con PiAgentCLI y memoria compartida"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Terminal className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Terminal CLI</span>
             </button>
 
             <button
@@ -3607,6 +3659,99 @@ export function BoardroomView({
           attachment={previewAttachment}
           onClose={() => setPreviewAttachment(null)}
         />
+      )}
+
+      {boardToolDrawer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-5 backdrop-blur-xs"
+          onClick={() => setBoardToolDrawer(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-950"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                {(['camera', 'github', 'cli-desktop'] as const).map((tab) => {
+                  const active = boardToolDrawer === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setBoardToolDrawer(tab)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-slate-900 text-white dark:bg-cyan-600'
+                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {tab === 'camera' && <Camera className="h-3.5 w-3.5" />}
+                      {tab === 'github' && <GitBranch className="h-3.5 w-3.5" />}
+                      {tab === 'cli-desktop' && <Terminal className="h-3.5 w-3.5" />}
+                      <span>
+                        {tab === 'camera'
+                          ? 'Cámara visual'
+                          : tab === 'github'
+                            ? 'GitHub seguro'
+                            : 'Terminal CLI'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => setBoardToolDrawer(null)}
+                className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                aria-label="Cerrar panel"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              {boardToolDrawer === 'camera' && (
+                <CameraAssistantPanel
+                  config={config}
+                  onUpdateConfig={(patch) => onUpdateConfig?.(patch)}
+                  onSpeakAlert={(text) => {
+                    if (onSpeakAlert) onSpeakAlert(text);
+                    else onSpeakMessage?.(text, `bcam_${Date.now()}`);
+                  }}
+                  onAddMemory={(content, category, importance) => {
+                    if (onAddMemoryWithCategory) onAddMemoryWithCategory(content, category, importance);
+                    else onSaveMemory?.(content);
+                  }}
+                  onSendResearchToChat={(promptText) => {
+                    setBoardToolDrawer(null);
+                    setChatInput(promptText);
+                  }}
+                  onRequireAuth={onRequireAuth}
+                />
+              )}
+              {boardToolDrawer === 'github' && (
+                <GitHubSecurityPanel
+                  onRequireAuth={onRequireAuth}
+                  onSendToTeam={(summary) => {
+                    setBoardToolDrawer(null);
+                    setChatInput(summary);
+                  }}
+                />
+              )}
+              {boardToolDrawer === 'cli-desktop' && (
+                <DesktopCliRunnerPanel
+                  onLearnedMemories={onLearnedCliMemories}
+                  onSendOutputToChat={(summary) => {
+                    setBoardToolDrawer(null);
+                    setChatInput(summary);
+                  }}
+                  onRequireAuth={onRequireAuth}
+                />
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       <BoardroomCliModal

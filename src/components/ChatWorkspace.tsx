@@ -4,6 +4,7 @@ import {
   AlertCircle,
   AlertTriangle,
   BookmarkPlus,
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -15,6 +16,8 @@ import {
   FileArchive,
   FileSpreadsheet,
   FileText,
+  GitBranch,
+  Terminal,
   Globe,
   HeartHandshake,
   Image as ImageIcon,
@@ -45,6 +48,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   parseAttachmentFile,
 } from '../lib/fileAttachments';
+import { copyTextSafe } from '../lib/clipboard';
 import { getActiveUserScope } from '../lib/activeUserSession';
 import {
   getEffectiveChatConnector,
@@ -64,7 +68,11 @@ import {
   type ProjectZipExportResult,
 } from '../lib/projectZipClient';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
+import { CameraAssistantPanel } from './CameraAssistantPanel';
 import { CodeBlockCard } from './CodeBlockCard';
+import { DesktopCliRunnerPanel } from './DesktopCliRunnerPanel';
+import { GitHubSecurityPanel } from './GitHubSecurityPanel';
+import type { SharedCliLearnedMemory } from '../lib/boardroomCliClient';
 import {
   ComposerActionsSelector,
   ComposerLanguageSelect,
@@ -83,6 +91,7 @@ import type {
   AgentRole,
   ChatAttachment,
   ChatMessage,
+  MemoryCategory,
   PiControlConfig,
   WebAgentLogStep,
 } from '../types/pi';
@@ -141,6 +150,9 @@ interface ChatWorkspaceProps {
   onEscalateToBoardroom?: (focusMessage?: ChatMessage) => void;
   onRequireAuth?: (actionLabel: string) => boolean;
   onProjectZipExported?: (result: ProjectZipExportResult) => void;
+  onAddMemory?: (content: string, category: MemoryCategory, importance: number) => void;
+  onLearnedCliMemories?: (items: SharedCliLearnedMemory[]) => void;
+  onSpeakAlert?: (text: string) => void;
 }
 
 const SENTIMENT_STYLES: Record<
@@ -263,12 +275,16 @@ export function ChatWorkspace({
   onEscalateToBoardroom,
   onRequireAuth,
   onProjectZipExported,
+  onAddMemory,
+  onLearnedCliMemories,
+  onSpeakAlert,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<ChatAttachment | null>(null);
+  const [chatToolDrawer, setChatToolDrawer] = useState<'camera' | 'github' | 'cli' | null>(null);
   const [rolesBarOpen, setRolesBarOpen] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedMemId, setSavedMemId] = useState<string | null>(null);
@@ -557,12 +573,10 @@ export function ChatWorkspace({
   };
 
   const handleCopy = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextSafe(text);
+    if (ok) {
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 1500);
-    } catch {
-      // ignore
     }
   };
 
@@ -786,6 +800,36 @@ export function ChatWorkspace({
 
                 <button
                   type="button"
+                  onClick={() => setChatToolDrawer('camera')}
+                  title="Cámara visual autónoma: reconoce al CEO, observa el entorno, aprende y pregunta por voz"
+                  className="inline-flex items-center gap-1 rounded-md border border-cyan-300/80 bg-cyan-50 px-2.5 py-1.5 text-xs font-semibold text-cyan-900 hover:bg-cyan-100 dark:border-cyan-500/40 dark:bg-cyan-950/40 dark:text-cyan-200 dark:hover:bg-cyan-900/60 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Camera className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-300" />
+                  <span>Cámara</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setChatToolDrawer('github')}
+                  title="Clonar, auditar seguridad, reparar y reestructurar repositorios GitHub"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <GitBranch className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>GitHub</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setChatToolDrawer('cli')}
+                  title="Ejecutar procesos de escritorio y PiAgentCLI compartiendo memoria con el sistema"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:border-cyan-400/40 dark:bg-slate-800 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Terminal className="h-3.5 w-3.5 text-cyan-300" />
+                  <span>CLI</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => void handleDownloadCurrentProjectZip()}
                   disabled={isExportingProjectZip}
                   title="Empaquetar y descargar el proyecto actual en un archivo .zip optimizado (sin node_modules, cachés ni secretos)"
@@ -803,7 +847,7 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => onEscalateToBoardroom()}
-                    title="Escalar esta conversación a Mesa Redonda para que el Director General convoque al equipo e inicie la ejecución"
+                    title="Escalar esta conversación a Mesa Redonda para que el Supervisor PiAgent convoque al equipo e inicie la ejecución"
                     className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/60 whitespace-nowrap shrink-0 transition-colors"
                   >
                     <Crown className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
@@ -869,6 +913,33 @@ export function ChatWorkspace({
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setChatToolDrawer('camera')}
+                title="Abrir Cámara visual autónoma"
+                className="inline-flex items-center gap-1 rounded-md border border-cyan-300/80 bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-cyan-900 hover:bg-cyan-100 dark:border-cyan-500/40 dark:bg-cyan-950/40 dark:text-cyan-200 whitespace-nowrap transition-colors"
+              >
+                <Camera className="h-3 w-3" />
+                <span className="hidden md:inline">Cámara</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatToolDrawer('github')}
+                title="Abrir auditoría y clonación GitHub"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 whitespace-nowrap transition-colors"
+              >
+                <GitBranch className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                <span className="hidden md:inline">GitHub</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatToolDrawer('cli')}
+                title="Ejecutar procesos con PiAgentCLI"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-slate-800 dark:border-cyan-400/40 dark:bg-slate-800 whitespace-nowrap transition-colors"
+              >
+                <Terminal className="h-3 w-3 text-cyan-300" />
+                <span className="hidden md:inline">CLI</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleDownloadCurrentProjectZip()}
@@ -1169,6 +1240,39 @@ export function ChatWorkspace({
                                 </div>
                               );
                             }
+                            const isAudioAtt =
+                              (att.mimeType || '').startsWith('audio/') ||
+                              (att.previewMeta || '').startsWith('AUDIO ·');
+                            if (isAudioAtt) {
+                              const audSrc = att.previewDataUrl || att.previewObjectUrl;
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="w-full max-w-md rounded-xl border border-slate-300 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900 space-y-2"
+                                >
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <div className="min-w-0">
+                                      <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{att.name}</p>
+                                      <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                                        {att.previewMeta || 'AUDIO'}
+                                      </p>
+                                    </div>
+                                    {audSrc && (
+                                      <a
+                                        href={audSrc}
+                                        download={att.name}
+                                        className="shrink-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                                      >
+                                        Descargar
+                                      </a>
+                                    )}
+                                  </div>
+                                  {audSrc && (
+                                    <audio controls src={audSrc} className="w-full h-9" />
+                                  )}
+                                </div>
+                              );
+                            }
                             const imgSrc =
                               att.kind === 'image'
                                 ? att.previewDataUrl ||
@@ -1176,6 +1280,52 @@ export function ChatWorkspace({
                                     ? `data:${att.mimeType};base64,${att.base64Data}`
                                     : undefined)
                                 : undefined;
+                            // Render MCP-generated / assistant images inline at full preview quality
+                            if (imgSrc && (!isUser || (att.previewMeta || '').includes('MCP'))) {
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="w-full max-w-md overflow-hidden rounded-xl border border-slate-300 bg-slate-950 dark:border-slate-700"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewAttachment(att)}
+                                    className="block w-full bg-slate-950"
+                                    title={`Ampliar ${att.name}`}
+                                  >
+                                    <img
+                                      src={imgSrc}
+                                      alt={att.name}
+                                      className="max-h-96 w-full object-contain bg-slate-950"
+                                    />
+                                  </button>
+                                  <div className="flex items-center justify-between gap-2 bg-slate-900 px-3 py-2 text-xs text-slate-100">
+                                    <div className="min-w-0">
+                                      <p className="truncate font-semibold">{att.name}</p>
+                                      <p className="truncate text-[10px] text-slate-300">
+                                        IMAGEN{att.previewMeta ? ` · ${att.previewMeta}` : ''}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <a
+                                        href={imgSrc}
+                                        download={att.name}
+                                        className="rounded-md border border-slate-600 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
+                                      >
+                                        Descargar
+                                      </a>
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewAttachment(att)}
+                                        className="rounded-md border border-slate-600 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-700"
+                                      >
+                                        Ampliar
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            }
                             return (
                               <button
                                 key={att.id}
@@ -2015,6 +2165,95 @@ export function ChatWorkspace({
           </div>
         </div>
       </form>
+
+      {chatToolDrawer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-5 backdrop-blur-xs"
+          onClick={() => setChatToolDrawer(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-950"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                {(['camera', 'github', 'cli'] as const).map((tab) => {
+                  const active = chatToolDrawer === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setChatToolDrawer(tab)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-slate-900 text-white dark:bg-cyan-600'
+                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {tab === 'camera' && <Camera className="h-3.5 w-3.5" />}
+                      {tab === 'github' && <GitBranch className="h-3.5 w-3.5" />}
+                      {tab === 'cli' && <Terminal className="h-3.5 w-3.5" />}
+                      <span>
+                        {tab === 'camera' ? 'Cámara visual' : tab === 'github' ? 'GitHub seguro' : 'PiAgentCLI'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatToolDrawer(null)}
+                className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                aria-label="Cerrar panel"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              {chatToolDrawer === 'camera' && (
+                <CameraAssistantPanel
+                  config={config}
+                  onUpdateConfig={onUpdateConfig}
+                  onSpeakAlert={(text) => {
+                    if (onSpeakAlert) onSpeakAlert(text);
+                    else onSpeakMessage(text, `cam_${Date.now()}`);
+                  }}
+                  onAddMemory={(content, category, importance) => {
+                    if (onAddMemory) onAddMemory(content, category, importance);
+                    else onSaveMessageToMemory(content);
+                  }}
+                  onSendResearchToChat={(promptText) => {
+                    setChatToolDrawer(null);
+                    onSendMessage(promptText, 'text');
+                  }}
+                  onRequireAuth={onRequireAuth}
+                />
+              )}
+              {chatToolDrawer === 'github' && (
+                <GitHubSecurityPanel
+                  onRequireAuth={onRequireAuth}
+                  onSendToTeam={(summary) => {
+                    setChatToolDrawer(null);
+                    onSendMessage(summary, 'text');
+                  }}
+                />
+              )}
+              {chatToolDrawer === 'cli' && (
+                <DesktopCliRunnerPanel
+                  onLearnedMemories={onLearnedCliMemories}
+                  onSendOutputToChat={(summary) => {
+                    setChatToolDrawer(null);
+                    onSendMessage(summary, 'text');
+                  }}
+                  onRequireAuth={onRequireAuth}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <AttachmentPreviewModal
         attachment={previewAttachment}

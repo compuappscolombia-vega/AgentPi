@@ -23,6 +23,8 @@ if errorlevel 1 (
 
 taskkill /F /IM PiAgent.exe >nul 2>nul
 taskkill /F /IM electron.exe >nul 2>nul
+timeout /t 1 /nobreak >nul 2>nul
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-ChildItem -Path '%~dp0' -Include '*.bat','*.exe','*.mjs','*.cjs' -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue" >nul 2>nul
 
 if not exist "package.json" (
   if exist "electron\package.backup.json" (

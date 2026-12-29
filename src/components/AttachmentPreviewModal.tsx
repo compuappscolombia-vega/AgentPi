@@ -9,6 +9,7 @@ import {
   Video as VideoIcon,
   X,
 } from 'lucide-react';
+import { copyTextSafe } from '../lib/clipboard';
 import { formatFileSize, parseCsvRows } from '../lib/fileAttachments';
 import type { ChatAttachment } from '../types/pi';
 
@@ -92,12 +93,10 @@ export function AttachmentPreviewModal({
 
   const handleCopyText = async () => {
     if (!attachment.textContent) return;
-    try {
-      await navigator.clipboard.writeText(attachment.textContent);
+    const ok = await copyTextSafe(attachment.textContent);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // ignore
     }
   };
 

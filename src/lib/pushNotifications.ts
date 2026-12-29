@@ -58,7 +58,9 @@ export function savePushNotifications(items: PiPushNotification[]): void {
 export function isBrowserPushEnabled(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    return window.localStorage.getItem(PREF_STORAGE_KEY) === '1';
+    const val = window.localStorage.getItem(PREF_STORAGE_KEY);
+    if (val === '0') return false;
+    return val === '1' || (typeof Notification !== 'undefined' && Notification.permission === 'granted');
   } catch {
     return false;
   }
@@ -81,7 +83,13 @@ export function getBrowserNotificationPermission(): NotificationPermission | 'un
 }
 
 export async function requestBrowserNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
-  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+  if (typeof window === 'undefined') return 'unsupported';
+  const win = window as unknown as { piDesktop?: { showNotification?: (t: string, b: string) => Promise<{ ok?: boolean }> } };
+  if (typeof win.piDesktop?.showNotification === 'function') {
+    setBrowserPushEnabled(true);
+    return 'granted';
+  }
+  if (typeof Notification === 'undefined') {
     return 'unsupported';
   }
   try {
@@ -96,7 +104,22 @@ export async function requestBrowserNotificationPermission(): Promise<Notificati
 }
 
 async function triggerNativeBrowserPush(notif: PiPushNotification): Promise<void> {
-  if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
+  if (typeof window === 'undefined') return;
+
+  // 1. Electron native OS notification bridge (no browser permission prompt stall)
+  const win = window as unknown as { piDesktop?: { showNotification?: (t: string, b: string) => Promise<{ ok?: boolean }> } };
+  if (typeof win.piDesktop?.showNotification === 'function') {
+    try {
+      const pref = window.localStorage.getItem(PREF_STORAGE_KEY);
+      if (pref === '0') return;
+      const res = await win.piDesktop.showNotification(notif.title, notif.body);
+      if (res?.ok) return;
+    } catch {
+      // fall through to browser Notification API
+    }
+  }
+
+  if (typeof Notification === 'undefined') return;
   if (!isBrowserPushEnabled() || Notification.permission !== 'granted') return;
 
   try {

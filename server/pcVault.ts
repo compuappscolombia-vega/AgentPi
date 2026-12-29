@@ -1099,7 +1099,7 @@ export interface PersistedVersionState {
   updatedAt: string;
 }
 
-const MIN_DISK_VERSION = '3.2.7';
+const MIN_DISK_VERSION = '3.2.8';
 
 function parseDiskSemver(raw: string | null | undefined): [number, number, number] | null {
   if (typeof raw !== 'string') return null;

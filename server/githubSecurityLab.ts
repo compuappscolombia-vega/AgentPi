@@ -454,7 +454,7 @@ async function downloadGitHubZipballFallback(
 ): Promise<{ ok: boolean; error?: string }> {
   const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zipball`;
   const headers: Record<string, string> = {
-    'User-Agent': 'PiAgent-GitHub-Security-Lab/3.2.7',
+    'User-Agent': 'PiAgent-GitHub-Security-Lab/3.2.8',
     Accept: 'application/vnd.github+json',
   };
   if (token) {
@@ -722,7 +722,7 @@ export function registerGitHubSecurityRoutes(
       getScopedVaultSecret(userScope, 'GITHUB_TOKEN') ||
       (process.env.GITHUB_TOKEN || '').trim();
     const headers: Record<string, string> = {
-      'User-Agent': 'PiAgent-Easy-Updater/3.2.7',
+      'User-Agent': 'PiAgent-Easy-Updater/3.2.8',
       Accept: 'application/vnd.github+json',
     };
     if (githubToken) headers.Authorization = `Bearer ${githubToken}`;

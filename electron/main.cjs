@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, session, shell, safeStorage } = require('electron');
 
 // Prevent EPIPE / EBADF crashes on Windows GUI .exe launches where no console is attached.
 for (const stream of [process.stdout, process.stderr]) {
@@ -484,7 +484,7 @@ function escapeHtml(raw) {
 }
 
 function buildSplashDataUrl(versionLabel) {
-  const safeVer = escapeHtml(versionLabel || '3.2.7');
+  const safeVer = escapeHtml(versionLabel || '3.2.8');
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>PiAgent</title><style>
     *{box-sizing:border-box}body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
     .card{text-align:center;padding:36px 40px;border:1px solid #1e293b;border-radius:20px;background:#111c33;max-width:420px;width:90%}
@@ -519,10 +519,17 @@ function buildRecoveryDataUrl(errorMessage, logsText) {
 async function clearStaleDesktopServiceWorkers() {
   try {
     // Only clear compiled SW/asset caches so updates never freeze on stale chunks.
-    // Never touch localStorage, IndexedDB, cookies, vault files, or user data.
-    await session.defaultSession.clearStorageData({
-      storages: ['serviceworkers', 'cachestorage'],
-    });
+    // Bounded by a short timeout so locked cache handles after an upgrade never stall launch.
+    let timer = null;
+    await Promise.race([
+      session.defaultSession.clearStorageData({
+        storages: ['serviceworkers', 'cachestorage'],
+      }),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 2500);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
     appendDesktopLog('INFO', '[electron] Cachés de Service Worker obsoletos limpiados (datos de usuario intactos).');
   } catch (err) {
     appendDesktopLog(
@@ -597,6 +604,10 @@ function ensureMainWindow() {
     'audioCapture',
     'videoCapture',
     'clipboard-read',
+    'clipboard-write',
+    'clipboard-sanitized-write',
+    'mediaKeySystem',
+    'display-capture',
     'notifications',
   ]);
   const isLocalPiOrigin = (rawUrl) => {
@@ -616,6 +627,11 @@ function ensureMainWindow() {
     const origin = (details && details.requestingUrl) || wc.getURL() || '';
     callback(allowedPermissions.has(permission) && isLocalPiOrigin(origin));
   });
+  if (typeof winSession.setDevicePermissionHandler === 'function') {
+    winSession.setDevicePermissionHandler((details) => {
+      return isLocalPiOrigin(details?.origin || '');
+    });
+  }
 
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (targetUrl === 'piagent-recovery://retry') {
@@ -760,7 +776,7 @@ function validateUpdateFeedUrl(rawUrl) {
   }
 }
 
-const MIN_DESKTOP_VERSION = '3.2.7';
+const MIN_DESKTOP_VERSION = '3.2.8';
 
 function parseDesktopSemver(raw) {
   if (typeof raw !== 'string') return null;
@@ -1031,6 +1047,43 @@ function registerDesktopIpcHandlers() {
       return { ok: true };
     } catch {
       return { ok: false, error: 'URL de autenticación inválida.' };
+    }
+  });
+
+  ipcMain.handle('pi-desktop:copy-text', (_event, rawText) => {
+    try {
+      clipboard.writeText(typeof rawText === 'string' ? rawText : String(rawText ?? ''));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle('pi-desktop:notify', (_event, payload) => {
+    try {
+      if (!Notification || typeof Notification.isSupported !== 'function' || !Notification.isSupported()) {
+        return { ok: false, error: 'Notificaciones nativas no soportadas.' };
+      }
+      const title = String(payload?.title || 'PiAgent').slice(0, 120);
+      const body = String(payload?.body || '').slice(0, 280);
+      const iconPath = path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+      const notif = new Notification({
+        title,
+        body,
+        icon: fs.existsSync(iconPath) ? iconPath : undefined,
+        silent: false,
+      });
+      notif.on('click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      });
+      notif.show();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
 

@@ -133,8 +133,10 @@ import {
 } from './lib/webAgentEngine';
 import {
   executeMcpChatMentions,
+  resolveAutoMcpTargets,
   resolveMcpMentionsInText,
 } from './lib/mcpChatOrchestrator';
+import type { SharedCliLearnedMemory } from './lib/boardroomCliClient';
 import type {
   AgentRole,
   ApiConnectorProfile,
@@ -2317,6 +2319,28 @@ export default function App() {
     [activeRole.title],
   );
 
+  const handleMergeCliLearnedMemories = useCallback(
+    (items: SharedCliLearnedMemory[]) => {
+      if (!items || items.length === 0) return;
+      const mapped = items.map((item) => ({
+        content: `${item.title}: ${item.content}`.slice(0, 600),
+        category: (item.category === 'project'
+          ? 'proyectos'
+          : item.category === 'workflow'
+            ? 'habilidades'
+            : item.category === 'preference'
+              ? 'preferencias'
+              : 'conocimiento') as MemoryCategory,
+        importance: 4,
+      }));
+      setMemories((prev) => {
+        const { nextMemories } = mergeLearnedMemories(prev, mapped, 'PiAgentCLI', 'auto');
+        return nextMemories;
+      });
+    },
+    [],
+  );
+
   const handleNewSession = useCallback(
     (overrideRoleId?: string) => {
       const targetRole =
@@ -2889,16 +2913,26 @@ export default function App() {
           setWebSteps([...steps]);
         };
 
-        // Direct @MCP connector execution (e.g. @Frameo, @GoogleFlow, @Manto, etc.)
+        // Direct @MCP connector execution OR automatic invocation for connected MCPs (Manto, Google Flow, etc.)
         const mcpResolution = text
-          ? resolveMcpMentionsInText(effectiveText, config.savedMcpServers || [])
-          : { matched: [], unmatched: [], cleanPrompt: '' };
+          ? resolveAutoMcpTargets(effectiveText, config.savedMcpServers || [])
+          : { matched: [], unmatched: [], cleanPrompt: '', autoSelected: false };
         if (mcpResolution.matched.length > 0 || mcpResolution.unmatched.length > 0) {
+          if (mcpResolution.autoSelected && mcpResolution.reason) {
+            pushOrUpdateStep({
+              id: 'mcp_auto_select',
+              phase: 'execute',
+              title: 'Conector MCP activado',
+              status: 'running',
+              detail: mcpResolution.reason,
+            });
+          }
           const mcpOutcome = await executeMcpChatMentions({
             prompt: effectiveText,
             config,
             activeRole,
             savedServers: config.savedMcpServers || [],
+            autoResolve: true,
             signal: controller.signal,
             onStepUpdate: pushOrUpdateStep,
             onUpdateServerTelemetry: (srvId, patch) => {
@@ -2910,6 +2944,15 @@ export default function App() {
               }));
             },
           });
+          if (mcpResolution.autoSelected) {
+            pushOrUpdateStep({
+              id: 'mcp_auto_select',
+              phase: 'execute',
+              title: 'Conector MCP activado',
+              status: mcpOutcome.errors.length > 0 && mcpOutcome.attachments.length === 0 ? 'error' : 'done',
+              detail: `${mcpOutcome.attachments.length} archivo(s) generado(s)`,
+            });
+          }
 
           for (const ex of mcpOutcome.executions) {
             const mediaCount = ex.callResult.assets.length;
@@ -4289,6 +4332,9 @@ export default function App() {
                         body: `${result.filename} · ${result.fileCount} archivos · ${formatZipBytes(result.compressedBytes)} (-${result.savedPct}%).`,
                       })
                     }
+                    onAddMemory={addManualMemory}
+                    onLearnedCliMemories={handleMergeCliLearnedMemories}
+                    onSpeakAlert={(text) => voice.speakText(text, `cam_${Date.now()}`)}
                   />
                 </div>
               </div>
@@ -4404,6 +4450,9 @@ export default function App() {
               onOpenMediaStudio={() => setActiveView('media')}
               onUpdateConfig={updateConfig}
               onRequireAuth={requireAuthForAction}
+              onAddMemoryWithCategory={addManualMemory}
+              onLearnedCliMemories={handleMergeCliLearnedMemories}
+              onSpeakAlert={(text) => voice.speakText(text, `bcam_${Date.now()}`)}
               escalationRequest={pendingBoardroomEscalation}
               onEscalationHandled={() => setPendingBoardroomEscalation(null)}
               onRunRoleTurn={(params) =>

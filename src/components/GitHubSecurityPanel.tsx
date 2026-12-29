@@ -47,8 +47,10 @@ interface GitHubAuditResult {
 
 export function GitHubSecurityPanel({
   onRequireAuth,
+  onSendToTeam,
 }: {
   onRequireAuth?: (reason: string) => boolean;
+  onSendToTeam?: (summary: string, workspaceId?: string) => void;
 }) {
   const [repoUrl, setRepoUrl] = useState('');
   const [loading, setLoading] = useState(false);
@@ -271,6 +273,32 @@ export function GitHubSecurityPanel({
                 >
                   <Download className="h-3 w-3" />
                   <span>Descargar .ZIP</span>
+                </button>
+              )}
+              {onSendToTeam && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const summary = [
+                      `Auditoría GitHub completada: https://github.com/${audit.owner}/${audit.repo}`,
+                      `Workspace CLI: \`${audit.workspaceId}\` · Veredicto: **${audit.verdict}** (${audit.filesScanned} archivos escaneados)`,
+                      `Stack detectado: ${audit.stackTags.join(', ') || 'General'}`,
+                      audit.findings.length > 0
+                        ? `Hallazgos de seguridad (${audit.findings.length}): ${audit.findings.slice(0, 5).map((f) => `[${f.severity}] ${f.title} (${f.file}:${f.line})`).join('; ')}`
+                        : 'Sin hallazgos de seguridad críticos.',
+                      audit.brokenIssues.length > 0
+                        ? `Errores detectados (${audit.brokenIssues.length}): ${audit.brokenIssues.slice(0, 5).map((b) => `${b.file}: ${b.detail}`).join('; ')}`
+                        : 'Sin errores de sintaxis.',
+                      audit.verdict === 'BLOCKED'
+                        ? 'Por seguridad no se ejecutó ningún código. Revisa y sanea los hallazgos.'
+                        : 'Propón mejoras/reestructuración y entrega el plan final listo para instalar.',
+                    ].join('\n');
+                    onSendToTeam(summary, audit.verdict !== 'BLOCKED' ? audit.workspaceId : undefined);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md bg-cyan-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-500"
+                >
+                  <GitBranch className="h-3 w-3" />
+                  <span>Enviar al equipo</span>
                 </button>
               )}
             </div>

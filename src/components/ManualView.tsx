@@ -601,7 +601,7 @@ export function ManualView({
           </div>
         </section>
 
-        {/* New 3.2.7 Integrations & Exact Location Map */}
+        {/* New 3.2.8 Integrations & Exact Location Map */}
         <section className="pi-neon-card rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -622,7 +622,7 @@ export function ManualView({
                 <span>Cámara Asistente &amp; Autoridad CEO</span>
               </div>
               <p>
-                <strong>Dónde:</strong> <strong>Memoria</strong> o <strong>Panel de Control → Voz → Cámara &amp; CEO</strong>. Envía <strong>audio con tu voz + cámara</strong> (o foto), habla de forma <strong>autónoma</strong> con voz hiperrealista natural, pregunta qué es, cómo funciona y dónde se usa cada objeto, y reconoce al <strong>CEO DiegoM (Diego Monroy)</strong> usando tus pistas guardadas.
+                <strong>Dónde:</strong> directo en <strong>Conversación</strong>, <strong>Mesa Redonda</strong>, <strong>Memoria</strong> o <strong>Panel → Voz</strong>. Envía <strong>audio con tu voz + cámara</strong> (o foto), habla de forma <strong>autónoma</strong>, investiga curiosidades y reconoce al <strong>CEO DiegoM</strong> guardando todo en memoria.
               </p>
             </div>
 
@@ -639,10 +639,10 @@ export function ManualView({
             <div className="pi-neon-subtle rounded-lg p-3.5 space-y-1.5">
               <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
                 <GitBranch className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-                <span>GitHub Seguro &amp; Reparación IA</span>
+                <span>GitHub Seguro &amp; Terminal CLI</span>
               </div>
               <p>
-                <strong>Dónde:</strong> <strong>Memoria</strong> o <strong>Panel de Control → Voz → GitHub Seguro</strong>. Clona con <code className="font-mono">shell: false</code>, audita exploits (<code className="font-mono">SAFE/WARNING/BLOCKED</code>), repara código con IA y descarga en <code className="font-mono">.zip</code>.
+                <strong>Dónde:</strong> directo en <strong>Conversación</strong>, <strong>Mesa Redonda</strong> y <strong>Memoria</strong>. Clona con <code className="font-mono">shell: false</code>, audita exploits, repara código y entrega <code className="font-mono">.zip</code>. La <strong>Terminal CLI</strong> ejecuta comandos permitidos compartiendo la memoria principal del sistema.
               </p>
             </div>
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Code2, Copy, Download } from 'lucide-react';
+import { copyTextSafe } from '../lib/clipboard';
 import { highlightCodeToLines } from '../lib/prismHighlighter';
 import { isDarkAppTheme } from '../lib/themes';
 import type { AppThemeId } from '../types/pi';
@@ -42,24 +43,8 @@ export function CodeBlockCard({
   const darkSurface = isDarkAppTheme(theme);
 
   const handleCopyCode = async () => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(code);
-      } else {
-        const helper = document.createElement('textarea');
-        helper.value = code;
-        helper.style.position = 'fixed';
-        helper.style.opacity = '0';
-        document.body.appendChild(helper);
-        helper.focus();
-        helper.select();
-        document.execCommand('copy');
-        document.body.removeChild(helper);
-      }
-      setCopied(true);
-    } catch {
-      // Clipboard blocked in restricted context
-    }
+    const ok = await copyTextSafe(code);
+    if (ok) setCopied(true);
   };
 
   const handleDownloadCode = () => {
