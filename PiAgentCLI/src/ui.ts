@@ -20,23 +20,13 @@ export const ANSI = {
 };
 
 export const PI_ASCII_LOGO_LINES = [
-  '            .-----------------====--.',
-  '         .::::::::::::::=======++++++=.',
-  '        =+++*#░░+==+*#▒▒▒#*=++*░▒▒░░░▓▒',
-  '        =*#▒▓░+. +*==+#█   +*===*%+█*',
-  '         -░▒-    +*==+▒▓   =%#░░░#*+',
-  '                 *%**%#█   %%░░░░#%',
-  '                =%%%%%▒█-  %#░░░░#▓:   .:=.',
-  '               *#░░░░%▓█   +░░░░#%█* .+%#░#.',
-  '              .#░░░░░#%%   .%░░######%##%*.',
-  '               :%░░░░%:.    +#▒▒░▒▒▓▓█▓%:',
-  '                .:+%%+.      :+%#░░░%+:',
-  '',
-  '  %███%  %   +███+   +███+   +███+  %   %  +███+',
-  '  █   █  █   █   █   █       █   █  ██  █    █',
-  '  ████%  █   █████   █  ██   █████  █ █ █    █',
-  '  █      █   █   █   █   █   █      █  ██    █',
-  '  █      █   █   █   +███+   +███+  █   %    █',
+  '    ████████████  ███████▄    ▄▄',
+  '    ▀▀▀▀████▀▀▀▀  ███  ▀███',
+  '        ████      ███   ███   ██',
+  '        ████      ███████▀    ██',
+  '        ████      ███         ██',
+  '        ████      ███         ██',
+  '        ▀▀▀▀      ▀▀▀         ▀▀',
 ];
 
 let logoPrinted = false;
@@ -66,22 +56,20 @@ export function printPiLogo(force = false): void {
 
   const cols = process.stdout.columns || 80;
   console.log('');
-  if (cols >= 48) {
+  if (cols >= 40) {
     PI_ASCII_LOGO_LINES.forEach((line, idx) => {
       const color =
-        idx < 4
+        idx < 2
           ? ANSI.brightCyan
-          : idx < 11
+          : idx < 5
             ? ANSI.cyan
-            : idx < 14
-              ? ANSI.brightBlue
-              : ANSI.cyan;
-      console.log(`${color}${line}${ANSI.reset}`);
+            : ANSI.brightBlue;
+      console.log(`${color}${ANSI.bold}${line}${ANSI.reset}`);
     });
   } else {
-    console.log(`${ANSI.brightCyan}${ANSI.bold}   ╔═══════════════════════╗${ANSI.reset}`);
-    console.log(`${ANSI.brightCyan}${ANSI.bold}   ║   π  Pi Agent CLI     ║${ANSI.reset}`);
-    console.log(`${ANSI.brightCyan}${ANSI.bold}   ╚═══════════════════════╝${ANSI.reset}`);
+    console.log(`${ANSI.brightCyan}${ANSI.bold}   ╔═════════╗${ANSI.reset}`);
+    console.log(`${ANSI.brightCyan}${ANSI.bold}   ║   TPi   ║${ANSI.reset}`);
+    console.log(`${ANSI.brightBlue}${ANSI.bold}   ╚═════════╝${ANSI.reset}`);
   }
   console.log('');
 }

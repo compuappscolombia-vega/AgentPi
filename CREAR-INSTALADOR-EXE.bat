@@ -120,11 +120,23 @@ echo [OK] Compilacion lista. Version: PiAgent %PI_COMPILED_VER%
 echo.
 
 echo [4/4] Empaquetando instalador .EXE %PI_COMPILED_VER% y version portable...
+if exist "PiAgentCLI\package.json" (
+  if exist "PiAgentCLI\node_modules\esbuild" (
+    echo [INFO] Actualizando bundle de PiAgentCLI...
+    call npm --prefix PiAgentCLI run build
+    if errorlevel 1 (
+      echo [AVISO] No se pudo actualizar el bundle de PiAgentCLI; continuando con el instalador principal.
+    )
+  )
+)
+
 node electron\build-win-exe.mjs
 if errorlevel 1 (
   echo Fallo en electron-builder>> "%ERR_LOG%"
   goto :pack_fail
 )
+
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "if (Test-Path '%~dp0release') { Get-ChildItem -Path '%~dp0release' -Filter '*.exe' -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue }" >nul 2>nul
 
 echo.
 echo ============================================================

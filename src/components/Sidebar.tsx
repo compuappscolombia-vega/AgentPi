@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   BarChart3,
   Check,
+  FileArchive,
   FileDown,
   FileText,
   Loader2,
@@ -33,6 +34,7 @@ interface SidebarProps {
   onExportActiveMarkdown: () => void;
   onExportActivePdf?: () => Promise<void> | void;
   onExportActiveSummaryPdf?: () => Promise<void> | void;
+  onExportActiveZip?: () => Promise<void> | void;
   onDownloadCorporateReportPdf?: () => Promise<void> | void;
   onSelectTheme: (theme: AppThemeId) => void;
   onNavigateView: (view: WorkspaceView) => void;
@@ -54,6 +56,7 @@ export function Sidebar({
   onExportActiveMarkdown,
   onExportActivePdf,
   onExportActiveSummaryPdf,
+  onExportActiveZip,
   onDownloadCorporateReportPdf,
   onSelectTheme,
   onNavigateView,
@@ -67,6 +70,8 @@ export function Sidebar({
   const [exportedPdf, setExportedPdf] = useState(false);
   const [exportingSummaryPdf, setExportingSummaryPdf] = useState(false);
   const [exportedSummaryPdf, setExportedSummaryPdf] = useState(false);
+  const [exportingZip, setExportingZip] = useState(false);
+  const [exportedZip, setExportedZip] = useState(false);
   const [exportingReport, setExportingReport] = useState(false);
   const [exportedReport, setExportedReport] = useState(false);
 
@@ -120,6 +125,18 @@ export function Sidebar({
       window.setTimeout(() => setExportedSummaryPdf(false), 2400);
     } finally {
       setExportingSummaryPdf(false);
+    }
+  };
+
+  const handleExportZipClick = async () => {
+    if (!onExportActiveZip || exportingZip) return;
+    setExportingZip(true);
+    try {
+      await onExportActiveZip();
+      setExportedZip(true);
+      window.setTimeout(() => setExportedZip(false), 2400);
+    } finally {
+      setExportingZip(false);
     }
   };
 
@@ -212,6 +229,31 @@ export function Sidebar({
             </button>
           )}
         </div>
+
+        {onExportActiveZip && (
+          <button
+            type="button"
+            disabled={exportingZip}
+            onClick={() => void handleExportZipClick()}
+            title="Exportar la sesión activa con todos sus adjuntos y archivos generados en un archivo .ZIP"
+            className="pi-neon-subtle flex w-full items-center justify-between rounded-md border border-cyan-500/30 bg-cyan-500/5 px-3 py-1.5 text-xs font-medium text-cyan-800 transition-colors hover:bg-cyan-500/15 disabled:opacity-50 dark:text-cyan-200 dark:hover:bg-cyan-500/20"
+          >
+            <span className="truncate">
+              {exportingZip
+                ? 'Empaquetando ZIP...'
+                : exportedZip
+                  ? 'Sesión ZIP lista'
+                  : 'Sesión completa (.zip)'}
+            </span>
+            {exportingZip ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-cyan-600 dark:text-cyan-400" />
+            ) : exportedZip ? (
+              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            ) : (
+              <FileArchive className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
+            )}
+          </button>
+        )}
 
         {onExportActiveSummaryPdf && (
           <button

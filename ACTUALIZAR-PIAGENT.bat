@@ -36,7 +36,7 @@ if not exist "package.json" (
   )
 )
 
-echo [1/3] Sincronizando archivos del sistema...
+echo [1/4] Sincronizando archivos del sistema...
 if /I "%~1"=="--git" (
   where git >nul 2>nul
   if errorlevel 1 (
@@ -61,7 +61,7 @@ if /I "%~1"=="--git" (
 )
 
 echo.
-echo [2/3] Verificando modulos necesarios...
+echo [2/4] Verificando modulos necesarios...
 if not exist "electron\build-win-exe.mjs" (
   echo [ERROR] Falta electron\build-win-exe.mjs. Extrae la carpeta completa de PiAgent.
   goto :fail
@@ -97,7 +97,7 @@ if errorlevel 1 (
 echo [OK] Modulos verificados.
 
 echo.
-echo [3/3] Recompilando interfaz web y servidor manteniendo tu version...
+echo [3/4] Recompilando interfaz web y servidor manteniendo tu version...
 set "PIAGENT_SKIP_VERSION_BUMP=1"
 call npm run desktop:build
 set "PIAGENT_SKIP_VERSION_BUMP="
@@ -105,6 +105,23 @@ if errorlevel 1 (
   echo [ERROR] No se pudo compilar PiAgent. Revisa el mensaje exacto arriba.
   goto :fail
 )
+
+echo.
+echo [4/4] Sincronizando consola PiAgentCLI y desbloqueando archivos...
+if exist "PiAgentCLI\package.json" (
+  if exist "PiAgentCLI\node_modules\esbuild" (
+    call npm --prefix PiAgentCLI run build
+    if errorlevel 1 (
+      echo [AVISO] No se pudo recompilar PiAgentCLI; el sistema principal sigue intacto.
+    ) else (
+      echo [OK] PiAgentCLI recompilado en PiAgentCLI\dist\piagent-cli.cjs.
+    )
+  ) else (
+    echo [INFO] PiAgentCLI sin node_modules instalado; se omite su recompilacion automatica.
+  )
+)
+
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-ChildItem -Path '%~dp0' -Include '*.bat','*.exe','*.mjs','*.cjs' -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue; if (Test-Path '%~dp0release') { Get-ChildItem -Path '%~dp0release' -Filter '*.exe' -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue }; if (Test-Path '%~dp0PiAgentCLI\release') { Get-ChildItem -Path '%~dp0PiAgentCLI\release' -Filter '*.exe' -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue }" >nul 2>nul
 
 set "PI_NEW_VER="
 for /f "delims=" %%v in ('node -p "require('./package.json').version"') do set "PI_NEW_VER=%%v"

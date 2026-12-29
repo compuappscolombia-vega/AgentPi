@@ -98,6 +98,7 @@ import {
 import { downloadConversationMarkdown } from './lib/markdownExport';
 import { downloadConversationPdf } from './lib/pdfDeliverableGenerator';
 import { downloadSessionSummaryPdf } from './lib/sessionSummaryPdf';
+import { downloadSessionArchiveZip } from './lib/sessionZipExport';
 import { generateCorporateReportPdf } from './lib/corporateReportPdf';
 import {
   claimOrHeartbeatLocalSession,
@@ -4029,6 +4030,31 @@ export default function App() {
     });
   }, [activeLogoSrc, activeRole, activeSession, roles]);
 
+  const handleExportActiveZip = useCallback(async () => {
+    if (!activeSession) return;
+    try {
+      const result = await downloadSessionArchiveZip({
+        session: activeSession,
+        allRoles: roles,
+        activeRole,
+      });
+      emitPushNotification({
+        kind: 'system',
+        title: 'Sesión exportada en ZIP',
+        body: `${result.filename} · ${result.attachmentCount} adjuntos · ${result.deliverableCount} archivos (${formatZipBytes(result.compressedBytes)})`,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'No se pudo generar el archivo ZIP de la sesión.';
+      emitPushNotification({
+        kind: 'system',
+        title: 'Error al exportar sesión ZIP',
+        body: message,
+      });
+      throw err;
+    }
+  }, [activeRole, activeSession, roles]);
+
   const handleDownloadCorporateReport = useCallback(async () => {
     await generateCorporateReportPdf({
       roles,
@@ -4133,6 +4159,7 @@ export default function App() {
             onExportActiveMarkdown={handleExportActiveMarkdown}
             onExportActivePdf={handleExportActivePdf}
             onExportActiveSummaryPdf={handleExportActiveSummaryPdf}
+            onExportActiveZip={handleExportActiveZip}
             onDownloadCorporateReportPdf={handleDownloadCorporateReport}
             onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
             onNavigateView={setActiveView}
@@ -4163,6 +4190,7 @@ export default function App() {
                 onExportActiveMarkdown={handleExportActiveMarkdown}
                 onExportActivePdf={handleExportActivePdf}
                 onExportActiveSummaryPdf={handleExportActiveSummaryPdf}
+                onExportActiveZip={handleExportActiveZip}
                 onDownloadCorporateReportPdf={handleDownloadCorporateReport}
                 onSelectTheme={(nextTheme) => updateConfig({ theme: nextTheme })}
                 onNavigateView={setActiveView}
