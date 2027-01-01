@@ -300,7 +300,11 @@ export async function fetchPcWorkspaceSnapshot(
 export async function savePcWorkspaceSnapshot(
   scopeId: string | null | undefined,
   snapshot: PiLocalSnapshot,
-  options?: { keepalive?: boolean },
+  options?: {
+    keepalive?: boolean;
+    replaceMemories?: boolean;
+    removedMemoryIds?: string[];
+  },
 ): Promise<boolean> {
   if (!scopeId || !getActiveUserScope()) {
     return false;
@@ -310,7 +314,12 @@ export async function savePcWorkspaceSnapshot(
     const res = await apiFetch('/api/vault/workspace', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scope, snapshot }),
+      body: JSON.stringify({
+        scope,
+        snapshot,
+        ...(options?.replaceMemories ? { replaceMemories: true } : {}),
+        ...(options?.removedMemoryIds?.length ? { removedMemoryIds: options.removedMemoryIds } : {}),
+      }),
       ...(options?.keepalive ? { keepalive: true } : {}),
     });
     return res.ok;

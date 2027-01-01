@@ -31,6 +31,12 @@ export interface SharedCliLearnedMemory {
   tags: string[];
   createdAt: number;
   updatedAt: number;
+  importance?: number;
+  pinned?: boolean;
+  sourceRole?: string;
+  origin?: 'manual' | 'auto';
+  reinforcements?: number;
+  lastUsedAt?: number;
 }
 
 export interface DesktopCliRunResponse {

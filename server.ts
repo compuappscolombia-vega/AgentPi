@@ -10295,7 +10295,12 @@ async function startServer() {
       });
       return;
     }
-    const body = (req.body || {}) as { scope?: string; snapshot?: unknown };
+    const body = (req.body || {}) as {
+      scope?: string;
+      snapshot?: unknown;
+      replaceMemories?: boolean;
+      removedMemoryIds?: string[];
+    };
     if (body.scope && body.scope !== userScope) {
       res.status(403).json({
         ok: false,
@@ -10303,7 +10308,12 @@ async function startServer() {
       });
       return;
     }
-    const result = writeLocalWorkspaceSnapshot(userScope, body.snapshot);
+    const result = writeLocalWorkspaceSnapshot(userScope, body.snapshot, {
+      replaceMemories: Boolean(body.replaceMemories),
+      removedMemoryIds: Array.isArray(body.removedMemoryIds)
+        ? body.removedMemoryIds.filter((id): id is string => typeof id === 'string').slice(0, 200)
+        : undefined,
+    });
     if (!result.ok) {
       res.status(400).json({ ok: false, error: result.error });
       return;
@@ -10313,6 +10323,7 @@ async function startServer() {
       scopeKey: result.scopeKey,
       updatedAt: result.updatedAt,
       workspaceFile: result.workspaceFile,
+      mergedMemoriesCount: result.mergedMemoriesCount,
     });
   });
 

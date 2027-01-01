@@ -516,17 +516,115 @@ function readWorkspaceStore(dataDir: string): WorkspaceDiskStore {
   return { version: 1, updatedAt: 0, scopes: Object.create(null), localAccounts: [] };
 }
 
+function normalizeCliMemoryKey(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .slice(0, 140);
+}
+
+function mergeMemoriesAdditiveForCli(
+  diskMemories: MemoryItem[] | undefined,
+  cliMemories: MemoryItem[] | undefined,
+  removedMemoryIds?: string[],
+): MemoryItem[] {
+  const removedSet = new Set(
+    (Array.isArray(removedMemoryIds) ? removedMemoryIds : [])
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+  );
+  const diskList = Array.isArray(diskMemories) ? diskMemories : [];
+  const cliList = Array.isArray(cliMemories) ? cliMemories : [];
+
+  const byKey = new Map<string, MemoryItem>();
+  const orderedKeys: string[] = [];
+
+  const upsert = (mem: MemoryItem, isDiskPrimary: boolean) => {
+    if (!mem || typeof mem !== 'object') return;
+    if (mem.id && removedSet.has(mem.id)) return;
+    const content = typeof mem.content === 'string' ? mem.content.trim() : '';
+    if (!content) return;
+    const key = normalizeCliMemoryKey(content);
+    if (!key) return;
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, { ...mem });
+      orderedKeys.push(key);
+      return;
+    }
+    // Non-destructive: preserve main-system content & category, combine metadata
+    byKey.set(key, {
+      ...(isDiskPrimary ? mem : existing),
+      content: isDiskPrimary ? mem.content : existing.content,
+      importance: Math.max(Number(existing.importance || 1), Number(mem.importance || 1)),
+      pinned: Boolean(existing.pinned || mem.pinned),
+      reinforcements: Math.max(Number(existing.reinforcements || 1), Number(mem.reinforcements || 1)),
+      lastUsedAt: Math.max(Number(existing.lastUsedAt || 0), Number(mem.lastUsedAt || 0)),
+      createdAt:
+        existing.createdAt && mem.createdAt
+          ? Math.min(existing.createdAt, mem.createdAt)
+          : existing.createdAt || mem.createdAt || Date.now(),
+      origin: existing.origin === 'manual' || mem.origin === 'manual' ? 'manual' : 'auto',
+    });
+  };
+
+  // Start with main-system disk memories first so their content is never overwritten
+  for (const dm of diskList) upsert(dm, true);
+  // Append only new CLI learning points and reinforce matches
+  for (const cm of cliList) upsert(cm, false);
+
+  return orderedKeys
+    .map((k) => byKey.get(k)!)
+    .filter(Boolean)
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+        (b.lastUsedAt || b.createdAt || 0) - (a.lastUsedAt || a.createdAt || 0),
+    )
+    .slice(0, 500);
+}
+
 function writeWorkspaceSnapshotToDisk(
   dataDir: string,
   userScope: string,
   snapshot: PiLocalSnapshot,
-): boolean {
+  options?: { removedMemoryIds?: string[] },
+): { ok: boolean; mergedSnapshot: PiLocalSnapshot } {
   try {
     fs.mkdirSync(dataDir, { recursive: true });
     const filePath = path.join(dataDir, 'workspace.json');
     const store = readWorkspaceStore(dataDir);
     const now = Date.now();
-    store.scopes[userScope] = snapshot;
+
+    const latestDiskRaw = store.scopes[userScope];
+    const latestDiskSnap =
+      latestDiskRaw && typeof latestDiskRaw === 'object'
+        ? (latestDiskRaw as PiLocalSnapshot)
+        : null;
+
+    const mergedMemories = mergeMemoriesAdditiveForCli(
+      latestDiskSnap?.memories,
+      snapshot.memories,
+      options?.removedMemoryIds,
+    );
+
+    const mergedSnapshot: PiLocalSnapshot = {
+      ...(latestDiskSnap || {}),
+      ...snapshot,
+      exportedAt: now,
+      // Preserve latest main-system fields that CLI does not manage directly
+      ...(latestDiskSnap?.sessions?.length ? { sessions: latestDiskSnap.sessions } : {}),
+      ...(latestDiskSnap?.activeSessionId ? { activeSessionId: latestDiskSnap.activeSessionId } : {}),
+      ...(latestDiskSnap?.boardroomProjects?.length
+        ? { boardroomProjects: latestDiskSnap.boardroomProjects }
+        : {}),
+      ...(latestDiskSnap?.exportedProfile ? { exportedProfile: latestDiskSnap.exportedProfile } : {}),
+      memories: mergedMemories,
+    };
+
+    store.scopes[userScope] = mergedSnapshot;
     store.updatedAt = now;
     const tmpPath = `${filePath}.${process.pid}.${now}.tmp`;
     fs.writeFileSync(
@@ -545,9 +643,9 @@ function writeWorkspaceSnapshotToDisk(
       { mode: 0o600 },
     );
     fs.renameSync(tmpPath, filePath);
-    return true;
+    return { ok: true, mergedSnapshot };
   } catch {
-    return false;
+    return { ok: false, mergedSnapshot: snapshot };
   }
 }
 
@@ -1327,9 +1425,6 @@ export async function authenticateWithDesktopVault(options?: {
   const defaultAccount =
     accounts.find((a) => a.profile.id === sys.activeProfileId) || accounts[0];
 
-  console.log('\x1b[36m┌────────────────────────────────────────────────────────────┐\x1b[0m');
-  console.log('\x1b[36m│\x1b[0m \x1b[1mPiAgentCLI · Acceso con Bóveda de PiAgent Desktop\x1b[0m         \x1b[36m│\x1b[0m');
-  console.log('\x1b[36m└────────────────────────────────────────────────────────────┘\x1b[0m');
   console.log(`\x1b[90mBóveda detectada:\x1b[0m ${sys.dataDir}`);
   if (sys.exePath) {
     console.log(`\x1b[90mPiAgent Desktop:\x1b[0m  ${sys.exePath}`);
@@ -1507,7 +1602,7 @@ export async function authenticateWithDesktopVault(options?: {
   let currentSnapshot: PiLocalSnapshot | null = snapshot;
   const masterKeyForWrite: Buffer | null = sys.decryptedVault.matchedKey || null;
 
-  const persistWorkspace = (): boolean => {
+  const persistWorkspace = (options?: { removedMemoryIds?: string[] }): boolean => {
     const now = Date.now();
     const baseSnap: PiLocalSnapshot = currentSnapshot || {
       version: 2,
@@ -1522,7 +1617,7 @@ export async function authenticateWithDesktopVault(options?: {
       exportedAt: now,
       activeRoleId: activeRole.id,
       roles,
-      memories: memories.slice(0, 300),
+      memories: memories.slice(0, 500),
       config: {
         ...config,
         connectorProfilesByKey: {
@@ -1534,9 +1629,13 @@ export async function authenticateWithDesktopVault(options?: {
           : [],
       },
     };
-    currentSnapshot = updatedSnapshot;
-    session.snapshot = updatedSnapshot;
-    return writeWorkspaceSnapshotToDisk(sys.dataDir, userScope, updatedSnapshot);
+    const writeRes = writeWorkspaceSnapshotToDisk(sys.dataDir, userScope, updatedSnapshot, options);
+    currentSnapshot = writeRes.mergedSnapshot;
+    session.snapshot = writeRes.mergedSnapshot;
+    if (Array.isArray(writeRes.mergedSnapshot.memories)) {
+      memories.splice(0, memories.length, ...writeRes.mergedSnapshot.memories);
+    }
+    return writeRes.ok;
   };
 
   const getSecret = (envName: string): string => {
@@ -1657,12 +1756,10 @@ export async function authenticateWithDesktopVault(options?: {
 
     const existing = memories.find((m) => normalizeMemoryKey(m.content) === key);
     if (existing) {
+      // Non-destructive: keep main-system content intact, only reinforce metadata
       existing.reinforcements = (existing.reinforcements || 1) + 1;
       existing.lastUsedAt = now;
       existing.importance = Math.max(existing.importance || 1, Math.min(5, Math.max(1, importance)));
-      if (clean.length > existing.content.length && clean.length <= 500) {
-        existing.content = clean;
-      }
       return persistWorkspace();
     }
 
@@ -1680,8 +1777,8 @@ export async function authenticateWithDesktopVault(options?: {
     };
     memories.unshift(item);
 
-    // Keep vault compact (max 300 memories): prune lowest-value non-pinned entries
-    if (memories.length > 300) {
+    // Keep vault compact (max 500 memories): prune lowest-value non-pinned entries
+    if (memories.length > 500) {
       const sortable = memories
         .map((m, idx) => ({ m, idx }))
         .filter((entry) => !entry.m.pinned)
@@ -1691,7 +1788,7 @@ export async function authenticateWithDesktopVault(options?: {
             (a.m.reinforcements || 1) - (b.m.reinforcements || 1) ||
             (a.m.lastUsedAt || a.m.createdAt || 0) - (b.m.lastUsedAt || b.m.createdAt || 0),
         );
-      const excess = memories.length - 300;
+      const excess = memories.length - 500;
       const dropIds = new Set(sortable.slice(0, excess).map((e) => e.m.id));
       for (let i = memories.length - 1; i >= 0; i--) {
         if (dropIds.has(memories[i].id)) {
@@ -1719,7 +1816,7 @@ export async function authenticateWithDesktopVault(options?: {
       return { ok: false, error: 'No se encontró esa memoria.' };
     }
     const [removed] = memories.splice(idx, 1);
-    persistWorkspace();
+    persistWorkspace({ removedMemoryIds: removed?.id ? [removed.id] : [] });
     return { ok: true, removedContent: removed.content };
   };
 

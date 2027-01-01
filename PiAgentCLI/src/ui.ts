@@ -20,13 +20,14 @@ export const ANSI = {
 };
 
 export const PI_ASCII_LOGO_LINES = [
-  '    ████████████  ███████▄    ▄▄',
-  '    ▀▀▀▀████▀▀▀▀  ███  ▀███',
-  '        ████      ███   ███   ██',
-  '        ████      ███████▀    ██',
-  '        ████      ███         ██',
-  '        ████      ███         ██',
-  '        ▀▀▀▀      ▀▀▀         ▀▀',
+  '  ▄████████████████████▄',
+  '  ▀    ████     ████',
+  '       ████     ████',
+  '       ████     ████',
+  '       ████     ████',
+  '       ████     ████',
+  '      ▄████     ████▄',
+  '      ▀▀▀▀       ▀▀▀▀▀',
 ];
 
 let logoPrinted = false;
@@ -56,20 +57,23 @@ export function printPiLogo(force = false): void {
 
   const cols = process.stdout.columns || 80;
   console.log('');
-  if (cols >= 40) {
+  if (cols >= 28) {
+    const gradient = [
+      '\x1b[38;5;51m',
+      '\x1b[38;5;45m',
+      '\x1b[38;5;39m',
+      '\x1b[38;5;33m',
+      '\x1b[38;5;69m',
+      '\x1b[38;5;99m',
+      '\x1b[38;5;105m',
+      '\x1b[38;5;141m',
+    ];
     PI_ASCII_LOGO_LINES.forEach((line, idx) => {
-      const color =
-        idx < 2
-          ? ANSI.brightCyan
-          : idx < 5
-            ? ANSI.cyan
-            : ANSI.brightBlue;
+      const color = gradient[idx % gradient.length];
       console.log(`${color}${ANSI.bold}${line}${ANSI.reset}`);
     });
   } else {
-    console.log(`${ANSI.brightCyan}${ANSI.bold}   ╔═════════╗${ANSI.reset}`);
-    console.log(`${ANSI.brightCyan}${ANSI.bold}   ║   TPi   ║${ANSI.reset}`);
-    console.log(`${ANSI.brightBlue}${ANSI.bold}   ╚═════════╝${ANSI.reset}`);
+    console.log(`\x1b[38;5;45m${ANSI.bold}   π${ANSI.reset}`);
   }
   console.log('');
 }

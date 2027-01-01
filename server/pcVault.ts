@@ -973,14 +973,101 @@ export function readLocalWorkspaceSnapshot(rawScope?: string): {
   };
 }
 
+function normalizeDiskMemoryKey(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .slice(0, 140);
+}
+
+interface DiskMemoryLike {
+  id?: string;
+  content?: string;
+  importance?: number;
+  pinned?: boolean;
+  reinforcements?: number;
+  createdAt?: number;
+  lastUsedAt?: number;
+  origin?: string;
+  [key: string]: unknown;
+}
+
+function mergeDiskMemoriesAdditive(
+  existingRaw: unknown,
+  incomingRaw: unknown,
+  removedMemoryIds?: string[],
+): DiskMemoryLike[] {
+  const removedSet = new Set(
+    (Array.isArray(removedMemoryIds) ? removedMemoryIds : [])
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+  );
+  const existing = Array.isArray(existingRaw) ? (existingRaw as DiskMemoryLike[]) : [];
+  const incoming = Array.isArray(incomingRaw) ? (incomingRaw as DiskMemoryLike[]) : [];
+
+  const byKey = new Map<string, DiskMemoryLike>();
+  const orderedKeys: string[] = [];
+
+  const upsert = (mem: DiskMemoryLike, preferIncomingMeta: boolean) => {
+    if (!mem || typeof mem !== 'object') return;
+    if (typeof mem.id === 'string' && removedSet.has(mem.id)) return;
+    const content = typeof mem.content === 'string' ? mem.content.trim() : '';
+    if (!content) return;
+    const key = normalizeDiskMemoryKey(content);
+    if (!key) return;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, { ...mem });
+      orderedKeys.push(key);
+      return;
+    }
+    const merged: DiskMemoryLike = {
+      ...(preferIncomingMeta ? mem : prev),
+      ...(preferIncomingMeta ? {} : mem),
+      // Keep original content intact (prefer non-empty existing content when equal key)
+      content: preferIncomingMeta ? prev.content : mem.content,
+      importance: Math.max(Number(prev.importance || 1), Number(mem.importance || 1)),
+      pinned: Boolean(prev.pinned || mem.pinned),
+      reinforcements: Math.max(Number(prev.reinforcements || 1), Number(mem.reinforcements || 1)),
+      lastUsedAt: Math.max(Number(prev.lastUsedAt || 0), Number(mem.lastUsedAt || 0)),
+      createdAt:
+        typeof prev.createdAt === 'number' && typeof mem.createdAt === 'number'
+          ? Math.min(prev.createdAt, mem.createdAt)
+          : prev.createdAt ?? mem.createdAt ?? Date.now(),
+      origin: prev.origin === 'manual' || mem.origin === 'manual' ? 'manual' : 'auto',
+    };
+    byKey.set(key, merged);
+  };
+
+  for (const inc of incoming) upsert(inc, false);
+  for (const ext of existing) upsert(ext, true);
+
+  return orderedKeys
+    .map((k) => byKey.get(k)!)
+    .filter(Boolean)
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+        Number(b.lastUsedAt || b.createdAt || 0) - Number(a.lastUsedAt || a.createdAt || 0),
+    )
+    .slice(0, 500);
+}
+
 export function writeLocalWorkspaceSnapshot(
   rawScope: string | undefined,
   snapshot: unknown,
+  options?: {
+    replaceMemories?: boolean;
+    removedMemoryIds?: string[];
+  },
 ): {
   ok: true;
   scopeKey: string;
   updatedAt: number;
   workspaceFile: string;
+  mergedMemoriesCount: number;
 } | {
   ok: false;
   error: string;
@@ -1000,6 +1087,7 @@ export function writeLocalWorkspaceSnapshot(
   const store = readWorkspaceStore();
   const now = Date.now();
   const parsedSnap = JSON.parse(serializedSnap) as {
+    memories?: unknown;
     exportedProfile?: {
       id?: string;
       name?: string;
@@ -1013,8 +1101,27 @@ export function writeLocalWorkspaceSnapshot(
       localPasswordSalt?: string;
       localPasswordHash?: string;
     };
+    [key: string]: unknown;
   };
 
+  const existingScopeSnap =
+    Object.prototype.hasOwnProperty.call(store.scopes, scopeKey) &&
+    store.scopes[scopeKey] &&
+    typeof store.scopes[scopeKey] === 'object'
+      ? (store.scopes[scopeKey] as { memories?: unknown })
+      : null;
+
+  const finalMemories = options?.replaceMemories
+    ? Array.isArray(parsedSnap.memories)
+      ? parsedSnap.memories
+      : []
+    : mergeDiskMemoriesAdditive(
+        existingScopeSnap?.memories,
+        parsedSnap.memories,
+        options?.removedMemoryIds,
+      );
+
+  parsedSnap.memories = finalMemories;
   store.scopes[scopeKey] = parsedSnap;
   store.updatedAt = now;
 
@@ -1087,6 +1194,7 @@ export function writeLocalWorkspaceSnapshot(
     scopeKey,
     updatedAt: now,
     workspaceFile: getWorkspaceFilePath(),
+    mergedMemoriesCount: finalMemories.length,
   };
 }
 

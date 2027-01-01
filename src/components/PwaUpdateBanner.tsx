@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, ExternalLink, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { apiFetch } from '../lib/activeUserSession';
+import { emitPushNotification } from '../lib/pushNotifications';
 
 interface DesktopUpdaterState {
   status:
@@ -65,6 +66,13 @@ export function PwaUpdateBanner({ accentBarClass: _accentBarClass }: PwaUpdateBa
       .then((data: RemoteUpdateCheckResponse | null) => {
         if (data?.ok && data.updateAvailable && data.latestVersion) {
           setRemoteUpdate(data);
+          emitPushNotification({
+            kind: 'update',
+            severity: 'info',
+            title: `Actualización PiAgent v${data.latestVersion} disponible`,
+            body: data.message || `Tienes v${data.currentVersion}. Actualiza sin perder tus datos ni memorias.`,
+            eventKey: `update:remote:${data.latestVersion}`,
+          });
         } else if (force && data && !data.updateAvailable) {
           setRemoteUpdate(null);
         }
@@ -105,7 +113,26 @@ export function PwaUpdateBanner({ accentBarClass: _accentBarClass }: PwaUpdateBa
     let unsub: (() => void) | undefined;
     if (updatesApi) {
       void updatesApi.getState().then((st) => setDesktopState(st)).catch(() => {});
-      unsub = updatesApi.onStatusChange((st) => setDesktopState(st));
+      unsub = updatesApi.onStatusChange((st) => {
+        setDesktopState(st);
+        if (st.status === 'available' && st.availableVersion) {
+          emitPushNotification({
+            kind: 'update',
+            severity: 'info',
+            title: `Nueva versión v${st.availableVersion} disponible`,
+            body: 'Descárgala desde el banner superior sin perder tus llaves ni memorias.',
+            eventKey: `update:desktop:available:${st.availableVersion}`,
+          });
+        } else if (st.status === 'downloaded' && st.availableVersion) {
+          emitPushNotification({
+            kind: 'update',
+            severity: 'success',
+            title: `PiAgent v${st.availableVersion} listo para instalar`,
+            body: 'Reinicia con 1 clic para completar la actualización.',
+            eventKey: `update:desktop:downloaded:${st.availableVersion}`,
+          });
+        }
+      });
     }
 
     // 3. Automatic check on startup, every 15 min, on tab visibility, and on manual sync event

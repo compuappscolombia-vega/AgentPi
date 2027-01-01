@@ -132,6 +132,13 @@ export interface CliValidationIssue {
   message: string;
 }
 
+export type MainMemoryCategory =
+  | 'preferencias'
+  | 'conocimiento'
+  | 'proyectos'
+  | 'adaptacion'
+  | 'tecnico';
+
 export interface SharedCliMemoryRecord {
   id: string;
   title: string;
@@ -140,6 +147,29 @@ export interface SharedCliMemoryRecord {
   tags: string[];
   createdAt: number;
   updatedAt: number;
+  // Native main-system MemoryItem fields preserved in workspace.json
+  importance?: number;
+  pinned?: boolean;
+  sourceRole?: string;
+  origin?: 'manual' | 'auto';
+  reinforcements?: number;
+  lastUsedAt?: number;
+}
+
+interface StoredVaultMemoryLike {
+  id?: string;
+  title?: string;
+  content?: string;
+  category?: string;
+  tags?: string[];
+  importance?: number;
+  pinned?: boolean;
+  sourceRole?: string;
+  origin?: 'manual' | 'auto';
+  reinforcements?: number;
+  createdAt?: number;
+  lastUsedAt?: number;
+  updatedAt?: number;
 }
 
 const DESKTOP_CLI_ALLOWED_BINARIES = new Set([
@@ -159,20 +189,98 @@ const DESKTOP_CLI_ALLOWED_BINARIES = new Set([
 ]);
 const DESKTOP_CLI_TIMEOUT_MS = 20_000;
 const DESKTOP_CLI_STREAM_CAP_BYTES = 32_768;
-const MAX_SHARED_MEMORIES_IN_TASK = 12;
+const MAX_SHARED_MEMORIES_IN_TASK = 20;
+const MAX_VAULT_MEMORIES = 500;
+
+function normalizeMemoryKey(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .slice(0, 140);
+}
+
+function mapBridgeCategoryToMain(
+  raw: string | undefined,
+): MainMemoryCategory {
+  const c = String(raw || '').toLowerCase();
+  if (c === 'preference' || c === 'preferencias' || c === 'profile') return 'preferencias';
+  if (c === 'project' || c === 'proyectos') return 'proyectos';
+  if (c === 'workflow' || c === 'tecnico' || c === 'habilidades') return 'tecnico';
+  if (c === 'adaptacion') return 'adaptacion';
+  return 'conocimiento';
+}
+
+function mapMainCategoryToBridge(
+  raw: string | undefined,
+): SharedCliMemoryRecord['category'] {
+  const c = String(raw || '').toLowerCase();
+  if (c === 'preferencias' || c === 'preference') return 'preference';
+  if (c === 'profile') return 'profile';
+  if (c === 'proyectos' || c === 'project') return 'project';
+  if (c === 'tecnico' || c === 'workflow' || c === 'habilidades') return 'workflow';
+  return 'knowledge';
+}
+
+function deriveMemoryTitle(content: string, fallback = 'Memoria PiAgent'): string {
+  const clean = String(content || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return fallback;
+  const colonIdx = clean.indexOf(':');
+  if (colonIdx > 3 && colonIdx <= 68) {
+    return clean.slice(0, colonIdx).trim();
+  }
+  return clean.slice(0, 68).trim();
+}
+
+function normalizeStoredMemoryToBridge(raw: StoredVaultMemoryLike): SharedCliMemoryRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const content = typeof raw.content === 'string' ? raw.content.trim() : '';
+  if (!content) return null;
+  const title =
+    typeof raw.title === 'string' && raw.title.trim()
+      ? raw.title.trim().slice(0, 120)
+      : deriveMemoryTitle(content);
+  const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now();
+  const lastUsedAt =
+    typeof raw.lastUsedAt === 'number' && Number.isFinite(raw.lastUsedAt)
+      ? raw.lastUsedAt
+      : typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+        ? raw.updatedAt
+        : createdAt;
+  return {
+    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : `mem_${createdAt.toString(36)}`,
+    title,
+    content,
+    category: mapMainCategoryToBridge(raw.category),
+    tags: Array.isArray(raw.tags)
+      ? raw.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 10)
+      : raw.sourceRole
+        ? [String(raw.sourceRole).toLowerCase().slice(0, 40)]
+        : [],
+    createdAt,
+    updatedAt: lastUsedAt,
+    importance: typeof raw.importance === 'number' ? Math.min(5, Math.max(1, raw.importance)) : 3,
+    pinned: Boolean(raw.pinned),
+    sourceRole: typeof raw.sourceRole === 'string' && raw.sourceRole.trim() ? raw.sourceRole : 'PiAgent',
+    origin: raw.origin === 'manual' ? 'manual' : 'auto',
+    reinforcements: typeof raw.reinforcements === 'number' && raw.reinforcements >= 1 ? raw.reinforcements : 1,
+    lastUsedAt,
+  };
+}
 
 function getSharedMemoriesFromVault(userScope: string): SharedCliMemoryRecord[] {
   try {
     const snapRes = readLocalWorkspaceSnapshot(userScope);
     const snap = snapRes.snapshot as { memories?: unknown } | null;
     if (!snap || !Array.isArray(snap.memories)) return [];
-    return snap.memories.filter(
-      (m): m is SharedCliMemoryRecord =>
-        Boolean(m) &&
-        typeof m === 'object' &&
-        typeof (m as SharedCliMemoryRecord).title === 'string' &&
-        typeof (m as SharedCliMemoryRecord).content === 'string',
-    );
+    const results: SharedCliMemoryRecord[] = [];
+    for (const raw of snap.memories) {
+      const norm = normalizeStoredMemoryToBridge(raw as StoredVaultMemoryLike);
+      if (norm) results.push(norm);
+    }
+    return results;
   } catch {
     return [];
   }
@@ -195,21 +303,34 @@ function selectRelevantSharedMemories(
     for (const tok of tokens) {
       if (hay.includes(tok)) score += 3;
     }
+    if (mem.pinned) score += 5;
+    if ((mem.importance || 3) >= 4) score += 2;
     if (mem.category === 'project' || mem.category === 'workflow') score += 1;
     return { mem, score };
   });
 
-  scored.sort((a, b) => b.score - a.score || (b.mem.updatedAt || 0) - (a.mem.updatedAt || 0));
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      Number(Boolean(b.mem.pinned)) - Number(Boolean(a.mem.pinned)) ||
+      (b.mem.updatedAt || 0) - (a.mem.updatedAt || 0),
+  );
   return scored.slice(0, limit).map((s) => s.mem);
 }
 
+/**
+ * Strictly additive memory append: preserves all existing main-system memories
+ * intact (never overwrites existing content). Only appends genuinely new learning
+ * points or reinforces metadata on matching normalized content keys.
+ */
 function appendLearnedMemoriesToVault(
   userScope: string,
   entries: Array<{ title: string; content: string; category: SharedCliMemoryRecord['category']; tags: string[] }>,
 ): SharedCliMemoryRecord[] {
   if (entries.length === 0) return [];
   const now = Date.now();
-  const created: SharedCliMemoryRecord[] = [];
+  const createdOrReinforced: SharedCliMemoryRecord[] = [];
+  let changed = false;
 
   try {
     const snapRes = readLocalWorkspaceSnapshot(userScope);
@@ -218,45 +339,95 @@ function appendLearnedMemoriesToVault(
         ? (snapRes.snapshot as Record<string, unknown>)
         : {};
     const currentMemories = Array.isArray(existingSnap.memories)
-      ? ([...existingSnap.memories] as SharedCliMemoryRecord[])
+      ? ([...existingSnap.memories] as StoredVaultMemoryLike[])
       : [];
 
-    for (const item of entries) {
-      const cleanTitle = String(item.title || '').trim().slice(0, 120);
-      const cleanContent = String(item.content || '').trim().slice(0, 2000);
-      if (!cleanTitle || !cleanContent) continue;
-
-      const existingIdx = currentMemories.findIndex(
-        (m) => m && typeof m.title === 'string' && m.title.toLowerCase() === cleanTitle.toLowerCase(),
-      );
-      if (existingIdx >= 0) {
-        const updated: SharedCliMemoryRecord = {
-          ...currentMemories[existingIdx],
-          content: cleanContent,
-          tags: Array.from(new Set([...(currentMemories[existingIdx].tags || []), ...item.tags])).slice(0, 10),
-          updatedAt: now,
-        };
-        currentMemories[existingIdx] = updated;
-        created.push(updated);
-      } else {
-        const fresh: SharedCliMemoryRecord = {
-          id: `mem_cli_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          title: cleanTitle,
-          content: cleanContent,
-          category: item.category,
-          tags: Array.from(new Set(['piagentcli', ...item.tags])).slice(0, 10),
-          createdAt: now,
-          updatedAt: now,
-        };
-        currentMemories.unshift(fresh);
-        created.push(fresh);
+    const existingByKey = new Map<string, StoredVaultMemoryLike>();
+    for (const m of currentMemories) {
+      if (!m || typeof m !== 'object' || typeof m.content !== 'string') continue;
+      const k = normalizeMemoryKey(m.content);
+      if (k && !existingByKey.has(k)) {
+        existingByKey.set(k, m);
       }
     }
 
-    if (created.length > 0) {
+    for (const item of entries) {
+      const cleanTitle = String(item.title || '').trim().slice(0, 120);
+      const rawContent = String(item.content || '').trim().slice(0, 560);
+      if (!cleanTitle || !rawContent) continue;
+
+      const canonicalContent = rawContent.toLowerCase().startsWith(cleanTitle.toLowerCase())
+        ? rawContent.slice(0, 600)
+        : `${cleanTitle}: ${rawContent}`.slice(0, 600);
+      const contentKey = normalizeMemoryKey(canonicalContent);
+      const rawKey = normalizeMemoryKey(rawContent);
+      const matched =
+        (contentKey ? existingByKey.get(contentKey) : undefined) ??
+        (rawKey ? existingByKey.get(rawKey) : undefined);
+
+      if (matched) {
+        // Non-destructive reinforcement: preserve original content & category
+        const mergedTags = Array.from(new Set([...(matched.tags || []), ...item.tags])).slice(0, 10);
+        const reinforced: StoredVaultMemoryLike = {
+          ...matched,
+          reinforcements: (typeof matched.reinforcements === 'number' ? matched.reinforcements : 1) + 1,
+          lastUsedAt: now,
+          updatedAt: now,
+          ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
+        };
+        const matchedIdx = currentMemories.indexOf(matched);
+        if (matchedIdx >= 0) {
+          currentMemories[matchedIdx] = reinforced;
+        }
+        if (contentKey) existingByKey.set(contentKey, reinforced);
+        if (rawKey) existingByKey.set(rawKey, reinforced);
+        changed = true;
+        const bridged = normalizeStoredMemoryToBridge(reinforced);
+        if (bridged) createdOrReinforced.push(bridged);
+      } else {
+        const mainCategory = mapBridgeCategoryToMain(item.category);
+        const freshId = `mem_cli_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const freshTags = Array.from(new Set(['piagentcli', ...item.tags])).slice(0, 10);
+        const freshStored: StoredVaultMemoryLike = {
+          id: freshId,
+          content: canonicalContent,
+          category: mainCategory,
+          importance: 4,
+          pinned: false,
+          sourceRole: 'PiAgentCLI',
+          origin: 'auto',
+          reinforcements: 1,
+          createdAt: now,
+          lastUsedAt: now,
+          title: cleanTitle,
+          tags: freshTags,
+          updatedAt: now,
+        };
+        currentMemories.unshift(freshStored);
+        if (contentKey) existingByKey.set(contentKey, freshStored);
+        changed = true;
+        createdOrReinforced.push({
+          id: freshId,
+          title: cleanTitle,
+          content: canonicalContent,
+          category: item.category,
+          tags: freshTags,
+          createdAt: now,
+          updatedAt: now,
+          importance: 4,
+          pinned: false,
+          sourceRole: 'PiAgentCLI',
+          origin: 'auto',
+          reinforcements: 1,
+          lastUsedAt: now,
+        });
+      }
+    }
+
+    if (changed) {
       const nextSnap = {
         ...existingSnap,
-        memories: currentMemories.slice(0, 400),
+        memories: currentMemories.slice(0, MAX_VAULT_MEMORIES),
       };
       writeLocalWorkspaceSnapshot(userScope, nextSnap);
     }
@@ -264,7 +435,7 @@ function appendLearnedMemoriesToVault(
     // Non-fatal: UI still receives learned entries for live merge
   }
 
-  return created;
+  return createdOrReinforced;
 }
 
 function tokenizeSafeCommand(rawCommand: string): { ok: true; executable: string; args: string[] } | { ok: false; error: string } {

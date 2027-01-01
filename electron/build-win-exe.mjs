@@ -286,6 +286,15 @@ function validateAssetsAndBuildOutputs() {
     if (!fs.existsSync(serverMjs) || fs.statSync(serverMjs).size === 0) {
       throw new Error('Falta dist-desktop/server.mjs o esta vacio. Ejecuta primero "npm run desktop:build".');
     }
+    const syntaxCheck = spawnSync(process.execPath, ['--check', serverMjs], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (syntaxCheck.status !== 0) {
+      throw new Error(
+        `dist-desktop/server.mjs contiene errores de sintaxis: ${(syntaxCheck.stderr || '').trim().slice(0, 320)}`,
+      );
+    }
   }
 }
 
@@ -295,21 +304,33 @@ function cleanStaleRelease() {
   if (process.platform === 'win32') {
     try {
       spawnSync('taskkill', ['/F', '/IM', 'PiAgent.exe'], { stdio: 'ignore' });
+      spawnSync('taskkill', ['/F', '/IM', 'electron.exe'], { stdio: 'ignore' });
     } catch {
       // ignore if not running
     }
   }
-  if (fs.existsSync(winUnpacked)) {
+  if (!fs.existsSync(winUnpacked)) return;
+
+  const sleepMs = (ms) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  };
+
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 4; attempt++) {
     try {
-      fs.rmSync(winUnpacked, { recursive: true, force: true });
+      fs.rmSync(winUnpacked, { recursive: true, force: true, maxRetries: 3, retryDelay: 250 });
+      return;
     } catch (err) {
-      throw new Error(
-        `No se pudo limpiar release/win-unpacked (cierra PiAgent si esta abierto): ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
+      lastErr = err;
+      if (attempt < 4) sleepMs(400 * attempt);
     }
   }
+
+  throw new Error(
+    `No se pudo limpiar release/win-unpacked (cierra PiAgent o pausa el antivirus brevemente): ${
+      lastErr instanceof Error ? lastErr.message : String(lastErr)
+    }`,
+  );
 }
 
 function runElectronBuilder(extraArgs = []) {
@@ -403,7 +424,7 @@ async function main() {
 
   if (res.code !== 0) {
     const isWinCodeSignSymlinkError =
-      /cannot create symbolic link|required privilege is not held|winCodeSign|errno=1314/i.test(
+      /cannot create symbolic link|required privilege is not held|winCodeSign|errno=1314|ERR_ELECTRON_BUILDER_CANNOT_EXECUTE|rcedit/i.test(
         res.output,
       );
     const isMissingWineError = /spawn wine ENOENT/i.test(res.output);
@@ -411,7 +432,7 @@ async function main() {
     if (isWinCodeSignSymlinkError) {
       console.log('');
       console.log(
-        '[AVISO] Windows bloqueo enlaces simbolicos de winCodeSign (usuario sin permisos de administrador).',
+        '[AVISO] Windows bloqueo herramientas de firma/iconos (winCodeSign o rcedit).',
       );
       console.log(
         '[AVISO] Reintentando empaquetado sin firma de ejecutable (el instalador NSIS conserva el icono oficial)...',

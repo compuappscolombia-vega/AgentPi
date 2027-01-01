@@ -373,8 +373,13 @@ function buildCliSystemInstruction(
 ): string {
   const role = session.activeRole;
   const topMemories = [...session.memories]
-    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.importance - a.importance)
-    .slice(0, 12)
+    .sort(
+      (a, b) =>
+        (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) ||
+        b.importance - a.importance ||
+        (b.lastUsedAt || b.createdAt || 0) - (a.lastUsedAt || a.createdAt || 0),
+    )
+    .slice(0, 24)
     .map((m) => `- [${m.category}] ${m.content}`)
     .join('\n');
 

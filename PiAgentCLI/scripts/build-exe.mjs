@@ -25,9 +25,25 @@ execFileSync(process.execPath, ['--experimental-sea-config', seaConfigPath], {
   stdio: 'inherit',
 });
 
+if (!fs.existsSync(seaBlobPath) || fs.statSync(seaBlobPath).size === 0) {
+  throw new Error('No se genero dist/sea-prep.blob o quedo vacio.');
+}
+
 const isWin = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
 const outBinary = path.join(releaseDir, isWin ? 'PiAgentCLI.exe' : 'piagent');
+
+if (fs.existsSync(outBinary)) {
+  try {
+    fs.unlinkSync(outBinary);
+  } catch (err) {
+    throw new Error(
+      `No se pudo reemplazar ${outBinary} (cierra PiAgentCLI si esta abierto): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+  }
+}
 
 fs.copyFileSync(process.execPath, outBinary);
 if (!isWin) {
@@ -81,7 +97,20 @@ if (isWin) {
 }
 
 console.log('[PiAgentCLI] Inyectando bundle SEA en el ejecutable...');
-const postjectCli = path.join(rootDir, 'node_modules', 'postject', 'dist', 'cli.js');
+const localPostject = path.join(rootDir, 'node_modules', 'postject', 'dist', 'cli.js');
+const parentPostject = path.join(rootDir, '..', 'node_modules', 'postject', 'dist', 'cli.js');
+const postjectCli = fs.existsSync(localPostject)
+  ? localPostject
+  : fs.existsSync(parentPostject)
+    ? parentPostject
+    : null;
+
+if (!postjectCli) {
+  throw new Error(
+    'Falta el paquete postject. Ejecuta "npm install --legacy-peer-deps" dentro de PiAgentCLI y vuelve a intentar.',
+  );
+}
+
 const postjectArgs = [
   outBinary,
   'NODE_SEA_BLOB',
@@ -97,6 +126,10 @@ const pjRes = spawnSync(process.execPath, [postjectCli, ...postjectArgs], {
 });
 if (pjRes.status !== 0) {
   throw new Error('postject fallo al generar el ejecutable PiAgentCLI.');
+}
+
+if (!fs.existsSync(outBinary) || fs.statSync(outBinary).size === 0) {
+  throw new Error(`El ejecutable final ${outBinary} quedo vacio.`);
 }
 
 // Create friendly piagent.cmd alias alongside PiAgentCLI.exe

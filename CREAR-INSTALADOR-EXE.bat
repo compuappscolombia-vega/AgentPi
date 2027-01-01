@@ -120,10 +120,13 @@ echo [OK] Compilacion lista. Version: PiAgent %PI_COMPILED_VER%
 echo.
 
 echo [4/4] Empaquetando instalador .EXE %PI_COMPILED_VER% y version portable...
-if exist "PiAgentCLI\package.json" (
-  if exist "PiAgentCLI\node_modules\esbuild" (
+if exist "PiAgentCLI\scripts\build-bundle.mjs" (
+  set "HAS_ESBUILD=0"
+  if exist "PiAgentCLI\node_modules\esbuild" set "HAS_ESBUILD=1"
+  if exist "node_modules\esbuild" set "HAS_ESBUILD=1"
+  if "%HAS_ESBUILD%"=="1" (
     echo [INFO] Actualizando bundle de PiAgentCLI...
-    call npm --prefix PiAgentCLI run build
+    node "PiAgentCLI\scripts\build-bundle.mjs"
     if errorlevel 1 (
       echo [AVISO] No se pudo actualizar el bundle de PiAgentCLI; continuando con el instalador principal.
     )

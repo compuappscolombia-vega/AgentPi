@@ -41,27 +41,44 @@ taskkill /F /IM PiAgentCLI.exe >nul 2>nul
 timeout /t 1 /nobreak >nul 2>nul
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-ChildItem -Path '%~dp0' -Include '*.bat','*.exe','*.mjs','*.cjs' -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue" >nul 2>nul
 
-echo [1/4] Instalando dependencias de PiAgentCLI...
-call npm install --no-audit --no-fund
-if errorlevel 1 (
+echo [1/4] Verificando e instalando dependencias de PiAgentCLI...
+if not exist "node_modules\postject" (
   call npm install --legacy-peer-deps --no-audit --no-fund
   if errorlevel 1 (
-    echo [ERROR] Fallo npm install en PiAgentCLI.
+    echo [ERROR] Fallo npm install en PiAgentCLI. Verifica tu conexion a internet.
+    goto :fail
+  )
+) else (
+  echo [OK] Dependencias de PiAgentCLI ya instaladas.
+)
+
+echo [2/4] Verificando tipos TypeScript y compilando bundle...
+if exist "node_modules\.bin\tsc.cmd" (
+  call npm run lint
+  if errorlevel 1 (
+    echo [ERROR] Se detectaron errores TypeScript en PiAgentCLI.
     goto :fail
   )
 )
-
-echo [2/4] Verificando tipos TypeScript...
-call npm run lint
+node scripts\build-bundle.mjs
 if errorlevel 1 (
-  echo [ERROR] Se detectaron errores TypeScript.
+  echo [ERROR] Fallo la generacion de dist\piagent-cli.cjs.
+  goto :fail
+)
+if not exist "dist\piagent-cli.cjs" (
+  echo [ERROR] Falta dist\piagent-cli.cjs tras compilar.
   goto :fail
 )
 
 echo [3/4] Compilando ejecutable PiAgentCLI.exe e instalador Setup.exe con icono...
-call npm run build:installer
+node scripts\build-exe.mjs
 if errorlevel 1 (
-  echo [ERROR] Fallo la compilacion del ejecutable/instalador.
+  echo [ERROR] Fallo la compilacion de PiAgentCLI.exe.
+  goto :fail
+)
+node scripts\build-installer.mjs
+if errorlevel 1 (
+  echo [ERROR] Fallo la compilacion del instalador Setup.exe.
   goto :fail
 )
 

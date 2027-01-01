@@ -39,18 +39,29 @@ function findMakensis() {
   const localAppData =
     process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const ebCacheNsis = path.join(localAppData, 'electron-builder', 'Cache', 'nsis');
-  if (fs.existsSync(ebCacheNsis)) {
+  const searchMakensis = (dir, depth = 0) => {
+    if (depth > 4 || !fs.existsSync(dir)) return null;
     try {
-      for (const entry of fs.readdirSync(ebCacheNsis)) {
-        const candidate = path.join(ebCacheNsis, entry, 'makensis.exe');
-        if (fs.existsSync(candidate)) return candidate;
-        const binCandidate = path.join(ebCacheNsis, entry, 'Bin', 'makensis.exe');
-        if (fs.existsSync(binCandidate)) return binCandidate;
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isFile() && entry.name.toLowerCase() === 'makensis.exe') {
+          return full;
+        }
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          const found = searchMakensis(path.join(dir, entry.name), depth + 1);
+          if (found) return found;
+        }
       }
     } catch {
-      // ignore
+      // ignore unreadable dirs
     }
-  }
+    return null;
+  };
+  const cachedNsis = searchMakensis(ebCacheNsis);
+  if (cachedNsis) return cachedNsis;
 
   for (const stdPath of [
     'C:\\Program Files (x86)\\NSIS\\makensis.exe',
@@ -139,6 +150,7 @@ namespace PiAgentCliSetup {
           // ignore
         }
 
+        System.Threading.Thread.Sleep(600);
         ExtractResource("PiAgentCLI.exe", exeTarget);
         ExtractResource("icon.ico", icoTarget);
         File.WriteAllText(cmdTarget, "@echo off\\r\\nchcp 65001 >nul\\r\\n\\"%~dp0PiAgentCLI.exe\\" %*\\r\\n");
@@ -193,12 +205,25 @@ namespace PiAgentCliSetup {
     }
 
     static void ExtractResource(string name, string destPath) {
+      string tmpPath = destPath + ".tmp";
       using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) {
         if (s == null) throw new Exception("Recurso no encontrado: " + name);
-        using (FileStream fs = new FileStream(destPath, FileMode.Create, FileAccess.Write)) {
+        using (FileStream fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write)) {
           s.CopyTo(fs);
         }
       }
+      Exception lastErr = null;
+      for (int attempt = 0; attempt < 5; attempt++) {
+        try {
+          if (File.Exists(destPath)) File.Delete(destPath);
+          File.Move(tmpPath, destPath);
+          return;
+        } catch (Exception ex) {
+          lastErr = ex;
+          System.Threading.Thread.Sleep(350);
+        }
+      }
+      if (lastErr != null) throw lastErr;
     }
 
     static void CreateShortcut(string lnkPath, string targetPath, string iconPath, string workDir) {

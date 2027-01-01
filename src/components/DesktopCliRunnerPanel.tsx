@@ -16,6 +16,7 @@ import {
   type DesktopCliRunResponse,
   type SharedCliLearnedMemory,
 } from '../lib/boardroomCliClient';
+import { emitPushNotification } from '../lib/pushNotifications';
 
 interface DesktopCliRunnerPanelProps {
   defaultWorkspaceId?: string;
@@ -64,6 +65,12 @@ export function DesktopCliRunnerPanel({
     void loadStatus();
   }, []);
 
+  useEffect(() => {
+    if (defaultWorkspaceId) {
+      setWorkspaceId(defaultWorkspaceId);
+    }
+  }, [defaultWorkspaceId]);
+
   const handleRun = async (cmdOverride?: string) => {
     const targetCmd = (cmdOverride ?? command).trim();
     if (!targetCmd || running) return;
@@ -82,12 +89,26 @@ export function DesktopCliRunnerPanel({
       if (res.learnedMemories && res.learnedMemories.length > 0) {
         onLearnedMemories?.(res.learnedMemories);
       }
+      emitPushNotification({
+        kind: 'cli',
+        severity: res.ok ? 'success' : 'warning',
+        title: res.ok ? `CLI completado: ${res.executable}` : `CLI con error: ${res.executable}`,
+        body: `${res.command} · ${res.durationMs} ms${res.learnedMemories?.length ? ` · +${res.learnedMemories.length} memoria(s)` : ''}`,
+        eventKey: `desktop-cli-${res.executable}-${res.exitCode ?? 'err'}`,
+      });
       if (cmdOverride) setCommand(cmdOverride);
       void loadStatus();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'No se pudo ejecutar el proceso CLI.',
-      );
+      const msg =
+        err instanceof Error ? err.message : 'No se pudo ejecutar el proceso CLI.';
+      setError(msg);
+      emitPushNotification({
+        kind: 'cli',
+        severity: 'error',
+        title: 'Error ejecutando PiAgentCLI',
+        body: msg,
+        eventKey: `desktop-cli-err-${targetCmd.slice(0, 24)}`,
+      });
     } finally {
       setRunning(false);
     }

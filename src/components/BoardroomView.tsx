@@ -1868,6 +1868,10 @@ export function BoardroomView({
         files: extractedFiles.map((f) => ({ path: f.path, content: f.content })),
       });
 
+      if (applied.learnedMemories && applied.learnedMemories.length > 0) {
+        onLearnedCliMemories?.(applied.learnedMemories);
+      }
+
       const issuesCount = applied.validation.issues.length;
       setLatestCliWorkspace({
         workspaceId: applied.workspaceId,
@@ -1917,18 +1921,29 @@ export function BoardroomView({
       }));
 
       emitPushNotification({
-        kind: 'system',
+        kind: 'cli',
+        severity: issuesCount > 0 ? 'warning' : 'success',
         title: 'PiAgentCLI completó la ejecución',
-        body: `${applied.projectName}: ${applied.appliedCount} archivos aplicados por ${applied.assignedRoleTitle}.`,
+        body: `${applied.projectName}: ${applied.appliedCount} archivo(s) aplicados por ${applied.assignedRoleTitle}${issuesCount > 0 ? ` · ${issuesCount} observación(es)` : ''}.`,
         targetView: 'boardroom',
+        actionLabel: 'Abrir Mesa Redonda',
+        eventKey: `boardroom-cli-done-${applied.workspaceId}`,
       });
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setBoardError(
+        const msg =
           err instanceof Error
             ? err.message
-            : 'No se pudo completar la ejecución automatizada con PiAgentCLI.',
-        );
+            : 'No se pudo completar la ejecución automatizada con PiAgentCLI.';
+        setBoardError(msg);
+        emitPushNotification({
+          kind: 'cli',
+          severity: 'error',
+          title: 'Error en PiAgentCLI',
+          body: msg,
+          targetView: 'boardroom',
+          eventKey: `boardroom-cli-err-${req.projectName}`,
+        });
       }
     } finally {
       setCliRunningStatus(null);

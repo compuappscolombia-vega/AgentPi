@@ -529,6 +529,8 @@ export default function App() {
   const lastTunnelRevisionRef = useRef<number>(0);
   const isRemoteTunnelApplyRef = useRef<boolean>(false);
   const tunnelPushTimerRef = useRef<number | null>(null);
+  const pendingRemovedMemoryIdsRef = useRef<Set<string>>(new Set());
+  const pendingReplaceMemoriesRef = useRef<boolean>(false);
 
   useEffect(() => {
     activeUserRef.current = activeUser;
@@ -930,14 +932,30 @@ export default function App() {
       setIsLocked(false);
       let saved = await loadPlainSnapshot(targetScopeId);
       const diskBackup = await fetchPcWorkspaceSnapshot(targetScopeId);
-      if (
-        diskBackup.available &&
-        diskBackup.snapshot &&
-        (!saved ||
-          (diskBackup.snapshot.exportedAt || 0) > (saved.exportedAt || 0) + 2000)
-      ) {
-        saved = diskBackup.snapshot;
-        await savePlainSnapshot(saved, targetScopeId);
+      if (diskBackup.available && diskBackup.snapshot) {
+        if (!saved) {
+          saved = diskBackup.snapshot;
+          await savePlainSnapshot(saved, targetScopeId);
+        } else {
+          const mergedMemResult = mergeMemoriesBidirectional(
+            saved.memories || [],
+            diskBackup.snapshot.memories || [],
+          );
+          const diskIsNewer =
+            (diskBackup.snapshot.exportedAt || 0) > (saved.exportedAt || 0) + 2000;
+          const baseSnap = diskIsNewer ? diskBackup.snapshot : saved;
+          const mergedChanged =
+            diskIsNewer ||
+            mergedMemResult.addedFromRemote > 0 ||
+            mergedMemResult.merged.length !== (saved.memories?.length || 0);
+          saved = {
+            ...baseSnap,
+            memories: mergedMemResult.merged,
+          };
+          if (mergedChanged) {
+            await savePlainSnapshot(saved, targetScopeId);
+          }
+        }
       }
 
       const localPrefs = loadLocalConfigPrefs(targetScopeId);
@@ -1286,9 +1304,18 @@ export default function App() {
                   : s;
               })
             : [createEmptySession(loadedRoles[0])];
+          const localMergedMemories = mergeMemoriesBidirectional(
+            localPlainSnap?.memories || [],
+            localDiskSnap?.memories || [],
+          ).merged;
+          const cloudMergedMemories = mergeMemoriesBidirectional(
+            snapshot.memories || [],
+            localMergedMemories,
+          ).merged;
           const finalSnap: PiLocalSnapshot = {
             ...snapshot,
             roles: loadedRoles,
+            memories: cloudMergedMemories,
             sessions: loadedSessions,
             config: loadedConfig,
             boardroomProjects: resolvedBoardroom,
@@ -1410,7 +1437,17 @@ export default function App() {
     }, 180);
     const diskTimer = window.setTimeout(() => {
       if (!isSwitchingScopeRef.current) {
-        void savePcWorkspaceSnapshot(scopeId, snap);
+        const replaceMemories = pendingReplaceMemoriesRef.current;
+        const removedMemoryIds = Array.from(pendingRemovedMemoryIdsRef.current);
+        void savePcWorkspaceSnapshot(scopeId, snap, {
+          ...(replaceMemories ? { replaceMemories: true } : {}),
+          ...(removedMemoryIds.length > 0 ? { removedMemoryIds } : {}),
+        }).then((ok) => {
+          if (ok) {
+            if (replaceMemories) pendingReplaceMemoriesRef.current = false;
+            removedMemoryIds.forEach((id) => pendingRemovedMemoryIdsRef.current.delete(id));
+          }
+        });
       }
     }, 900);
     return () => {
@@ -2323,19 +2360,47 @@ export default function App() {
   const handleMergeCliLearnedMemories = useCallback(
     (items: SharedCliLearnedMemory[]) => {
       if (!items || items.length === 0) return;
-      const mapped = items.map((item) => ({
-        content: `${item.title}: ${item.content}`.slice(0, 600),
-        category: (item.category === 'project'
-          ? 'proyectos'
-          : item.category === 'workflow'
-            ? 'habilidades'
-            : item.category === 'preference'
-              ? 'preferencias'
-              : 'conocimiento') as MemoryCategory,
-        importance: 4,
-      }));
+      const mapped = items.map((item) => {
+        const cleanTitle = (item.title || '').trim();
+        const rawContent = (item.content || '').trim();
+        const canonicalContent =
+          !cleanTitle || rawContent.toLowerCase().startsWith(cleanTitle.toLowerCase())
+            ? rawContent.slice(0, 600)
+            : `${cleanTitle}: ${rawContent}`.slice(0, 600);
+        const rawCat = String(item.category || '').toLowerCase();
+        const category: MemoryCategory =
+          rawCat === 'project' || rawCat === 'proyectos'
+            ? 'proyectos'
+            : rawCat === 'workflow' || rawCat === 'tecnico' || rawCat === 'habilidades'
+              ? 'tecnico'
+              : rawCat === 'preference' || rawCat === 'preferencias' || rawCat === 'profile'
+                ? 'preferencias'
+                : rawCat === 'adaptacion'
+                  ? 'adaptacion'
+                  : 'conocimiento';
+        return {
+          content: canonicalContent,
+          category,
+          importance: typeof item.importance === 'number' ? Math.min(5, Math.max(1, item.importance)) : 4,
+        };
+      });
       setMemories((prev) => {
-        const { nextMemories } = mergeLearnedMemories(prev, mapped, 'PiAgentCLI', 'auto');
+        const { nextMemories, addedCount } = mergeLearnedMemories(
+          prev,
+          mapped,
+          'PiAgentCLI',
+          'auto',
+        );
+        if (addedCount > 0) {
+          emitPushNotification({
+            kind: 'memory',
+            severity: 'success',
+            title: 'Memoria sincronizada desde PiAgentCLI',
+            body: `Se añadió ${addedCount} ${addedCount === 1 ? 'nuevo aprendizaje' : 'nuevos aprendizajes'} sin sobrescribir la memoria existente.`,
+            targetView: 'memory',
+            eventKey: `cli-mem-${addedCount}-${mapped[0]?.content.slice(0, 32) || ''}`,
+          });
+        }
         return nextMemories;
       });
     },
@@ -4531,10 +4596,15 @@ export default function App() {
                   prev.map((m) => (m.id === id ? { ...m, pinned: !m.pinned } : m)),
                 )
               }
-              onDeleteMemory={(id) =>
-                setMemories((prev) => prev.filter((m) => m.id !== id))
-              }
-              onClearAllMemories={() => setMemories([])}
+              onDeleteMemory={(id) => {
+                pendingRemovedMemoryIdsRef.current.add(id);
+                setMemories((prev) => prev.filter((m) => m.id !== id));
+              }}
+              onClearAllMemories={() => {
+                pendingReplaceMemoriesRef.current = true;
+                pendingRemovedMemoryIdsRef.current.clear();
+                setMemories([]);
+              }}
               onContinueInChat={(mem) => {
                 setActiveView('chat');
                 if (activeUser) {

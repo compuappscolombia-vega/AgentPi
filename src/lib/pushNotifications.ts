@@ -4,22 +4,34 @@ export type PushNotificationKind =
   | 'deep_learning'
   | 'quantum_tunnel'
   | 'asset_bridge'
+  | 'cli'
+  | 'memory'
+  | 'update'
   | 'system';
+
+export type PushNotificationSeverity = 'info' | 'success' | 'warning' | 'error';
 
 export interface PiPushNotification {
   id: string;
   kind: PushNotificationKind;
+  severity?: PushNotificationSeverity;
   title: string;
   body: string;
   createdAt: number;
   read: boolean;
   targetView?: WorkspaceView;
+  actionLabel?: string;
+  eventKey?: string;
 }
 
-const HISTORY_STORAGE_KEY = 'piagent_push_notifications_v1';
+export const HISTORY_STORAGE_KEY = 'piagent_push_notifications_v1';
 const PREF_STORAGE_KEY = 'piagent_push_browser_enabled_v1';
-const MAX_STORED_NOTIFICATIONS = 30;
+const SOUND_PREF_STORAGE_KEY = 'piagent_push_sound_enabled_v1';
+const MAX_STORED_NOTIFICATIONS = 50;
+const DEDUPE_WINDOW_MS = 10_000;
+
 export const PUSH_NOTIFICATION_EVENT = 'pi:push-notification';
+export const PUSH_NOTIFICATIONS_UPDATED_EVENT = 'pi:push-notifications-updated';
 
 export function loadPushNotifications(): PiPushNotification[] {
   if (typeof window === 'undefined') return [];
@@ -43,16 +55,46 @@ export function loadPushNotifications(): PiPushNotification[] {
   }
 }
 
-export function savePushNotifications(items: PiPushNotification[]): void {
+export function savePushNotifications(items: PiPushNotification[], broadcast = true): void {
   if (typeof window === 'undefined') return;
+  const trimmed = items.slice(0, MAX_STORED_NOTIFICATIONS);
   try {
-    window.localStorage.setItem(
-      HISTORY_STORAGE_KEY,
-      JSON.stringify(items.slice(0, MAX_STORED_NOTIFICATIONS)),
-    );
+    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
     // ignore storage quota errors
   }
+  if (broadcast) {
+    window.dispatchEvent(
+      new CustomEvent<PiPushNotification[]>(PUSH_NOTIFICATIONS_UPDATED_EVENT, {
+        detail: trimmed,
+      }),
+    );
+  }
+}
+
+export function markNotificationRead(id: string): PiPushNotification[] {
+  const next = loadPushNotifications().map((item) =>
+    item.id === id ? { ...item, read: true } : item,
+  );
+  savePushNotifications(next);
+  return next;
+}
+
+export function markAllNotificationsRead(): PiPushNotification[] {
+  const next = loadPushNotifications().map((item) => ({ ...item, read: true }));
+  savePushNotifications(next);
+  return next;
+}
+
+export function dismissNotification(id: string): PiPushNotification[] {
+  const next = loadPushNotifications().filter((item) => item.id !== id);
+  savePushNotifications(next);
+  return next;
+}
+
+export function clearAllNotifications(): PiPushNotification[] {
+  savePushNotifications([]);
+  return [];
 }
 
 export function isBrowserPushEnabled(): boolean {
@@ -72,6 +114,53 @@ export function setBrowserPushEnabled(enabled: boolean): void {
     window.localStorage.setItem(PREF_STORAGE_KEY, enabled ? '1' : '0');
   } catch {
     // ignore
+  }
+}
+
+export function isPushSoundEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SOUND_PREF_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setPushSoundEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SOUND_PREF_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+function playSubtleNotificationTone(severity: PushNotificationSeverity = 'info'): void {
+  if (typeof window === 'undefined' || !isPushSoundEnabled()) return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = severity === 'error' ? 'triangle' : 'sine';
+    const baseFreq = severity === 'error' ? 320 : severity === 'warning' ? 440 : 620;
+    osc.frequency.setValueAtTime(baseFreq, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.18, ctx.currentTime + 0.09);
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.04, ctx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.18);
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 260);
+  } catch {
+    // ignore blocked autoplay audio errors
   }
 }
 
@@ -123,20 +212,22 @@ async function triggerNativeBrowserPush(notif: PiPushNotification): Promise<void
   if (!isBrowserPushEnabled() || Notification.permission !== 'granted') return;
 
   try {
+    const iconPath = '/assets/pi-agent-logo-3d.png';
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(notif.title, {
           body: notif.body,
-          tag: `${notif.kind}-${notif.id}`,
-          icon: '/favicon.ico',
+          tag: notif.eventKey || `${notif.kind}-${notif.id}`,
+          icon: iconPath,
         });
         return;
       }
     }
     new Notification(notif.title, {
       body: notif.body,
-      tag: `${notif.kind}-${notif.id}`,
+      tag: notif.eventKey || `${notif.kind}-${notif.id}`,
+      icon: iconPath,
     });
   } catch {
     // Safe no-op in restricted iframe or headless browser contexts
@@ -145,30 +236,70 @@ async function triggerNativeBrowserPush(notif: PiPushNotification): Promise<void
 
 /**
  * Dispatches a real-time push notification to:
- * 1) Persistent notification center history (localStorage)
+ * 1) Persistent notification center history (localStorage + cross-tab sync)
  * 2) Live in-app toast & bell badge via CustomEvent
- * 3) Native browser/OS push notification (if opted-in & permitted)
+ * 3) Optional subtle Web Audio chime & native browser/OS push notification
  */
 export function emitPushNotification(input: {
   kind: PushNotificationKind;
+  severity?: PushNotificationSeverity;
   title: string;
   body: string;
   targetView?: WorkspaceView;
+  actionLabel?: string;
+  eventKey?: string;
 }): PiPushNotification {
+  const now = Date.now();
+  const cleanTitle = input.title.trim().slice(0, 120);
+  const cleanBody = input.body.trim().slice(0, 280);
+  const severity: PushNotificationSeverity = input.severity || 'info';
+
   const notif: PiPushNotification = {
-    id: `pn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    id: `pn_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     kind: input.kind,
-    title: input.title.trim().slice(0, 120),
-    body: input.body.trim().slice(0, 280),
-    createdAt: Date.now(),
+    severity,
+    title: cleanTitle,
+    body: cleanBody,
+    createdAt: now,
     read: false,
     targetView: input.targetView,
+    actionLabel: input.actionLabel?.trim().slice(0, 40),
+    eventKey: input.eventKey?.trim().slice(0, 120),
   };
 
   if (typeof window !== 'undefined') {
     const current = loadPushNotifications();
-    savePushNotifications([notif, ...current].slice(0, MAX_STORED_NOTIFICATIONS));
+    const dedupeIdx = notif.eventKey
+      ? current.findIndex(
+          (item) =>
+            item.eventKey === notif.eventKey &&
+            now - item.createdAt < DEDUPE_WINDOW_MS,
+        )
+      : -1;
+
+    let nextList: PiPushNotification[];
+    if (dedupeIdx >= 0) {
+      const merged: PiPushNotification = {
+        ...current[dedupeIdx],
+        title: notif.title,
+        body: notif.body,
+        severity: notif.severity,
+        createdAt: now,
+        read: false,
+      };
+      nextList = [merged, ...current.filter((_, idx) => idx !== dedupeIdx)].slice(
+        0,
+        MAX_STORED_NOTIFICATIONS,
+      );
+      savePushNotifications(nextList);
+      window.dispatchEvent(new CustomEvent(PUSH_NOTIFICATION_EVENT, { detail: merged }));
+      return merged;
+    }
+
+    nextList = [notif, ...current].slice(0, MAX_STORED_NOTIFICATIONS);
+    savePushNotifications(nextList);
     window.dispatchEvent(new CustomEvent(PUSH_NOTIFICATION_EVENT, { detail: notif }));
+    playSubtleNotificationTone(severity);
     void triggerNativeBrowserPush(notif);
   }
 
