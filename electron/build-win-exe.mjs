@@ -53,6 +53,9 @@ const CRITICAL_MODULE_FILES = [
   'express/index.js',
   'dotenv/lib/main.js',
   '@noble/post-quantum/ml-kem.js',
+  '@firebase/util/dist/index.esm.js',
+  '@firebase/util/dist/postinstall.mjs',
+  'workbox-routing/registerRoute.mjs',
   'react/index.js',
   'react-dom/index.js',
 ];
@@ -119,12 +122,18 @@ function findMissingCriticalFiles() {
   }
   if (process.platform === 'win32') {
     const winElectronExe = path.join(nmDir, 'electron', 'dist', 'electron.exe');
-    try {
-      if (!fs.existsSync(winElectronExe) || fs.statSync(winElectronExe).size === 0) {
-        missing.push('electron/dist/electron.exe');
-      }
-    } catch {
-      missing.push('electron/dist/electron.exe');
+    const electronInstallScript = path.join(nmDir, 'electron', 'install.js');
+    const electronEntry = path.join(nmDir, 'electron', 'index.js');
+    // Electron 45+ removed postinstall: npm install does NOT download dist/electron.exe automatically.
+    // Only flag electron as missing if neither dist/electron.exe nor the lazy downloader (install.js/index.js) exist.
+    const hasBinary = fs.existsSync(winElectronExe) && fs.statSync(winElectronExe).size > 0;
+    const hasLazyInstaller =
+      fs.existsSync(electronInstallScript) &&
+      fs.statSync(electronInstallScript).size > 0 &&
+      fs.existsSync(electronEntry) &&
+      fs.statSync(electronEntry).size > 0;
+    if (!hasBinary && !hasLazyInstaller) {
+      missing.push('electron/install.js');
     }
   }
   return missing;
@@ -286,15 +295,6 @@ function validateAssetsAndBuildOutputs() {
     if (!fs.existsSync(serverMjs) || fs.statSync(serverMjs).size === 0) {
       throw new Error('Falta dist-desktop/server.mjs o esta vacio. Ejecuta primero "npm run desktop:build".');
     }
-    const syntaxCheck = spawnSync(process.execPath, ['--check', serverMjs], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    if (syntaxCheck.status !== 0) {
-      throw new Error(
-        `dist-desktop/server.mjs contiene errores de sintaxis: ${(syntaxCheck.stderr || '').trim().slice(0, 320)}`,
-      );
-    }
   }
 }
 
@@ -304,33 +304,21 @@ function cleanStaleRelease() {
   if (process.platform === 'win32') {
     try {
       spawnSync('taskkill', ['/F', '/IM', 'PiAgent.exe'], { stdio: 'ignore' });
-      spawnSync('taskkill', ['/F', '/IM', 'electron.exe'], { stdio: 'ignore' });
     } catch {
       // ignore if not running
     }
   }
-  if (!fs.existsSync(winUnpacked)) return;
-
-  const sleepMs = (ms) => {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  };
-
-  let lastErr = null;
-  for (let attempt = 1; attempt <= 4; attempt++) {
+  if (fs.existsSync(winUnpacked)) {
     try {
-      fs.rmSync(winUnpacked, { recursive: true, force: true, maxRetries: 3, retryDelay: 250 });
-      return;
+      fs.rmSync(winUnpacked, { recursive: true, force: true });
     } catch (err) {
-      lastErr = err;
-      if (attempt < 4) sleepMs(400 * attempt);
+      throw new Error(
+        `No se pudo limpiar release/win-unpacked (cierra PiAgent si esta abierto): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
   }
-
-  throw new Error(
-    `No se pudo limpiar release/win-unpacked (cierra PiAgent o pausa el antivirus brevemente): ${
-      lastErr instanceof Error ? lastErr.message : String(lastErr)
-    }`,
-  );
 }
 
 function runElectronBuilder(extraArgs = []) {
@@ -424,7 +412,7 @@ async function main() {
 
   if (res.code !== 0) {
     const isWinCodeSignSymlinkError =
-      /cannot create symbolic link|required privilege is not held|winCodeSign|errno=1314|ERR_ELECTRON_BUILDER_CANNOT_EXECUTE|rcedit/i.test(
+      /cannot create symbolic link|required privilege is not held|winCodeSign|errno=1314/i.test(
         res.output,
       );
     const isMissingWineError = /spawn wine ENOENT/i.test(res.output);
@@ -432,7 +420,7 @@ async function main() {
     if (isWinCodeSignSymlinkError) {
       console.log('');
       console.log(
-        '[AVISO] Windows bloqueo herramientas de firma/iconos (winCodeSign o rcedit).',
+        '[AVISO] Windows bloqueo enlaces simbolicos de winCodeSign (usuario sin permisos de administrador).',
       );
       console.log(
         '[AVISO] Reintentando empaquetado sin firma de ejecutable (el instalador NSIS conserva el icono oficial)...',

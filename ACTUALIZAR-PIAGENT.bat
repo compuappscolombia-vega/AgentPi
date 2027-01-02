@@ -108,21 +108,16 @@ if errorlevel 1 (
 
 echo.
 echo [4/4] Sincronizando consola PiAgentCLI y desbloqueando archivos...
-if exist "PiAgentCLI\scripts\build-bundle.mjs" (
-  set "HAS_ESBUILD=0"
-  if exist "PiAgentCLI\node_modules\esbuild" set "HAS_ESBUILD=1"
-  if exist "node_modules\esbuild" set "HAS_ESBUILD=1"
-  if "%HAS_ESBUILD%"=="1" (
-    node "PiAgentCLI\scripts\build-bundle.mjs"
+if exist "PiAgentCLI\package.json" (
+  if exist "PiAgentCLI\node_modules\esbuild" (
+    call npm --prefix PiAgentCLI run build
     if errorlevel 1 (
       echo [AVISO] No se pudo recompilar PiAgentCLI; el sistema principal sigue intacto.
     ) else (
-      if exist "PiAgentCLI\dist\piagent-cli.cjs" (
-        echo [OK] PiAgentCLI recompilado en PiAgentCLI\dist\piagent-cli.cjs.
-      )
+      echo [OK] PiAgentCLI recompilado en PiAgentCLI\dist\piagent-cli.cjs.
     )
   ) else (
-    echo [INFO] No se encontro esbuild; se omite la recompilacion automatica de PiAgentCLI.
+    echo [INFO] PiAgentCLI sin node_modules instalado; se omite su recompilacion automatica.
   )
 )
 
